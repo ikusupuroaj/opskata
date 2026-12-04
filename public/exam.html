@@ -1,0 +1,137 @@
+<!doctype html>
+<!-- opskata 模擬考：抽題、計時、邊考邊開練習機、交卷批改。需由 server/server.js 提供。 -->
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>模擬考｜opskata 維運修煉場</title>
+  <link rel="stylesheet" href="vendor/xterm/xterm.css">
+  <link rel="icon" href="assets/img/terminal-window.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="assets/css/style.css">
+  <script src="assets/js/theme.js"></script>
+  <script src="vendor/xterm/xterm.js" defer></script>
+  <script src="vendor/xterm/addon-fit.js" defer></script>
+  <script src="assets/js/exam.js" defer></script>
+</head>
+<body>
+  <header class="nav">
+    <div class="nav__inner">
+      <a class="nav__brand" href="./"><span class="nav__dot" aria-hidden="true"></span>opskata 維運修煉場</a>
+      <span class="pill">模擬考</span>
+      <span class="nav__spacer"></span>
+      <span class="exam__clock" id="clock" hidden></span>
+      <a class="nav__link" href="./"><span class="icon icon--back" aria-hidden="true"></span>回到入口</a>
+    </div>
+  </header>
+
+  <!-- 開考前 -->
+  <main class="page" id="view-start" hidden>
+    <section class="hero" aria-labelledby="start-title">
+      <p class="hero__eyebrow">LFCS 模擬考</p>
+      <h1 class="hero__title" id="start-title">照實考規則考一次</h1>
+      <p class="hero__lead">依官方五大領域的權重隨機抽題，每題的帳號、路徑、數字也隨機。只給英文題目、不給步驟與提示；時間照實計算、不會暫停，時間到自動交卷。</p>
+    </section>
+    <p class="envcard__error" id="start-error" role="alert" hidden></p>
+    <div class="exam__kinds" id="kinds"></div>
+    <section class="section" aria-labelledby="how-title">
+      <div class="section__head"><h2 class="section__title" id="how-title">考試怎麼進行</h2></div>
+      <div class="rules">
+        <div class="rules__item">
+          <h3 class="rules__title">從 base 連到各題的主機</h3>
+          <p class="rules__text">和實考一樣，終端機整場都連在起點主機 <code>base</code>。每題會寫在哪台主機做（例如 <code>q05-node01</code>），在 base 執行 <code>ssh q05-node01</code> 過去作答，做完 <code>exit</code> 回到 base 再換下一題。需要 root 時在題目主機上用 <code>sudo</code>。</p>
+        </div>
+        <div class="rules__item">
+          <h3 class="rules__title">練習機邊考邊開</h3>
+          <p class="rules__text">每題的主機是獨立的練習機。到哪一題才開哪一題的機器，同時預先開好下一題；第一次開機約 1～2 分鐘，這段時間照樣計時（實考也不會等你）。開好之前 ssh 會連不上，題目區會顯示狀態。</p>
+        </div>
+        <div class="rules__item">
+          <h3 class="rules__title">跳過的題目可以回頭做</h3>
+          <p class="rules__text">主機記憶體夠的話，做過的題目機器都留著。記憶體不夠時，最久沒回去的那一題會<strong>先批改、成績定案</strong>再關掉，之後不能再改；畫面會標示「已定案」。</p>
+        </div>
+        <div class="rules__item">
+          <h3 class="rules__title">看清楚主機名稱</h3>
+          <p class="rules__text">每題的主機名稱前面帶題號（例如第 5 題是 <code>q05-node01</code>、<code>q05-node02</code>），不會連錯題。多台主機的題目，題目主機之間也能用這些名稱互連。</p>
+        </div>
+        <div class="rules__item">
+          <h3 class="rules__title">交卷後統一批改</h3>
+          <p class="rules__text">需要重開機才算數的題目，批改時會自動重開。每題依通過的步驟比例給分，全部平均 67% 以上及格；沒作答的題目 0 分。</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- 考試中 -->
+  <main class="lab" id="view-exam" hidden>
+    <aside class="lab__side" aria-label="題目">
+      <section>
+        <div class="exam__nav" id="qnav" role="list" aria-label="題號"></div>
+        <p class="exam__legend">綠色＝看過；灰底＝已定案（不能再改）；框線＝目前這題</p>
+      </section>
+      <section class="examtask" aria-labelledby="q-title">
+        <h1 class="examtask__head" id="q-title">第 1 題</h1>
+        <p class="examtask__note" id="q-host"></p>
+        <p class="examtask__text" id="q-text"></p>
+      </section>
+      <section class="envcard" aria-label="練習機狀態">
+        <div class="envcard__row">
+          <span class="envcard__light" id="base-light" aria-hidden="true"></span>
+          <span id="base-label">base：檢查中…</span>
+        </div>
+        <div class="envcard__row">
+          <span class="envcard__light" id="env-light" aria-hidden="true"></span>
+          <span id="env-label">這一題的主機：檢查中…</span>
+        </div>
+        <p class="envcard__error" id="env-error" role="alert" hidden></p>
+        <pre class="envcard__log" id="env-log" hidden></pre>
+        <div class="envcard__actions" id="env-actions" hidden>
+          <button class="btn" id="btn-rebuild" type="button" hidden><span class="icon icon--reload" aria-hidden="true"></span>重建這一題</button>
+          <button class="btn" id="btn-rebuild-base" type="button" hidden><span class="icon icon--reload" aria-hidden="true"></span>重建 base</button>
+        </div>
+      </section>
+      <section class="verify">
+        <button class="btn btn--ghost" id="btn-prev" type="button">上一題</button>
+        <button class="btn" id="btn-next" type="button">下一題</button>
+        <span class="term__bar-spacer"></span>
+        <button class="btn btn--primary" id="btn-submit" type="button"><span class="icon icon--check" aria-hidden="true"></span>交卷</button>
+        <button class="btn btn--ghost" id="btn-abandon" type="button"><span class="icon icon--x" aria-hidden="true"></span>放棄</button>
+      </section>
+    </aside>
+    <section class="term" aria-label="終端機">
+      <div class="term__bar">
+        <span class="icon icon--terminal" aria-hidden="true"></span>
+        <span id="term-title">終端機</span>
+        <span class="term__bar-spacer"></span>
+        <button class="btn btn--on-dark" id="btn-reconnect" type="button" hidden><span class="icon icon--reload" aria-hidden="true"></span>重新連線</button>
+      </div>
+      <div class="term__empty" id="term-empty">
+        <div>
+          <span class="icon icon--lock" aria-hidden="true"></span>
+          <p>base 開好之後，這裡會自動連上終端機。</p>
+        </div>
+      </div>
+      <div class="term__screen" id="term-screen" hidden></div>
+    </section>
+  </main>
+
+  <!-- 批改中、成績 -->
+  <main class="page" id="view-result" hidden>
+    <section class="hero" aria-labelledby="result-title">
+      <p class="hero__eyebrow" id="result-kind"></p>
+      <h1 class="hero__title" id="result-title">批改中…</h1>
+      <p class="hero__lead" id="result-lead"></p>
+    </section>
+    <section class="section" id="result-domains-wrap" aria-labelledby="rd-title" hidden>
+      <div class="section__head"><h2 class="section__title" id="rd-title">各領域得分</h2><p class="section__note">分數低的領域，回入口頁挑那一區的題目多練</p></div>
+      <div class="exam__domains" id="result-domains"></div>
+    </section>
+    <section class="section" id="result-list-wrap" aria-labelledby="rl-title" hidden>
+      <div class="section__head"><h2 class="section__title" id="rl-title">每一題</h2></div>
+      <ol class="exam__results" id="result-list"></ol>
+    </section>
+    <div class="exam__again" id="result-again" hidden>
+      <button class="btn btn--primary" id="btn-again" type="button"><span class="icon icon--play" aria-hidden="true"></span>再考一次</button>
+      <a class="btn" href="./">回到入口</a>
+    </div>
+  </main>
+</body>
+</html>

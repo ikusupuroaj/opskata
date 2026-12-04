@@ -253,7 +253,8 @@ score_env() { # $1＝要檢查的連接埠
   if find_node >/dev/null; then item ok "Node.js：$("$(find_node)" -v)"; else item ok "Node.js：沒有 ${NODE_MIN_MAJOR} 版以上，安裝時會自動裝 24 版（snap）"; fi
   # 11. 防火牆
   if command -v nft >/dev/null 2>&1; then item ok "防火牆指令 nft：有"; else item ok "防火牆指令 nft：沒有，安裝時自動補裝（不會啟用 nftables 服務）"; fi
-  if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q "Status: active"; then info "主機防火牆 ufw：啟用中（選「對外開放」時會自動開關連接埠）"
+  if ! is_root; then info "主機防火牆 ufw：沒有 sudo 讀不到狀態（用 sudo ./opskata score 可看到）"
+  elif command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q "Status: active"; then info "主機防火牆 ufw：啟用中（選「對外開放」時會自動開關連接埠）"
   else info "主機防火牆 ufw：沒有啟用（選「對外開放」時不需開連接埠，來源限制改由網站本身把關）"; fi
   if [[ -f "$LEGACY_UNIT" ]]; then info "偵測到舊版（lab-portal，裝在 $(legacy_dir)）：安裝時會詢問並搬移設定與練習紀錄"; fi
   SCORE=$(( max > 0 ? pts * 100 / max : 0 )); SCORE_FAILS=$fails
@@ -658,7 +659,8 @@ ${url_lines}  允許的來源：${allow:-所有來源}
   （沒有加密；只在信任的網路使用。網址用主機名稱時，要在設定裡重新套用一次讓網站認得它）"
   else
     printf '%s' "【怎麼連】網站只讓這台主機自己連。在你的電腦上開終端機執行（視窗開著別關）：
-  ssh -N -L $port:127.0.0.1:$port $u@<這台主機的位址>
+  ssh -N -L $port:127.0.0.1:$port <你的帳號>@<這台主機的位址>
+  （<你的帳號> 是你登入這台主機用的帳號；這台安裝時用的是 $u）
 然後用瀏覽器打開 http://localhost:$port/"
   fi
   printf '%s' "
@@ -694,7 +696,7 @@ status_text() {
   cat <<EOF
 版本：$(rec VERSION)（這個安裝檔：$VERSION）
 背景服務：$active｜網頁：$web｜連接埠 $port
-練習機網路限制：$(systemctl is-active --quiet opskata-vm-guard 2>/dev/null && nft list table inet opskata_vmguard >/dev/null 2>&1 && echo 生效中 || echo "沒有生效（sudo systemctl restart opskata-vm-guard）")
+練習機網路限制：$(if ! is_root; then systemctl is-active --quiet opskata-vm-guard 2>/dev/null && echo "服務執行中（規則內容要用 sudo opskata status 才看得到）" || echo "服務沒有執行（sudo systemctl restart opskata-vm-guard）"; elif systemctl is-active --quiet opskata-vm-guard 2>/dev/null && nft list table inet opskata_vmguard >/dev/null 2>&1; then echo 生效中; else echo "沒有生效（sudo systemctl restart opskata-vm-guard）"; fi)
 安裝模式：$(mode_text "$(cfg OPSKATA_MODE)")｜$(expose_text "$( [[ "$(cfg OPSKATA_EXPOSE)" == open ]] && { a="$(cfg OPSKATA_ALLOW)"; echo "${a:-all}"; } || echo local)")
 執行帳號：$(rec RUN_USER)｜安裝時間：$(rec INSTALLED_AT)
 記憶體：$mem

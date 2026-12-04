@@ -5,13 +5,15 @@ set -u
 pass() { echo "PASS $1 $2"; }
 fail() { echo "FAIL $1 $2"; }
 M=$P_mnt; NM=$P_nbdmnt; SRC="/srv/nfs/$P_share"
-N2IP=$(getent ahostsv4 node02 | awk 'NR==1 {print $1}')
+# 兩個名稱（或位址）是不是同一台：模擬考會把主機改名（例如 q05-node02），學員寫新名稱、原名或位址都算對
+ip4() { getent ahostsv4 "$1" 2>/dev/null | awk 'NR==1 {print $1}'; }
+same_host() { [[ "$1" == "$2" ]] || { local a b; a=$(ip4 "$1"); b=$(ip4 "$2"); [[ -n "$a" && "$a" == "$b" ]]; }; }
 
 # 先碰一下掛載點：學員若用 x-systemd.automount，第一次存取才會真的掛上
 timeout 8 ls "$M" >/dev/null 2>&1
 nfs_ok() {
   local s; s=$(findmnt -n -t nfs,nfs4 -o SOURCE --mountpoint "$M" 2>/dev/null | head -1)
-  [[ "$s" == "node02:$SRC" || "$s" == "node02:$SRC/" || ( -n "$N2IP" && ( "$s" == "$N2IP:$SRC" || "$s" == "$N2IP:$SRC/" ) ) ]] &&
+  [[ "${s#*:}" == "$SRC" || "${s#*:}" == "$SRC/" ]] && same_host "${s%%:*}" node02 &&
     timeout 5 grep -qF "LAB-S4 NFS share $P_share" "$M/README.txt" 2>/dev/null
 }
 in_fstab() { awk -v m="$M" '$1 !~ /^#/ { p = $2; sub(/\/+$/, "", p); if (p == m && $3 ~ /^nfs4?$/) f = 1 } END { exit !f }' /etc/fstab; }

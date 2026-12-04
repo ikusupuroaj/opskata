@@ -1,7 +1,10 @@
 #!/usr/bin/env node
 // 解答腳本自動測試：在真的練習機上確認「驗收腳本」判得對。要在裝了 Multipass 的練習主機上執行。
-// 用法：node scripts/selftest-lab.js <題目 id>|--all [--rounds N] [--labs-root <資料夾>]
+// 用法：node scripts/selftest-lab.js <題目 id>|--all [--rounds N] [--labs-root <資料夾>] [--exam]
 //   --labs-root：題目放在別的資料夾（例如 test/labs 的測試用題目，不會出現在入口頁），預設 labs/
+//   --exam：模擬考模式。建好後把各台主機改成考試名稱（q07-node01 這種，和模擬考同一支程式），
+//           標準解答裡的主機名稱也換成考試名稱再執行，確認題目在模擬考裡照樣做得出來、批改照樣對（含重開機後）。
+//   --keep：不通過時保留測試機（除錯用，用完要手動刪除）
 //
 // 每一輪：開全新的測試機（含練習磁碟、額外網卡、多台主機互連，和網站同一套程式 server/labenv.js）
 //        → 驗收一次（應該全部不通過，否則驗收太寬鬆）
@@ -17,7 +20,7 @@ import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import * as driver from "../server/drivers/multipass.js";
 import { checkAllLabs, drawParams, renderText } from "../server/params.js";
-import { finalizeCloudInit, launchOptions, provision, rebootAll, runChecks, runSolutions, verifyLab } from "../server/labenv.js";
+import { finalizeCloudInit, launchOptions, provision, rebootAll, runChecks, runSolutions, verifyLab, examAlias, vmHostnames, renameHosts, examRenameScript } from "../server/labenv.js";
 
 const { run } = driver;
 const LONG = { timeoutMs: 5 * 60 * 1000 }; // 標準解答可能要裝套件（apt／dnf），每支腳本給 5 分鐘
@@ -45,8 +48,11 @@ const opt = (k) => (args.indexOf(k) >= 0 ? args[args.indexOf(k) + 1] : undefined
 const rounds = opt("--rounds") !== undefined ? Number(opt("--rounds")) : 2;
 const labsRoot = path.resolve(opt("--labs-root") || path.join(ROOT, "labs"));
 const target = args.find((a, i) => !a.startsWith("--") && !["--rounds", "--labs-root"].includes(args[i - 1]));
+const examMode = args.includes("--exam");
+const keepOnFail = args.includes("--keep"); // 失敗時不刪測試機（除錯用）
+const EXAM_INDEX = 6; // 模擬考模式用第 7 題的名稱（q07-…）
 if ((!target && !args.includes("--all")) || !(rounds >= 1)) {
-  console.log("用法：node scripts/selftest-lab.js <題目 id>|--all [--rounds N] [--labs-root <資料夾>]");
+  console.log("用法：node scripts/selftest-lab.js <題目 id>|--all [--rounds N] [--labs-root <資料夾>] [--exam]");
   process.exit(2);
 }
 
@@ -100,6 +106,21 @@ async function oneRound(lab0, dir, round) {
       if (r.code !== 0) throw new Error(`${v.vmName} 初始設定失敗：${(r.stderr || r.stdout).trim()}`);
     }
     await provision(driver, lab, (l) => say(`  ${l}`));
+    let solDriver = driver;
+    if (examMode) {
+      const hn = await vmHostnames(lab);
+      const map = Object.fromEntries(vms.map((v) => [hn[v.name], examAlias(EXAM_INDEX, hn[v.name])]));
+      const hosts = [];
+      for (const v of vms) hosts.push({ ip: (await driver.info(v.vmName))?.ipv4?.[0], alias: map[hn[v.name]], name: v.name, hostname: hn[v.name], vmName: v.vmName });
+      if (hosts.some((h) => !h.ip)) throw new Error("查不到測試機的位址，無法改成考試名稱");
+      for (const h of hosts) {
+        const r = await driver.execScript(h.vmName, examRenameScript(h.alias, hosts));
+        if (r.code !== 0) throw new Error(`${h.vmName} 改成考試名稱失敗：${(r.stderr || "").trim().slice(-300)}`);
+      }
+      say(`  已改成考試名稱：${hosts.map((h) => h.alias).join("、")}`);
+      // 標準解答裡的主機名稱換成考試名稱（考生看到的題目文字就是這樣）；驗收腳本不換（模擬考也不換）
+      solDriver = { ...driver, execScript: (name, script, o) => driver.execScript(name, renameHosts(script, map), o) };
+    }
     const stepIds = lab.steps.map((s) => s.id);
 
     // 作答前只檢查、不重開機（省時間）：「不作答但重開機後反而通過」的 afterReboot 步驟這裡抓不到，是已知取捨
@@ -114,7 +135,7 @@ async function oneRound(lab0, dir, round) {
     if (silent.length) problems.push(`作答前驗收沒有輸出這些步驟的結果（驗收腳本可能中途停掉）：${silent.join("、")}`);
     if (!early.length && !silent.length) say("  作答前驗收：全部不通過（正確）");
 
-    problems.push(...(await runSolutions(driver, lab, params, LONG)));
+    problems.push(...(await runSolutions(solDriver, lab, params, LONG)));
 
     checkLabel = "作答後";
     const after = await verifyLab(timedDriver, lab, params, {
@@ -128,7 +149,15 @@ async function oneRound(lab0, dir, round) {
     checkLabel = null;
     if (!after.results) throw new Error(`作答後批改失敗：${after.problem}`);
     const notPass = stepIds.filter((id) => !after.results[id]?.pass);
-    if (notPass.length) problems.push(`照標準解答做完仍不通過：${notPass.map((id) => `${id}（${after.results[id]?.message || "沒有輸出"}）`).join("、")}`);
+    if (notPass.length) {
+      problems.push(`照標準解答做完仍不通過：${notPass.map((id) => `${id}（${after.results[id]?.message || "沒有輸出"}）`).join("、")}`);
+      // 診斷：各台目前的位址、主機名稱與 /etc/hosts（重開機後位址或名稱表變了常是原因）
+      for (const v of vms) {
+        const ip = (await driver.info(v.vmName))?.ipv4?.join(",");
+        const r = await driver.execScript(v.vmName, "hostname; grep -E '# (lab|exam)-hosts$' /etc/hosts || true\n");
+        say(`  [診斷] ${v.name} 位址 ${ip}；${(r.stdout || "").trim().replace(/\n/g, " ｜ ")}`);
+      }
+    }
     else say(`  作答後驗收${lab.steps.some((s) => s.afterReboot) ? "（含重開機後檢查）" : ""}：${stepIds.length}/${stepIds.length} 通過（正確）`);
   } catch (err) {
     problems.push(err.message);
@@ -142,6 +171,11 @@ async function oneRound(lab0, dir, round) {
         if (t.s > SITE_LIMIT_S) problems.push(`${where}，超過網站的 ${SITE_LIMIT_S} 秒上限，學員按驗收會逾時`);
         else if (t.s > SLOW_S) slowWarnings.push(`${path.basename(dir)} 第 ${round} 輪：${where}（網站上限 ${SITE_LIMIT_S} 秒）`);
       }
+    }
+    if (keepOnFail && problems.length) {
+      say(`  --keep：保留測試機供檢查，用完請手動刪除：multipass delete --purge ${vms.map((v) => v.vmName).join(" ")}`);
+      current = [];
+      return problems;
     }
     const left = await removeAll(vms.map((v) => v.vmName));
     current = [];
@@ -166,7 +200,7 @@ for (const id of ids) {
   }
   const dir = path.join(labsRoot, id);
   const lab = JSON.parse(await fs.readFile(path.join(dir, "lab.json"), "utf8"));
-  say(`== ${id}`);
+  say(`== ${id}${examMode ? "（模擬考模式）" : ""}`);
   const problems = [];
   for (let i = 1; i <= rounds; i++) problems.push(...(await oneRound(lab, dir, i)).map((p) => `第 ${i} 輪：${p}`));
   if (problems.length) {

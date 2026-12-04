@@ -117,6 +117,77 @@ cat "$h/.ssh/known_hosts.lab" >> "$h/.ssh/known_hosts"; rm -f "$h/.ssh/known_hos
 chown $u:$u "$h/.ssh/known_hosts"; chmod 644 "$h/.ssh/known_hosts"
 `;
 
+// ---------- 模擬考：共用 base 與題目機器改名 ----------
+// 題目機器在考試裡的名稱：q<題號兩位>-<原本的主機名稱>，例如第 5 題的 node01 → q05-node01（不會和題目內原本的名稱撞名）
+export const examAlias = (index, host) => `q${String(index + 1).padStart(2, "0")}-${host}`;
+// 題目的 cloud-init 設定的主機名稱（沒寫時用機器名稱）
+export async function vmHostnames(lab) {
+  const out = {};
+  for (const v of lab.vms) {
+    const text = v.cloudInit ? await fs.readFile(path.join(lab.dir, v.cloudInit), "utf8").catch(() => "") : "";
+    out[v.name] = text.match(/^hostname:\s*([A-Za-z0-9-]+)\s*$/m)?.[1] || v.name;
+  }
+  return out;
+}
+// 把文字裡的主機名稱換成考試用的名稱（只換整個字；q05-node01 這種已換過的不會再換）
+export function renameHosts(text, map) {
+  const names = Object.keys(map).sort((a, b) => b.length - a.length);
+  if (!names.length) return text;
+  // 前後都不能緊接英數字、底線、連字號；後面接「.英數字」也不換（node01.example.com、base.txt），句尾的句點照換
+  const re = new RegExp(`(?<![A-Za-z0-9_.-])(${names.join("|")})(?![A-Za-z0-9_-]|\\.[A-Za-z0-9])`, "g");
+  return String(text).replace(re, (m) => map[m]);
+}
+// Multipass 讓 cloud-init 每次開機都用範本重寫 /etc/hosts（manage_etc_hosts: true），加的行重開機就不見。
+// 一般練習靠 Multipass 的 DNS 用主機名稱查得到位址；模擬考改了名稱，原本的名稱只剩 /etc/hosts 這幾行，
+// 所以要同時寫進範本（Ubuntu 用 hosts.debian.tmpl、Fedora 用 hosts.redhat.tmpl），重開機後才會保留。
+const PERSIST_HOSTS = `for t in /etc/cloud/templates/hosts.debian.tmpl /etc/cloud/templates/hosts.redhat.tmpl; do
+  [ -f "$t" ] || continue
+  sed -i '/# lab-hosts$/d; /# exam-hosts$/d' "$t"
+  grep -E '# (lab|exam)-hosts$' /etc/hosts >> "$t" || true
+done
+`;
+// 題目機器：主機名稱改成考試名稱（重開機後也維持）；/etc/hosts 加上同一題各台的新名稱
+// （原本的名稱保留，題目內的設定與驗收照常可用）；放入 base 的公鑰，讓考生從 base 用 ssh 連進來。
+// hosts：[{ ip, alias, name, hostname }]；pub：base 的公鑰（解答自動測試時可不給）。
+// 多台主機的題目：原本名稱那幾行（# lab-hosts）也用同一批位址重寫——練習機關機再開回來位址可能變，
+// 新舊名稱要指到同一台。原本名稱的行放在前面，用位址反查時仍得到原本的名稱。
+export function examRenameScript(alias, hosts, pub) {
+  const lines = [`127.0.1.1 ${alias}`, ...hosts.map((h) => `${h.ip} ${h.alias}`)].join("\n");
+  const relab = hosts.length > 1 && hosts.every((h) => h.name) ? hostsScript(hosts).replace(/^set -eu\n/, "") : "";
+  return `set -eu
+mkdir -p /etc/cloud/cloud.cfg.d
+printf 'preserve_hostname: true\\n' > /etc/cloud/cloud.cfg.d/99-opskata-exam.cfg
+hostnamectl set-hostname ${q(alias)}
+# 同一題的主機之間用考試名稱互連時，第一次連不問主機指紋（原本的名稱已記錄過指紋，不受影響）
+mkdir -p /etc/ssh/ssh_config.d
+printf 'Host q*-*\\n  StrictHostKeyChecking accept-new\\n' > /etc/ssh/ssh_config.d/99-opskata-exam.conf
+sed -i '/# exam-hosts$/d' /etc/hosts
+${relab}while read -r line; do [ -n "$line" ] && echo "$line # exam-hosts" >> /etc/hosts; done <<'EOF'
+${lines}
+EOF
+${PERSIST_HOSTS}${pub ? authorizeScript(pub) : ""}`;
+}
+// 共用 base：/etc/hosts 寫入所有考題機器的名稱；連考題機器不問主機指紋（題目重建後指紋會變）
+export function examBaseHostsScript(hosts) {
+  const lines = hosts.map((h) => `${h.ip} ${h.alias}`).join("\n");
+  return `set -eu
+sed -i '/# exam-hosts$/d' /etc/hosts
+while read -r line; do [ -n "$line" ] && echo "$line # exam-hosts" >> /etc/hosts; done <<'EOF'
+${lines}
+EOF
+${PERSIST_HOSTS}# 寫在系統層的設定檔，不動考生自己的 ~/.ssh/config
+mkdir -p /etc/ssh/ssh_config.d
+cat > /etc/ssh/ssh_config.d/99-opskata-exam.conf <<'EOF'
+# opskata 模擬考：考題機器重建後指紋會變，不記錄也不詢問
+Host q*-*
+  StrictHostKeyChecking no
+  UserKnownHostsFile /dev/null
+  LogLevel ERROR
+EOF
+`;
+}
+export const EXAM_BASE_KEYGEN = KEYGEN;
+
 async function mustExec(driver, vmName, script, what) {
   const r = await driver.execScript(vmName, script);
   if (r.code !== 0) throw new Error(`${vmName} ${what}失敗：${(r.stderr || r.stdout || "").trim().slice(-300)}`);

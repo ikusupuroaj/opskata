@@ -80,6 +80,7 @@ export class LabManager {
     this.queue = []; // 排隊的練習：[{ id, lab, random, since, reason }]，先到先建；只存在記憶體，後端重啟就清空
     // reason："memory"＝等記憶體（排頭等不到，後面的人也一起等）；"bridge"＝等練習網段（見 bridgeHeld）
     this._pumping = false;
+    this.keep = () => false; // 回傳 true 的練習不套用「離開頁面自動刪除」（模擬考的練習機，見 exam.js）
   }
 
   // ---------- 查 Multipass 清單（短暫快取，同時多個請求只問一次） ----------
@@ -214,13 +215,13 @@ export class LabManager {
   }
   scheduleLeave(id) {
     const l = this.liveOf(id);
-    if (l.leaveTimer) return;
+    if (l.leaveTimer || this.keep(id)) return;
     const graceEnd = this.startedAt + (this.policy.restartGraceSec ?? 0) * 1000;
     const delay = Math.max(this.policy.leaveGraceSec * 1000, graceEnd - Date.now());
     const t = setTimeout(() => {
       this._timers.delete(t);
       l.leaveTimer = null;
-      if (l.listeners.size === 0 && (this.sessions[id] || this.queuePos(id) >= 0)) this.background(this.destroy(id, "已離開練習頁面，自動刪除"), id);
+      if (l.listeners.size === 0 && !this.keep(id) && (this.sessions[id] || this.queuePos(id) >= 0)) this.background(this.destroy(id, "已離開練習頁面，自動刪除"), id);
     }, delay);
     l.leaveTimer = t;
     this._timers.add(t);
@@ -653,9 +654,9 @@ export class LabManager {
         const P = this.policy;
         if (running && now - s.lastActivity > P.idleMin * MIN) {
           await this.halt(id, `閒置超過 ${P.idleMin} 分鐘，已自動關機`);
-        } else if (running && now - s.runningSince > P.maxRunMin * MIN) {
+        } else if (running && now - s.runningSince > P.maxRunMin * MIN && !this.keep(id)) {
           await this.halt(id, `連續開機超過 ${P.maxRunMin} 分鐘，已自動關機`);
-        } else if (!running && now - s.stoppedAt > P.deleteAfterStopMin * MIN) {
+        } else if (!running && now - s.stoppedAt > P.deleteAfterStopMin * MIN && !this.keep(id)) {
           await this.destroy(id, `關機超過 ${P.deleteAfterStopMin} 分鐘，自動刪除`);
         }
         // 沒有任何頁面連著（例如後端重啟後沒人回來）→ 進入離開倒數

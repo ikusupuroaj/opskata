@@ -8,7 +8,8 @@ PORT=$P_port; MARK="LAB-N5 welcome from node02"
 s() { sudo -u ubuntu ssh -o BatchMode=yes -o ConnectTimeout=5 node01 "$@" 2>/dev/null < /dev/null; }
 
 dnat_ok() { curl -s --max-time 4 "http://node01:$PORT/" 2>/dev/null | grep -qF "$MARK"; }
-ssh_ok() { [[ "$(s hostname)" == node01 ]]; }
+# 連得上而且回應的是 node01（模擬考會把主機改名成 q05-node01 之類，所以只比對結尾）
+ssh_ok() { [[ "$(s hostname)" =~ (^|-)node01$ ]]; }
 # 服務要在執行，而且仍對外聽 8000（改成只聽 127.0.0.1 不算「用防火牆擋」）
 svc_up() { [[ "$(s systemctl is-active lab-admin)" == active ]] &&
   s ss -ltnH 'sport = :8000' | awk '{print $4}' | grep -qvE '^(127\.|\[::1\]|\[::ffff:127\.)'; }

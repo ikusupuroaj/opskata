@@ -31,6 +31,7 @@
 
 - 多台主機輸出同一個步驟 id 時合併：任何一台不通過就不通過。同一題同時只批改一次（批改中再按「驗證」會被擋下）。
 - Fedora 的 cloud-init 只放行已知的「設主機名稱重試」警告；其他可恢復錯誤（例如 runcmd 失敗）仍算建立失敗。**Fedora＋練習磁碟（`disks`）尚未實測**，要用時先跑 selftest。
+- **模擬考會把主機改名**（第 5 題的 node01 變成 `q05-node01`，題目文字與考生照做的指令都跟著換；原本的名稱在 `/etc/hosts` 仍可用）。所以驗收腳本**不要用字串比對主機名稱**（例如設定檔裡寫的 NFS 伺服器、ssh 的 HostName、`$(hostname)`）：改成把兩邊都用 `getent ahostsv4` 換成位址再比（範例見 `labs/lfcs-storage-nfs/check-node01.sh` 的 `same_host`）。新題目除了一般 selftest，也要跑 `node scripts/selftest-lab.js <id> --exam`（建好後改成考試名稱、標準解答裡的主機名稱也換掉再驗收）。
 - 驗收與解答腳本會先存成練習機裡的暫存檔再執行（執行完刪除），所以腳本裡用 `ssh`、`read` 不會吃掉後面的內容。
 - 範例見 `test/labs/`（後端能力的測試用題目，不會出現在入口頁）：`probe-disk-reboot`（磁碟＋網卡＋重開機）、`probe-multi`（base＋Fedora node01）、`probe-fedora`。
 
@@ -48,6 +49,8 @@ node scripts/selftest-lab.js <題目 id> --rounds 3   # 在練習主機上：開
 ```
 server/server.js            HTTP、API、SSE 進度、WebSocket 終端機
 server/lifecycle.js         建立／開關機／刪除與自動規則
+server/exam.js              模擬考：抽題、計時、邊考邊開、騰出記憶體、共用 base 與主機改名、批改
+server/exam-base.yaml       模擬考共用 base 的 cloud-init
 server/params.js            題目的可變數字（抽值、填值）與題目格式檢查
 server/license.js           授權檢查接點（開源版一律通過）
 installer/opskata.sh        安裝與管理程式原始碼（全螢幕選單）

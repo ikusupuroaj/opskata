@@ -1,0 +1,3 @@
+#cloud-config
+# opskata 模擬考的共用起點主機 base：考生從這台用 ssh 連到各題的主機作答，做完 exit 回來（和實考一樣）
+hostname: base

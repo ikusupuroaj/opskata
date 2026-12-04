@@ -9,6 +9,7 @@ import { acceptUpgrade } from "./ws.js";
 import { LabManager, POLICY } from "./lifecycle.js";
 import { drawParams } from "./params.js";
 import { verifyLab } from "./labenv.js";
+import { ExamManager } from "./exam.js";
 
 const MIME = {
   ".html": "text/html; charset=utf-8",
@@ -81,7 +82,8 @@ export const ownerOfToken = (t) => crypto.createHash("sha256").update(t).digest(
  * @param {string} [opts.stateFile]
  * @param {object} [opts.policy]
  */
-export function createApp({ root, driver, stateFile = path.join(root, "state", "sessions.json"), policy = POLICY, security = SECURITY }) {
+// exam：模擬考設定。enabled 預設＝不是共用模式（OPSKATA_MODE=shared 時關閉）；minutes 給測試縮短時間用
+export function createApp({ root, driver, stateFile = path.join(root, "state", "sessions.json"), policy = POLICY, security = SECURITY, exam = {} }) {
   const PUBLIC = path.join(root, "public");
   const LABS = path.join(root, "labs");
 
@@ -102,11 +104,29 @@ export function createApp({ root, driver, stateFile = path.join(root, "state", "
     }
   }
   const vmOf = (lab, name) => lab.vms.find((v) => v.name === name);
+  async function listLabs() {
+    const ids = (await fs.readdir(LABS, { withFileTypes: true })).filter((d) => d.isDirectory()).map((d) => d.name).sort();
+    const labs = [];
+    for (const id of ids) {
+      const l = await loadLab(id);
+      if (l) labs.push({ id, title: l.title, exam: l.exam, warmup: l.warmup === true, domain: l.domain, competency: l.competency, competencyId: l.competencyId, minutes: l.minutes, vmCount: l.vms.length });
+    }
+    return labs;
+  }
 
   const mgr = new LabManager(stateFile, loadLab, driver, policy);
   const verifying = new Set(); // 正在批改的練習（key）
   let createLock = Promise.resolve(); // 建立請求一個一個處理（見 POST /env）
   const terminals = new Set(); // 開著的終端機連線（socket），關閉服務時要自己切斷
+  const exams = new ExamManager({
+    file: path.join(path.dirname(stateFile), "exams.json"),
+    mgr,
+    loadLab,
+    listLabs: async () => (await listLabs()).filter((l) => !l.warmup),
+    verify: (lab) => verify(lab),
+    enabled: exam.enabled ?? process.env.OPSKATA_MODE !== "shared",
+    minutes: exam.minutes,
+  });
 
   // 批改：驗收腳本沒有正常輸出時回報「批改失敗」，不要顯示成 0 分。
   // 有「重開機後才算數」的步驟時會先重開練習機（labenv.verifyLab）；重開失敗也算批改失敗。
@@ -282,14 +302,35 @@ export function createApp({ root, driver, stateFile = path.join(root, "state", "
       if (!releasing && rateLimited(who.owner)) return json(res, 429, { error: "操作太頻繁，請等一分鐘再試。" });
     }
 
-    if (p === "/api/labs" && req.method === "GET") {
-      const ids = (await fs.readdir(LABS, { withFileTypes: true })).filter((d) => d.isDirectory()).map((d) => d.name);
-      const labs = [];
-      for (const id of ids) {
-        const l = await loadLab(id);
-        if (l) labs.push({ id, title: l.title, exam: l.exam, warmup: l.warmup === true, domain: l.domain, competency: l.competency, competencyId: l.competencyId, minutes: l.minutes, vmCount: l.vms.length });
+    if (p === "/api/labs" && req.method === "GET") return json(res, 200, await listLabs());
+
+    // ---------- 模擬考 ----------
+    const em = p.match(/^\/api\/exam(\/[a-z]+)?$/);
+    if (em) {
+      const act = em[1] || "";
+      if (req.method !== "GET" && who.fresh) return json(res, 403, { error: "找不到你的紀錄（瀏覽器的 cookie 可能被清掉了），請重新整理頁面。" });
+      const reply = (r) => (r.ok ? json(res, 200, exams.view(who.owner)) : json(res, r.code, { error: r.error, ...(r.conflict ? { conflict: r.conflict } : {}) }));
+      const idx = Number(url.searchParams.get("i"));
+      if (act === "" && req.method === "GET") return json(res, 200, exams.view(who.owner));
+      if (act === "" && req.method === "POST") {
+        // 開考前不能有自己開著的練習（記憶體要留給考題）。replace=1：使用者確認先結束那些練習
+        if (exams.cleaning.has(who.owner)) return json(res, 409, { error: "上一場模擬考的練習機還在刪除中，請等一兩分鐘再開始。" });
+        const mine = mgr.holdings().filter((h) => h.owner === who.owner);
+        if (mine.length && !exams.running(who.owner)) {
+          if (url.searchParams.get("replace") !== "1") {
+            const titles = await Promise.all(mine.map(async (h) => (await loadLab(h.labId))?.title || h.labId));
+            return json(res, 409, { error: `你還開著練習「${titles.join("」「")}」。開始模擬考前要先結束它，要結束並開始嗎？`, conflict: { mine: true } });
+          }
+          for (const h of mine) await mgr.destroy(h.key, "使用者開始模擬考，刪除練習機");
+          if (mgr.holdings().some((h) => h.owner === who.owner)) return json(res, 409, { error: "那一題的練習機正在處理中（建立或刪除），請等一下再按一次。" });
+        }
+        return reply(await exams.start(who, url.searchParams.get("kind")));
       }
-      return json(res, 200, labs);
+      if (act === "" && req.method === "DELETE") return reply(exams.abandon(who.owner));
+      if (act === "/goto" && req.method === "POST") return reply(exams.goto(who.owner, idx));
+      if (act === "/rebuild" && req.method === "POST") return reply(exams.rebuild(who.owner, url.searchParams.get("i") === "base" ? "base" : idx));
+      if (act === "/submit" && req.method === "POST") return reply(exams.submit(who.owner));
+      return json(res, 405, { error: "不支援的請求方式" });
     }
 
     const m = p.match(/^\/api\/labs\/([a-z0-9-]+)(\/[a-z]+)?$/);
@@ -302,6 +343,12 @@ export function createApp({ root, driver, stateFile = path.join(root, "state", "
     // 建出來的機器自己也刪不掉，還能繞過「每人幾題」。題目內容（action 為空）不需要
     if (action !== "" && who.fresh) return json(res, 403, { error: "找不到你的練習紀錄（瀏覽器的 cookie 可能被清掉了），請重新整理頁面。" });
 
+    // 模擬考進行中：練習頁不能開新練習、也不能動考題的練習機（舊的練習分頁關掉時送的「離開」不能把考題刪掉）
+    if (action !== "" && exams.running(who.owner) && (exams.pinned(key) || !(action === "/events" || (action === "/env" && req.method === "GET")))) {
+      // 考題：舊練習分頁的離開、刪除當作沒發生；狀態與即時更新也不給（不透露正在考哪幾題、抽到的數字）
+      if (exams.pinned(key) && (action === "/leave" || req.method === "DELETE")) return json(res, 202, { state: "exam" });
+      return json(res, 409, { error: "模擬考進行中：交卷或放棄模擬考之後才能開練習。" });
+    }
     if (action === "" && req.method === "GET") {
       const { dir, checks, solutions, key: _k, owner: _o, ip: _i, ...pub } = lab; // 驗收與解答腳本的檔名、使用者資訊不給頁面
       return json(res, 200, { ...pub, vms: lab.vms.map(({ name, image, cpus, memory, disks, nics }) => ({ name, image, cpus, memory, disks, nics })) });
@@ -389,12 +436,14 @@ export function createApp({ root, driver, stateFile = path.join(root, "state", "
   async function upgrade(req, socket) {
     socket.on("error", () => {});
     const url = new URL(req.url, "http://x");
-    const m = url.pathname.match(/^\/api\/labs\/([a-z0-9-]+)\/terminal$/);
+    const m = url.pathname.match(/^\/api\/labs\/([a-z0-9-]+)\/terminal$/) || url.pathname.match(/^\/api\/(exam)\/terminal$/);
     if (!m || !sourceAllowed(req.socket.remoteAddress || "", security.allowSources) || !hostAllowed(req) || !sameOrigin(req)) return socket.end("HTTP/1.1 403 Forbidden\r\n\r\n");
     // 終端機只給開這一題的本人：沒有憑證（頁面一定先拿到）就拒絕，不發新的
     const who = identify(req);
     if (who.fresh) return socket.end("HTTP/1.1 403 Forbidden\r\n\r\n");
-    const lab = await loadLab(m[1], who);
+    // 模擬考：終端機一律連到共用的 base（考生從 base ssh 到各題主機）；考試中不能從練習頁的網址連考題的終端機
+    const lab = m[1] === "exam" ? exams.terminalLab(who.owner) : await loadLab(m[1], who);
+    if (lab && m[1] !== "exam" && exams.pinned(lab.key)) return socket.end("HTTP/1.1 409 Conflict\r\n\r\n");
     if (!lab || (await mgr.refresh(lab.key)) !== "ready") return socket.end("HTTP/1.1 409 Conflict\r\n\r\n");
     const vm = vmOf(lab, url.searchParams.get("vm") || lab.terminal);
     if (!vm) return socket.end("HTTP/1.1 404 Not Found\r\n\r\n");
@@ -410,6 +459,7 @@ export function createApp({ root, driver, stateFile = path.join(root, "state", "
     }
     terminals.add(socket);
     socket.on("close", () => terminals.delete(socket));
+    if (m[1] === "exam") exams.trackTerminal(who.owner, socket); // 交卷、放棄時切斷
     const proc = driver.shell(vm.vmName, Number(url.searchParams.get("cols")) || 100, Number(url.searchParams.get("rows")) || 30);
     const end = (msg) => {
       ws.send(msg);
@@ -443,7 +493,8 @@ export function createApp({ root, driver, stateFile = path.join(root, "state", "
       const now = Date.now();
       if (now - lastTouch > 10000) {
         lastTouch = now;
-        mgr.touch(lab.key); // 終端機有打字才算「有在使用」
+        if (m[1] === "exam") exams.touch(who.owner); // 模擬考：看不出在哪一題作答，base 和各題都算有在用
+        else mgr.touch(lab.key); // 終端機有打字才算「有在使用」
       }
     });
     ws.on("close", () => {
@@ -462,8 +513,10 @@ export function createApp({ root, driver, stateFile = path.join(root, "state", "
   return {
     server,
     mgr,
+    exams,
     async start({ port, host, sweep = true }) {
       await mgr.load();
+      await exams.load(); // 在盤點前：考題的練習機要先標成「不套用離開頁面自動刪除」
       if (sweep) mgr.startSweeper();
       await new Promise((resolve, reject) => {
         server.once("error", reject);
@@ -476,6 +529,7 @@ export function createApp({ root, driver, stateFile = path.join(root, "state", "
     },
     async close() {
       mgr.stop();
+      exams.stop();
       server.closeAllConnections?.();
       // 升級成 WebSocket 的終端機連線不歸 http 伺服器管，要自己切斷，否則 server.close 會一直等（ctl.sh restart 會卡住）
       for (const s of terminals) s.destroy();
