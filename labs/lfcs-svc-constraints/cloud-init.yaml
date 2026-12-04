@@ -1,0 +1,37 @@
+#cloud-config
+# LFCS 基本指令 › 應用程式與服務的資源限制 — 練習環境初始設定（預先裝好一個沒有文件的服務）
+hostname: node01
+package_update: false
+package_upgrade: false
+write_files:
+  - path: /etc/motd
+    permissions: "0644"
+    content: |
+
+      == LFCS 練習：服務的資源限制（node01）==
+      先試著只看網頁上的「實考題型」完成；卡住再看步驟與提示。
+      做完按「驗證」：會先檢查一次、重開機，再檢查限制是否仍有效。
+  - path: '/srv/{{svc}}/index.html'
+    permissions: "0644"
+    content: |
+      {{svc}} OK
+  - path: '/etc/systemd/system/{{svc}}.service'
+    permissions: "0644"
+    content: |
+      [Unit]
+      Description={{svc}}
+      After=network.target
+
+      [Service]
+      User={{user}}
+      ExecStart=/usr/bin/python3 -m http.server {{port}} --bind 0.0.0.0 --directory /srv/{{svc}}
+      Restart=on-failure
+
+      [Install]
+      WantedBy=multi-user.target
+
+runcmd:
+  - mkdir -p /opt/answers
+  - [useradd, -r, -s, /usr/sbin/nologin, '{{user}}']
+  - systemctl daemon-reload
+  - systemctl enable --now '{{svc}}'

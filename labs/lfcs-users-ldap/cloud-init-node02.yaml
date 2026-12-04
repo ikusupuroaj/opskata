@@ -1,0 +1,83 @@
+#cloud-config
+# LFCS 使用者與群組 › 使用 LDAP 帳號 — node02（OpenLDAP 伺服器 slapd，dc=lab,dc=example）
+# 管理密碼在安裝時隨機產生、用來寫入資料後就不留下（學員只需要匿名查詢）。
+hostname: node02
+package_update: false
+package_upgrade: false
+write_files:
+  - path: /root/lab-ldap.ldif
+    permissions: "0600"
+    content: |
+      dn: ou=people,dc=lab,dc=example
+      objectClass: organizationalUnit
+      ou: people
+
+      dn: ou=groups,dc=lab,dc=example
+      objectClass: organizationalUnit
+      ou: groups
+
+      dn: uid={{user}},ou=people,dc=lab,dc=example
+      objectClass: inetOrgPerson
+      objectClass: posixAccount
+      objectClass: shadowAccount
+      uid: {{user}}
+      cn: {{user}}
+      sn: {{user}}
+      uidNumber: {{uid}}
+      gidNumber: 20000
+      homeDirectory: /home/{{user}}
+      loginShell: /bin/bash
+
+      dn: uid=svc-report,ou=people,dc=lab,dc=example
+      objectClass: inetOrgPerson
+      objectClass: posixAccount
+      objectClass: shadowAccount
+      uid: svc-report
+      cn: svc-report
+      sn: svc-report
+      uidNumber: 10500
+      gidNumber: 20001
+      homeDirectory: /home/svc-report
+      loginShell: /bin/bash
+
+      dn: cn={{group}},ou=groups,dc=lab,dc=example
+      objectClass: posixGroup
+      cn: {{group}}
+      gidNumber: 20000
+      memberUid: {{user}}
+
+      dn: cn=reporting,ou=groups,dc=lab,dc=example
+      objectClass: posixGroup
+      cn: reporting
+      gidNumber: 20001
+      memberUid: svc-report
+  - path: /root/lab-ldap-setup.sh
+    permissions: "0700"
+    content: |
+      #!/bin/sh
+      set -eu
+      pw=$(openssl rand -hex 16)
+      debconf-set-selections <<EOF
+      slapd slapd/no_configuration boolean false
+      slapd slapd/domain string lab.example
+      slapd shared/organization string Lab
+      slapd slapd/password1 password $pw
+      slapd slapd/password2 password $pw
+      slapd slapd/purge_database boolean true
+      slapd slapd/move_old_database boolean true
+      EOF
+      export DEBIAN_FRONTEND=noninteractive
+      apt-get update -qq
+      apt-get install -y -qq slapd ldap-utils >/dev/null
+      # 24.04 的 slapd 不讓 root 經 ldapi EXTERNAL 寫入資料庫（Insufficient access，2026-12-04 實測），改用管理帳號
+      ldapadd -x -H ldap://localhost -D cn=admin,dc=lab,dc=example -w "$pw" -f /root/lab-ldap.ldif >/dev/null
+      systemctl enable slapd
+      rm -f /root/lab-ldap.ldif
+  - path: /etc/motd
+    permissions: "0644"
+    content: |
+
+      == LFCS 練習：LDAP 帳號（node02，LDAP 伺服器）==
+      這台是伺服器，題目要在 node01 上做。
+runcmd:
+  - /root/lab-ldap-setup.sh

@@ -1,0 +1,27 @@
+#cloud-config
+# LFCS 儲存 › 自動掛載 — node02（NFS 伺服器，分享 /srv/nfs，底下三個專案目錄）
+hostname: node02
+package_update: true
+package_upgrade: false
+packages:
+  - nfs-kernel-server
+write_files:
+  - path: /etc/exports.d/lab.exports
+    permissions: "0644"
+    content: |
+      /srv/nfs *(rw,sync,no_subtree_check)
+  - path: /etc/motd
+    permissions: "0644"
+    content: |
+
+      == LFCS 練習：autofs（node02，NFS 伺服器）==
+      這台是伺服器，題目要在 node01 上做。
+runcmd:
+  - mkdir -p /srv/nfs/{{a}} /srv/nfs/{{b}} /srv/nfs/archive
+  - echo 'LAB-S6 project {{a}}' > /srv/nfs/{{a}}/README.txt
+  - echo 'LAB-S6 project {{b}}' > /srv/nfs/{{b}}/README.txt
+  - echo 'LAB-S6 project archive' > /srv/nfs/archive/README.txt
+  - chmod 777 /srv/nfs/{{a}} /srv/nfs/{{b}} /srv/nfs/archive
+  - exportfs -ra
+  - systemctl enable nfs-server
+  - systemctl restart nfs-server

@@ -1,0 +1,21 @@
+#cloud-config
+# LFCS 儲存 › swap — 練習環境初始設定（練習磁碟 /dev/loop10 由後端自動接上）
+# 預埋：使用中的舊 swap 檔（128 MB，已寫進 fstab）
+hostname: node01
+package_update: false
+package_upgrade: false
+write_files:
+  - path: /etc/motd
+    permissions: "0644"
+    content: |
+
+      == LFCS 練習：swap（node01）==
+      練習磁碟：/dev/loop10（512 MB，空的；實考通常是 /dev/vdb 這類名稱，操作方式相同）。
+      先試著只看網頁上的「實考題型」完成；卡住再看步驟與提示。
+      做完按「驗證」：會先檢查一次、重開機，再檢查 swap 狀態。
+runcmd:
+  - fallocate -l 128M '{{old}}'
+  - chmod 600 '{{old}}'
+  - mkswap -q '{{old}}'
+  - swapon '{{old}}'
+  - echo '{{old}} none swap sw 0 0' >> /etc/fstab

@@ -1,0 +1,40 @@
+#cloud-config
+# LFCS 基本指令 › 系統效能與服務監控排錯 — 練習環境初始設定
+# 預埋：① 吃 CPU 的批次程序（nice 0，不能殺）② 佔約 250 MB 記憶體的多餘程序（可殺）
+hostname: node01
+package_update: false
+package_upgrade: false
+write_files:
+  - path: /etc/motd
+    permissions: "0644"
+    content: |
+
+      == LFCS 練習：系統效能排錯（node01）==
+      先試著只看網頁上的「實考題型」完成；卡住再看步驟與提示。
+      做完按「驗證」。需要管理員權限時用 sudo（或 sudo -i）。
+  - path: '/usr/local/bin/{{batch}}'
+    permissions: "0755"
+    content: |
+      #!/usr/bin/python3
+      import ctypes, time
+      ctypes.CDLL(None).prctl(15, b"{{batch}}", 0, 0, 0)
+      while True:
+          # 大部分時間在計算，偶爾休息，避免單核練習機完全卡住
+          end = time.time() + 0.8
+          while time.time() < end:
+              pass
+          time.sleep(0.2)
+  - path: '/usr/local/bin/{{mem}}'
+    permissions: "0755"
+    content: |
+      #!/usr/bin/python3
+      import ctypes, time
+      ctypes.CDLL(None).prctl(15, b"{{mem}}", 0, 0, 0)
+      buf = bytearray(b"\x01") * (250 * 1024 * 1024)
+      while True:
+          time.sleep(3600)
+
+runcmd:
+  - mkdir -p /opt/answers
+  - [systemd-run, --quiet, '--unit=job-{{batch}}', '/usr/local/bin/{{batch}}']
+  - [systemd-run, --quiet, '--unit=job-{{mem}}', '/usr/local/bin/{{mem}}']

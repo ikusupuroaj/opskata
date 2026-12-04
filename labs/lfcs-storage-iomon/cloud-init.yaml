@@ -1,0 +1,52 @@
+#cloud-config
+# LFCS 儲存 › 儲存效能監控 — 練習環境初始設定
+# 預埋：一個由服務帶起、Restart=always 的寫入程序（約每秒 4 MB，循環覆寫 64 MB 的檔案，不會塞滿磁碟）
+# 服務名稱與程序名稱刻意不同：學員要從 PID 反查服務
+hostname: node01
+package_update: true
+package_upgrade: false
+packages: [sysstat]
+write_files:
+  - path: /etc/motd
+    permissions: "0644"
+    content: |
+
+      == LFCS 練習：儲存效能監控（node01）==
+      已安裝 sysstat（iostat、pidstat）；iotop 若有裝也可以用（它顯示完整指令列，程序名稱以 ps 為準）。
+      先試著只看網頁上的「實考題型」完成；卡住再看步驟與提示。
+      做完按「驗證」：會先檢查一次、重開機，再確認寫入程序沒有回來。
+  - path: '/usr/local/lib/{{unit}}/agent'
+    permissions: "0755"
+    content: |
+      #!/usr/bin/python3
+      import ctypes, os, time
+      ctypes.CDLL(None).prctl(15, b"{{writer}}", 0, 0, 0)
+      path = "{{datafile}}"
+      os.makedirs(os.path.dirname(path), exist_ok=True)
+      chunk = os.urandom(1024 * 1024)
+      with open(path, "wb", buffering=0) as f:
+          while True:
+              for _ in range(64):
+                  f.write(chunk)
+                  os.fsync(f.fileno())
+                  time.sleep(0.25)
+              f.seek(0)
+  - path: '/etc/systemd/system/{{unit}}.service'
+    permissions: "0644"
+    content: |
+      [Unit]
+      Description={{unit}}
+
+      [Service]
+      ExecStart=/usr/local/lib/{{unit}}/agent
+      Restart=always
+      RestartSec=2
+
+      [Install]
+      WantedBy=multi-user.target
+
+runcmd:
+  - mkdir -p /opt/answers
+  - DEBIAN_FRONTEND=noninteractive apt-get install -y -q iotop || true
+  - systemctl daemon-reload
+  - systemctl enable --now '{{unit}}'

@@ -1,0 +1,66 @@
+{
+  "title": "排程工作：cron、systemd timer 與 at",
+  "exam": "LFCS",
+  "domain": "維運部署",
+  "competency": "排程工作",
+  "competencyId": "O3",
+  "minutes": 20,
+  "params": {
+    "user": { "choices": ["backupop", "opsadmin", "dbadmin"], "default": "backupop" },
+    "hour": { "int": [1, 5], "step": 1, "default": 2 },
+    "minute": { "choices": ["05", "15", "30", "45"], "default": "30" },
+    "timer": { "choices": ["tmpclean", "cachepurge", "reportgen"], "default": "tmpclean" },
+    "every": { "choices": ["10", "15", "20", "30"], "default": "15" },
+    "athour": { "int": [10, 17], "step": 1, "default": 14 }
+  },
+  "vms": [
+    {
+      "name": "node01",
+      "image": "24.04",
+      "cpus": 1,
+      "memory": "1G",
+      "disk": "5G",
+      "cloudInit": "cloud-init.yaml"
+    }
+  ],
+  "terminal": "node01",
+  "verifyOn": "node01",
+  "scenario": "維運組要把三件例行工作排進 node01：帳號 {{user}} 每天 {{hour}}:{{minute}} 執行自己的備份腳本；每 {{every}} 分鐘清一次暫存檔（用 systemd timer，不用 cron）；明天 {{athour}}:00 發一次維護公告（只跑一次）。腳本都已經放在 /usr/local/bin。",
+  "steps": [
+    {
+      "id": "cron",
+      "title": "讓 {{user}} 每天 {{hour}}:{{minute}} 執行備份",
+      "detail": "在使用者 {{user}} 自己的 crontab 加一筆：每天 {{hour}}:{{minute}} 執行 /usr/local/bin/{{user}}-backup.sh。",
+      "hints": [
+        "每個使用者有自己的 crontab，用 crontab -e 編輯；root 可以用 -u 指定要編輯誰的。五個時間欄位依序是：分、時、日、月、星期。",
+        "sudo crontab -u {{user}} -e，加一行「{{minute}} {{hour}} * * * /usr/local/bin/{{user}}-backup.sh」；改完用 sudo crontab -u {{user}} -l 確認。",
+        "echo '{{minute}} {{hour}} * * * /usr/local/bin/{{user}}-backup.sh' | sudo crontab -u {{user}} - && sudo crontab -u {{user}} -l"
+      ]
+    },
+    {
+      "id": "timer",
+      "title": "用 systemd timer 每 {{every}} 分鐘執行 {{timer}}",
+      "detail": "建立 {{timer}}.service（執行 /usr/local/bin/{{timer}}.sh）與 {{timer}}.timer，用 OnCalendar 設定每 {{every}} 分鐘執行一次（整點起算，例如 :00、:{{every}}…）；timer 要開機自動啟動，並且現在就啟動。驗證時會重開機後再檢查。",
+      "hints": [
+        "systemd timer 由兩個檔組成：.service 寫要做什麼（一次性工作用 Type=oneshot），同名的 .timer 寫什麼時候做。啟用的是 .timer，不是 .service。",
+        "OnCalendar 的寫法「*:0/{{every}}」代表每小時從 0 分起每 {{every}} 分鐘；可用 systemd-analyze calendar '*:0/{{every}}' 先檢查。.timer 的 [Install] 寫 WantedBy=timers.target，再 systemctl enable --now {{timer}}.timer，用 systemctl list-timers 確認。",
+        "printf '[Unit]\\nDescription={{timer}}\\n\\n[Service]\\nType=oneshot\\nExecStart=/usr/local/bin/{{timer}}.sh\\n' | sudo tee /etc/systemd/system/{{timer}}.service && printf '[Unit]\\nDescription=run {{timer}} every {{every}} minutes\\n\\n[Timer]\\nOnCalendar=*:0/{{every}}\\n\\n[Install]\\nWantedBy=timers.target\\n' | sudo tee /etc/systemd/system/{{timer}}.timer && sudo systemctl daemon-reload && sudo systemctl enable --now {{timer}}.timer && systemctl list-timers {{timer}}.timer"
+      ],
+      "afterReboot": true
+    },
+    {
+      "id": "at",
+      "title": "明天 {{athour}}:00 執行一次維護公告",
+      "detail": "用 at 安排明天 {{athour}}:00 執行 /usr/local/bin/notify-maint.sh 一次（以 root 身分）。",
+      "hints": [
+        "只跑一次的工作用 at，不用 cron。at 從標準輸入讀要執行的指令，時間可以寫「{{athour}}:00 tomorrow」。",
+        "echo /usr/local/bin/notify-maint.sh | sudo at {{athour}}:00 tomorrow；用 sudo atq 列出排了哪些工作，sudo at -c <編號> 看內容。",
+        "echo /usr/local/bin/notify-maint.sh | sudo at {{athour}}:00 tomorrow && sudo atq"
+      ]
+    }
+  ],
+  "task": {
+    "host": "node01",
+    "text": "On node01, perform the following:\n1. Configure a cron job for user {{user}} that runs /usr/local/bin/{{user}}-backup.sh every day at {{hour}}:{{minute}}.\n2. Create a systemd service and timer named {{timer}} that runs /usr/local/bin/{{timer}}.sh every {{every}} minutes (OnCalendar). The timer must be active now and after a reboot.\n3. Using at, schedule /usr/local/bin/notify-maint.sh to run once as root tomorrow at {{athour}}:00."
+  }
+}

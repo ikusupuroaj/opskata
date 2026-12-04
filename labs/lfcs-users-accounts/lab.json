@@ -1,0 +1,125 @@
+{
+  "title": "本機帳號、群組與共用資料夾",
+  "exam": "LFCS",
+  "domain": "使用者與群組",
+  "competency": "本機帳號與群組",
+  "competencyId": "U1",
+  "minutes": 20,
+  "params": {
+    "group": {
+      "choices": [
+        "devteam",
+        "opsteam",
+        "webteam",
+        "qateam",
+        "dbteam"
+      ],
+      "default": "devteam"
+    },
+    "staff": {
+      "choices": [
+        "alice",
+        "carol",
+        "emma",
+        "grace",
+        "irene"
+      ],
+      "default": "alice"
+    },
+    "contractor": {
+      "choices": [
+        "bob",
+        "david",
+        "frank",
+        "henry",
+        "kevin"
+      ],
+      "default": "bob"
+    },
+    "expire": {
+      "date": [
+        "2027-01-31",
+        "2028-12-31"
+      ],
+      "default": "2027-12-31"
+    },
+    "shared": {
+      "choices": [
+        "/srv/projects",
+        "/srv/shared",
+        "/srv/teamdata",
+        "/opt/collab"
+      ],
+      "default": "/srv/projects"
+    }
+  },
+  "vms": [
+    {
+      "name": "main",
+      "image": "24.04",
+      "cpus": 1,
+      "memory": "1G",
+      "disk": "5G",
+      "cloudInit": "cloud-init.yaml"
+    }
+  ],
+  "terminal": "main",
+  "verifyOn": "main",
+  "scenario": "專案組來了兩位新同事：正職的 {{staff}} 和約聘的 {{contractor}}（合約到 {{expire}}）。請幫他們開帳號，並準備一個只有專案組成員能進入的共用資料夾，裡面新增的檔案要自動歸專案組所有。",
+  "steps": [
+    {
+      "id": "s1",
+      "title": "建立專案組群組 {{group}}",
+      "detail": "建立一個名為 {{group}} 的群組。",
+      "hints": [
+        "群組是用來一次管理多人權限的單位，Linux 有專門新增群組的指令。",
+        "使用 groupadd，記得要管理員權限。",
+        "sudo groupadd {{group}}"
+      ]
+    },
+    {
+      "id": "s2",
+      "title": "建立正職同事 {{staff}}",
+      "detail": "建立使用者 {{staff}}：要有家目錄、登入 shell 為 /bin/bash，並把 {{group}} 設為附加群組。",
+      "hints": [
+        "新增使用者的指令可以一次指定家目錄、shell 和附加群組。用 man useradd 查參數。",
+        "useradd 的 -m（建家目錄）、-s（shell）、-G（附加群組）。",
+        "sudo useradd -m -s /bin/bash -G {{group}} {{staff}}"
+      ]
+    },
+    {
+      "id": "s3",
+      "title": "建立約聘同事 {{contractor}}，帳號 {{expire}} 到期",
+      "detail": "建立使用者 {{contractor}} 並加入 {{group}}，帳號到期日設為 {{expire}}。",
+      "hints": [
+        "先建帳號，再設定「帳號到期日」（不是密碼到期日）。",
+        "useradd 建立帳號後，用 chage -E 設定到期日；chage -l 可以檢查。",
+        "sudo useradd -m -G {{group}} {{contractor}} && sudo chage -E {{expire}} {{contractor}}"
+      ]
+    },
+    {
+      "id": "s4",
+      "title": "準備共用資料夾 {{shared}}",
+      "detail": "建立 {{shared}}：擁有者 root、群組 {{group}}，權限 2770（群組可讀寫、其他人不能進入，並啟用 setgid 讓新檔案自動繼承群組）。",
+      "hints": [
+        "需要三個動作：建目錄、改群組、改權限。開頭的 2 代表 setgid。",
+        "mkdir、chgrp（或 chown）、chmod。",
+        "sudo mkdir -p {{shared}} && sudo chgrp {{group}} {{shared}} && sudo chmod 2770 {{shared}}"
+      ]
+    },
+    {
+      "id": "s5",
+      "title": "以 {{staff}} 身分建立檔案，確認群組自動繼承",
+      "detail": "以 {{staff}} 的身分在 {{shared}} 建立 README.txt，然後用 ls -l 確認它的群組是 {{group}}。",
+      "hints": [
+        "不用切換登入，可以用管理員權限「以某個使用者的身分」執行一個指令。",
+        "sudo -u {{staff}} 加上 touch；再用 ls -l 看結果。",
+        "sudo -u {{staff}} touch {{shared}}/README.txt && sudo ls -l {{shared}}"
+      ]
+    }
+  ],
+  "task": {
+    "host": "node01",
+    "text": "On node01, perform the following:\n1. Create a group named {{group}}.\n2. Create user {{staff}} with a home directory, login shell /bin/bash, and {{group}} as a supplementary group.\n3. Create user {{contractor}} as a member of {{group}}. {{contractor}}'s account must expire on {{expire}}.\n4. Create {{shared}} owned by root and group {{group}}, mode 2770, so new files inherit the group.\n5. As {{staff}}, create {{shared}}/README.txt."
+  }
+}

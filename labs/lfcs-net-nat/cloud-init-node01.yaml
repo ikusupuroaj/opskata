@@ -1,0 +1,31 @@
+#cloud-config
+# LFCS 網路 › 封包過濾、埠轉址、NAT — node01（閘道；內部管理服務在 8000 埠）
+hostname: node01
+package_update: false
+package_upgrade: false
+write_files:
+  - path: /srv/admin/index.html
+    permissions: "0644"
+    content: |
+      node01 internal admin console
+  - path: /etc/systemd/system/lab-admin.service
+    permissions: "0644"
+    content: |
+      [Unit]
+      Description=LFCS lab internal admin service (port 8000)
+      After=network-online.target
+      [Service]
+      ExecStart=/usr/bin/python3 -m http.server 8000 --bind 0.0.0.0 --directory /srv/admin
+      Restart=always
+      [Install]
+      WantedBy=multi-user.target
+  - path: /etc/motd
+    permissions: "0644"
+    content: |
+
+      == LFCS 練習：埠轉址與 NAT（node01）==
+      lab-admin.service 是內部管理服務（8000 埠），只能擋、不能停用。
+      不要擋掉 22 埠，否則終端機與驗證都會失效。
+runcmd:
+  - [systemctl, daemon-reload]
+  - [systemctl, enable, --now, lab-admin.service]

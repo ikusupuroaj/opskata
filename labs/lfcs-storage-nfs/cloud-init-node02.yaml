@@ -1,0 +1,41 @@
+#cloud-config
+# LFCS 儲存 › 遠端檔案系統與網路區塊裝置 — node02（NFS 與 NBD 伺服器）
+hostname: node02
+package_update: true
+package_upgrade: false
+packages:
+  - nfs-kernel-server
+  - nbd-server
+write_files:
+  - path: /etc/exports.d/lab.exports
+    permissions: "0644"
+    content: |
+      /srv/nfs/{{share}} *(rw,sync,no_subtree_check)
+  - path: /etc/nbd-server/config
+    permissions: "0644"
+    content: |
+      [generic]
+          user = nbd
+          group = nbd
+          allowlist = true
+      [{{exp}}]
+          exportname = /srv/nbd/{{exp}}.img
+  - path: /etc/motd
+    permissions: "0644"
+    content: |
+
+      == LFCS 練習：NFS 與 NBD（node02，伺服器）==
+      這台是伺服器，題目要在 node01 上做。
+runcmd:
+  - mkdir -p /srv/nfs/{{share}} /srv/nbd
+  - echo 'LAB-S4 NFS share {{share}} on node02' > /srv/nfs/{{share}}/README.txt
+  - chmod 777 /srv/nfs/{{share}}
+  - truncate -s 64M /srv/nbd/{{exp}}.img
+  - mkfs.ext4 -q -F /srv/nbd/{{exp}}.img
+  - mount -o loop /srv/nbd/{{exp}}.img /mnt
+  - echo 'LAB-S4 NBD export {{exp}} on node02' > /mnt/README.txt
+  - umount /mnt
+  - chown nbd:nbd /srv/nbd/{{exp}}.img
+  - exportfs -ra
+  - systemctl enable nfs-server nbd-server
+  - systemctl restart nfs-server nbd-server

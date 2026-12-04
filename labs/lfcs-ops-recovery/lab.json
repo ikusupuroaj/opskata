@@ -1,0 +1,84 @@
+{
+  "title": "修復損毀的檔案系統與寫錯的 fstab",
+  "exam": "LFCS",
+  "domain": "維運部署",
+  "competency": "從硬體、系統或檔案系統故障復原",
+  "competencyId": "O5",
+  "minutes": 25,
+  "params": {
+    "data": {
+      "choices": ["/srv/data", "/srv/projects", "/srv/records"],
+      "default": "/srv/data"
+    },
+    "file": {
+      "choices": ["customers.csv", "orders.csv", "inventory.csv"],
+      "default": "customers.csv"
+    },
+    "logs": {
+      "choices": ["/srv/logs", "/srv/audit", "/var/applogs"],
+      "default": "/srv/logs"
+    }
+  },
+  "vms": [
+    {
+      "name": "node01",
+      "image": "24.04",
+      "cpus": 1,
+      "memory": "1G",
+      "disk": "5G",
+      "cloudInit": "cloud-init.yaml",
+      "disks": ["512M", "512M"]
+    }
+  ],
+  "terminal": "node01",
+  "verifyOn": "node01",
+  "scenario": "node01 昨晚斷電後出了兩個問題：① 資料磁碟 /dev/loop10（應該掛在 {{data}}）掛不上去，系統說找不到檔案系統，但上面的 {{file}} 很重要，不能重新格式化；② 日誌磁碟 /dev/loop11 是 ext4，值班同事緊急處理時把它以唯讀方式掛到 {{logs}}，程式寫不進日誌，而且 /etc/fstab 裡它那一行寫錯了，重開機後根本掛不上。請把兩顆磁碟都修好，重開機後都要正常掛載。",
+  "steps": [
+    {
+      "id": "fsck",
+      "title": "修復 /dev/loop10 的檔案系統，資料不能遺失",
+      "detail": "/dev/loop10 是 ext4，但主要的 superblock 壞了。用檔案系統檢查工具修好它，{{file}} 的內容要和原本一樣（不能重新格式化）。",
+      "hints": [
+        "ext4 會在磁碟上多存幾份 superblock 備份；主要那份壞掉時，可以叫 fsck 改用備份來修。修之前確認它沒有被掛載。",
+        "mke2fs -n /dev/loop10 只會「假裝格式化」並列出備份 superblock 的位置（不會寫入）；e2fsck -b <備份位置> 用備份修復。",
+        "sudo mke2fs -n /dev/loop10（看 Superblock backups stored on blocks: 32768, …）→ sudo e2fsck -fy -b 32768 /dev/loop10; sudo blkid /dev/loop10（e2fsck 結束碼 1 代表「已修正錯誤」，是正常的）"
+      ]
+    },
+    {
+      "id": "mount",
+      "title": "重開機後 {{data}} 掛著修好的 /dev/loop10",
+      "detail": "/etc/fstab 已有 {{data}} 這一行。修好檔案系統後確認它掛得上去，而且重開機後會自動掛上。驗證時會重開機後再檢查。",
+      "hints": [
+        "檔案系統修好後，fstab 原本那一行就能用了。先用 mount -a 測試，確認不會出錯。",
+        "sudo systemctl daemon-reload && sudo mount -a；用 findmnt {{data}} 確認，再 ls {{data}} 看 {{file}} 還在。",
+        "sudo systemctl daemon-reload && sudo mount -a && findmnt {{data}} && ls -l {{data}}"
+      ],
+      "afterReboot": true
+    },
+    {
+      "id": "rw",
+      "title": "讓 {{logs}} 恢復可寫入",
+      "detail": "{{logs}} 目前以唯讀（ro）掛載。不要卸載，直接把它改回可讀寫（rw）。",
+      "hints": [
+        "掛載中的檔案系統可以用 remount 改選項，不必先卸載。findmnt 的 OPTIONS 欄第一個是 ro 或 rw。",
+        "mount -o remount,rw <掛載點>；改完用 findmnt {{logs}} 確認，再試著 touch 一個檔案。",
+        "sudo mount -o remount,rw {{logs}} && findmnt {{logs}} && sudo touch {{logs}}/write-test && sudo rm {{logs}}/write-test"
+      ]
+    },
+    {
+      "id": "fstab",
+      "title": "修正 fstab，重開機後 {{logs}} 正常掛上",
+      "detail": "找出 /etc/fstab 裡 {{logs}} 那一行哪裡寫錯並修正（/dev/loop11 是 ext4）。驗證時會重開機後再檢查它有沒有以可讀寫方式掛上。",
+      "hints": [
+        "fstab 的第 3 欄是檔案系統類型，要和磁碟實際的類型一致；實際類型用 blkid 或 lsblk -f 查。寫錯時 mount 會失敗。",
+        "把 {{logs}} 那一行的 xfs 改成 ext4。改完 systemctl daemon-reload，再用 findmnt --verify 檢查整份 fstab 有沒有錯。",
+        "sudo sed -i '\\#[[:space:]]{{logs}}[[:space:]]#s/[[:space:]]xfs[[:space:]]/ ext4 /' /etc/fstab && sudo systemctl daemon-reload && sudo findmnt --verify && grep {{logs}} /etc/fstab"
+      ],
+      "afterReboot": true
+    }
+  ],
+  "task": {
+    "host": "node01",
+    "text": "On node01:\n1. The ext4 filesystem on /dev/loop10 cannot be mounted because its primary superblock is damaged. Repair it without losing the data in {{file}}.\n2. Make sure /dev/loop10 is mounted at {{data}} and stays mounted after a reboot.\n3. The filesystem at {{logs}} is mounted read-only. Make it writable without unmounting it.\n4. Fix the /etc/fstab entry for {{logs}} (/dev/loop11, ext4) so it mounts correctly at boot."
+  }
+}

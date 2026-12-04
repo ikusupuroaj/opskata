@@ -1,0 +1,62 @@
+{
+  "title": "測試：多台主機與 base（node01 為 Fedora）",
+  "exam": "LFCS",
+  "domain": "測試",
+  "competency": "測試",
+  "competencyId": "N5",
+  "minutes": 10,
+  "scenario": "後端能力測試用題目（不會出現在入口頁）",
+  "task": {
+    "host": "base",
+    "text": "Backend capability probe."
+  },
+  "vms": [
+    {
+      "name": "base",
+      "image": "24.04",
+      "cpus": 1,
+      "memory": "512M",
+      "disk": "5G",
+      "cloudInit": "cloud-init-base.yaml"
+    },
+    {
+      "name": "node01",
+      "image": "fedora",
+      "cpus": 1,
+      "memory": "1G",
+      "disk": "8G",
+      "cloudInit": "cloud-init-node01.yaml"
+    }
+  ],
+  "steps": [
+    {
+      "id": "from-base",
+      "title": "從 base 用 ssh 在 node01 建檔",
+      "detail": "從 base 用 ssh 在 node01 建檔",
+      "hints": [
+        "方向",
+        "指令",
+        "完整解答"
+      ]
+    },
+    {
+      "id": "persist",
+      "title": "重開機後 base 仍能用名稱 ssh 到 node01",
+      "detail": "重開機後 base 仍能用名稱 ssh 到 node01",
+      "hints": [
+        "方向",
+        "指令",
+        "完整解答"
+      ],
+      "afterReboot": true
+    }
+  ],
+  "terminal": "base",
+  "checks": {
+    "base": "check-base.sh",
+    "node01": "check-node01.sh"
+  },
+  "solutions": {
+    "base": "solution-base.sh"
+  }
+}

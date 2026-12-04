@@ -1,0 +1,75 @@
+{
+  "title": "用 netplan 把兩張網卡組成 bonding",
+  "exam": "LFCS",
+  "domain": "網路",
+  "competency": "bridge 與 bonding",
+  "competencyId": "N7",
+  "minutes": 20,
+  "params": {
+    "ip": {
+      "choices": ["192.168.100.10", "192.168.110.20", "192.168.120.30", "192.168.130.40"],
+      "default": "192.168.100.10"
+    }
+  },
+  "vms": [
+    {
+      "name": "node01",
+      "image": "24.04",
+      "cpus": 1,
+      "memory": "1G",
+      "disk": "5G",
+      "cloudInit": "cloud-init.yaml",
+      "nics": 2
+    }
+  ],
+  "terminal": "node01",
+  "verifyOn": "node01",
+  "scenario": "node01 多接了兩張網卡 ens4、ens5。為了讓其中一張斷線時服務不中斷，請把它們組成主備援（active-backup）的 bond0，給它固定位址 {{ip}}/24，而且重開機後設定要還在。eth0 是終端機連線用的網卡，不要動它。",
+  "steps": [
+    {
+      "id": "mode",
+      "title": "建立 bond0，模式為 active-backup",
+      "detail": "建立名為 bond0 的 bonding 介面，模式設為 active-backup（一張工作、一張待命）。",
+      "hints": [
+        "Ubuntu 的網路設定由 netplan 管理：在 /etc/netplan/ 新增一個 .yaml 檔，用 netplan 套用。看 /etc/netplan/ 裡現有的檔案當範例，不要改 eth0 那份。",
+        "yaml 裡在 network 底下加 bonds: → bond0: → parameters: → mode: active-backup。man netplan 有完整欄位說明（也可以看 /usr/share/doc/netplan*/examples）。",
+        "建立 /etc/netplan/60-bond0.yaml（完整內容見第 3 步（固定位址）的完整解答），設好權限 sudo chmod 600 /etc/netplan/60-bond0.yaml，再執行 sudo netplan apply，用 cat /proc/net/bonding/bond0 確認模式。"
+      ]
+    },
+    {
+      "id": "members",
+      "title": "把 ens4、ens5 加進 bond0",
+      "detail": "讓 ens4 與 ens5 成為 bond0 的成員；兩張網卡本身不設位址。",
+      "hints": [
+        "成員網卡要先在 ethernets: 底下列出來（不設位址），再在 bond0 的 interfaces: 裡引用。",
+        "ethernets: 底下寫 ens4: {dhcp4: false}、ens5: {dhcp4: false}；bond0 底下寫 interfaces: [ens4, ens5]。",
+        "/proc/net/bonding/bond0 裡應該看到兩行 Slave Interface: ens4 與 ens5。"
+      ]
+    },
+    {
+      "id": "ip",
+      "title": "給 bond0 固定位址 {{ip}}/24",
+      "detail": "位址要設在 bond0 上，不是設在 ens4 或 ens5 上。",
+      "hints": [
+        "bond0 底下用 addresses: 設定固定位址，記得寫網路遮罩長度 /24。",
+        "netplan 設定檔權限要是 600（sudo chmod 600），否則會跳警告。用 sudo netplan try 試套用，設錯會自動還原；確認沒問題再 netplan apply。",
+        "sudo tee /etc/netplan/60-bond0.yaml <<'EOF'\nnetwork:\n  version: 2\n  ethernets:\n    ens4: {dhcp4: false}\n    ens5: {dhcp4: false}\n  bonds:\n    bond0:\n      interfaces: [ens4, ens5]\n      addresses: [{{ip}}/24]\n      parameters:\n        mode: active-backup\nEOF\nsudo chmod 600 /etc/netplan/60-bond0.yaml && sudo netplan apply && ip -br addr show bond0"
+      ]
+    },
+    {
+      "id": "persist",
+      "title": "重開機後設定仍在",
+      "detail": "驗證時會重開機，再檢查 bond0 的模式、成員與位址是否都還在。",
+      "hints": [
+        "用 ip link add、ip addr add 這類指令做的設定只存在記憶體裡，重開機就消失；要寫進 /etc/netplan 才會保留。",
+        "確認設定檔在 /etc/netplan/ 底下、副檔名是 .yaml，並用 sudo netplan get 看 netplan 讀到的最終設定裡有沒有 bond0。",
+        "照第 3 步（固定位址）的完整解答寫進 /etc/netplan/60-bond0.yaml 並執行 sudo netplan apply；想自己確認可以 sudo reboot，連回來後再看 cat /proc/net/bonding/bond0。"
+      ],
+      "afterReboot": true
+    }
+  ],
+  "task": {
+    "host": "node01",
+    "text": "On node01, configure a bond named bond0 using interfaces ens4 and ens5 in active-backup mode. Assign the static address {{ip}}/24 to bond0. The configuration must persist across reboots. Do not change the configuration of eth0."
+  }
+}

@@ -1,0 +1,78 @@
+{
+  "title": "SELinux：強制模式、網站目錄標籤與 boolean",
+  "exam": "LFCS",
+  "domain": "維運部署",
+  "competency": "SELinux",
+  "competencyId": "O8",
+  "minutes": 20,
+  "params": {
+    "dir": {
+      "choices": ["/srv/web", "/data/www"],
+      "default": "/srv/web"
+    },
+    "bool": {
+      "choices": ["httpd_can_network_connect", "httpd_enable_homedirs", "httpd_read_user_content", "httpd_use_nfs"],
+      "default": "httpd_can_network_connect"
+    }
+  },
+  "vms": [
+    {
+      "name": "node01",
+      "image": "fedora",
+      "cpus": 1,
+      "memory": "1G",
+      "disk": "8G",
+      "cloudInit": "cloud-init.yaml"
+    }
+  ],
+  "terminal": "node01",
+  "verifyOn": "node01",
+  "scenario": "node01 是一台 Fedora，網站伺服器 httpd 的網站目錄被搬到非預設位置 {{dir}}。前一位管理員為了讓網站能動，把 SELinux 改成 permissive（寬鬆模式）。請把 SELinux 改回強制模式，用正確的方式讓 httpd 能讀 {{dir}}，並開啟 {{bool}}；重開機後都要有效。",
+  "steps": [
+    {
+      "id": "mode",
+      "title": "SELinux 改回 Enforcing，設定檔也要改",
+      "detail": "現在的模式要是 Enforcing，而且 /etc/selinux/config 也要是 enforcing，否則重開機會變回 permissive。",
+      "hints": [
+        "getenforce 看現在的模式；setenforce 只改當下；開機時用哪個模式寫在 /etc/selinux/config 的 SELINUX= 那一行。",
+        "sudo setenforce 1 立刻切成 Enforcing；再編輯 /etc/selinux/config，把 SELINUX=permissive 改成 SELINUX=enforcing。改回 Enforcing 後網站會回 403，這是正常的，下一步處理。",
+        "sudo setenforce 1\nsudo sed -i 's/^SELINUX=.*/SELINUX=enforcing/' /etc/selinux/config\ngetenforce; grep ^SELINUX= /etc/selinux/config"
+      ]
+    },
+    {
+      "id": "context",
+      "title": "讓 {{dir}} 的檔案標成 httpd_sys_content_t",
+      "detail": "用 SELinux 規則（semanage fcontext）登記 {{dir}} 底下所有檔案的類型，再套用到現有檔案；在 Enforcing 下 curl http://localhost/ 要回 200。只用 chcon 改的會被抓到。",
+      "hints": [
+        "ls -Z {{dir}} 看檔案目前的類型；httpd 只能讀 httpd_sys_content_t 這類類型。chcon 只改檔案本身，重新標記（restorecon 或整機 relabel）就會被改回去；要先用 semanage fcontext 登記規則，再用 restorecon 套用。",
+        "semanage fcontext -a -t httpd_sys_content_t '<目錄>(/.*)?' 登記規則（括號那段代表目錄底下所有檔案）；restorecon -Rv <目錄> 套用。man semanage-fcontext 的 EXAMPLES 有一模一樣的例子。",
+        "sudo semanage fcontext -a -t httpd_sys_content_t '{{dir}}(/.*)?'\nsudo restorecon -Rv {{dir}}\nls -Z {{dir}}; curl -s -o /dev/null -w '%{http_code}\\n' http://localhost/"
+      ]
+    },
+    {
+      "id": "bool",
+      "title": "開啟 {{bool}} 並永久保存",
+      "detail": "{{bool}} 要是 on，而且重開機後仍是 on。",
+      "hints": [
+        "getsebool {{bool}} 看目前值；boolean 是 SELinux 規則裡預先寫好的開關。",
+        "setsebool 不加 -P 只改當下，重開機就還原；加 -P 才會寫進規則永久保存（要跑十幾秒）。",
+        "sudo setsebool -P {{bool}} on\ngetsebool {{bool}}"
+      ]
+    },
+    {
+      "id": "persist",
+      "title": "重開機後設定仍在",
+      "detail": "驗證時會重開機，再檢查：仍是 Enforcing、網站回 200、{{bool}} 仍開啟。",
+      "hints": [
+        "setenforce、chcon、不加 -P 的 setsebool 都只在當下有效。",
+        "逐項確認永久設定：grep ^SELINUX= /etc/selinux/config、sudo semanage fcontext -l -C、sudo semanage boolean -l -C。",
+        "照第 1～3 步的完整解答做；想自己確認可以 sudo reboot，連回來後 getenforce、ls -Z {{dir}}、getsebool {{bool}}、curl http://localhost/。"
+      ],
+      "afterReboot": true
+    }
+  ],
+  "task": {
+    "host": "node01",
+    "text": "On node01, SELinux has been set to permissive. Set SELinux to enforcing mode, both now and persistently. The Apache web server (httpd) serves its content from {{dir}}: configure a persistent SELinux file context rule so that {{dir}} and everything under it is labeled httpd_sys_content_t, apply it, and make sure http://localhost/ is served in enforcing mode. Also enable the SELinux boolean {{bool}} persistently."
+  }
+}

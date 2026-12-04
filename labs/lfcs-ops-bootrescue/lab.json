@@ -1,0 +1,65 @@
+{
+  "title": "忘記 root 密碼：從開機選單進入救援並重設",
+  "exam": "LFCS",
+  "domain": "維運部署",
+  "competency": "從硬體、系統或檔案系統故障復原",
+  "competencyId": "O5",
+  "minutes": 25,
+  "params": {
+    "vm": {
+      "choices": [
+        "web01",
+        "files02",
+        "mail03"
+      ],
+      "default": "web01"
+    },
+    "pw": {
+      "choices": [
+        "Boot-Fix-77",
+        "Rescue-Root-42",
+        "Lfcs-Reset-24"
+      ],
+      "default": "Boot-Fix-77"
+    }
+  },
+  "vms": [
+    {
+      "name": "node01",
+      "image": "24.04",
+      "cpus": 2,
+      "memory": "2G",
+      "disk": "10G",
+      "cloudInit": "cloud-init.yaml"
+    }
+  ],
+  "terminal": "node01",
+  "verifyOn": "node01",
+  "scenario": "node01 是一台 KVM 主機，上面跑著虛擬機 {{vm}}。{{vm}} 的 root 密碼沒有人記得，也沒有其他能用 sudo 的帳號。請透過開機選單（GRUB）進入救援 shell，把 root 密碼改成 {{pw}}，再讓 {{vm}} 正常開機到登入畫面。{{vm}} 沒有網路，只能從序列主控台操作（這部分是練習環境的操作方式，不是本題重點）：要看到開機選單，在 node01 執行 sudo virsh reset {{vm}}; sudo virsh console {{vm}}，選單倒數 15 秒內按 e；只接主控台時畫面沒動是正常的，按 Enter 會出現 login:；離開主控台按 Ctrl+]。",
+  "steps": [
+    {
+      "id": "password",
+      "title": "{{vm}} 的 root 密碼改成 {{pw}}",
+      "detail": "在開機選單編輯開機參數，讓系統開機後直接進 shell（不需要密碼），在裡面把 root 密碼改成 {{pw}}。驗證時會從序列主控台用 root／{{pw}} 登入。（驗證時會接管主控台：你開著的 virsh console 會被中斷，再接一次就好；若你在主控台登入著 root，會先幫你登出。）",
+      "hints": [
+        "開機選單可以臨時修改這一次的開機參數。核心參數 init= 能指定開機後「第一個執行的程式」，換成 shell 就能不經登入直接拿到 root。",
+        "在選單按 e → 用方向鍵移到 linux 開頭那一行，按 End（沒反應就按 Ctrl+e）移到行尾，加上 rw init=/bin/bash（rw 讓根目錄一開始就可寫）→ Ctrl+x 開機。進到 # 提示字元後用 passwd 或 chpasswd 改密碼；如果寫入失敗，用 mount -o remount,rw / 把根目錄改成可寫。",
+        "選單裡按 e → linux 那行行尾加「 rw init=/bin/bash」→ Ctrl+x；進到 shell 後：echo 'root:{{pw}}' | chpasswd ; sync"
+      ]
+    },
+    {
+      "id": "boot",
+      "title": "救援後讓 {{vm}} 回到正常開機，用新密碼登入",
+      "detail": "改好密碼後讓 {{vm}} 回到正常開機流程（不再停在救援 shell），序列主控台出現 login: 提示，而且能用 root／{{pw}} 登入。",
+      "hints": [
+        "救援 shell 是用 bash 取代了正常的開機程式（systemd），而且它就是系統的第一個程式：在裡面打 exit 會讓 {{vm}} 當掉。只要把 systemd 叫回來，或重新開機（這次不改參數）就好。",
+        "在救援 shell 裡用 exec 讓 /sbin/init 取代目前的 bash，就會繼續正常開機；或 sync 之後 reboot -f（救援 shell 裡沒有 systemd，單打 reboot 沒有作用），也可以在 node01 上 sudo virsh reset {{vm}}。",
+        "在救援 shell：sync ; exec /sbin/init（等到出現 {{vm}} login:，可以直接用 root／{{pw}} 登入試試）"
+      ]
+    }
+  ],
+  "task": {
+    "host": "node01",
+    "text": "The virtual machine {{vm}} runs on node01 (console: sudo virsh console {{vm}}). Nobody knows its root password.\n1. Reset the root password of {{vm}} to {{pw}} by interrupting the boot process.\n2. Make sure {{vm}} then boots normally to the login prompt."
+  }
+}

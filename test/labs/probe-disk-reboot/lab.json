@@ -1,0 +1,71 @@
+{
+  "title": "測試：練習磁碟、額外網卡、重開機後驗收",
+  "exam": "LFCS",
+  "domain": "測試",
+  "competency": "測試",
+  "competencyId": "S1",
+  "minutes": 10,
+  "scenario": "後端能力測試用題目（不會出現在入口頁）",
+  "task": {
+    "host": "node01",
+    "text": "Backend capability probe."
+  },
+  "vms": [
+    {
+      "name": "node01",
+      "image": "24.04",
+      "cpus": 1,
+      "memory": "1G",
+      "disk": "6G",
+      "cloudInit": "cloud-init.yaml",
+      "disks": [
+        "1G",
+        "1G"
+      ],
+      "nics": 2
+    }
+  ],
+  "steps": [
+    {
+      "id": "runtime",
+      "title": "只在執行中存在的狀態（重開機後會消失，應取重開機前結果）",
+      "detail": "只在執行中存在的狀態（重開機後會消失，應取重開機前結果）",
+      "hints": [
+        "方向",
+        "指令",
+        "完整解答"
+      ]
+    },
+    {
+      "id": "lvm",
+      "title": "建立 VG 與 LV",
+      "detail": "建立 VG 與 LV",
+      "hints": [
+        "方向",
+        "指令",
+        "完整解答"
+      ]
+    },
+    {
+      "id": "mount",
+      "title": "開機自動掛載（重開機後檢查）",
+      "detail": "開機自動掛載（重開機後檢查）",
+      "hints": [
+        "方向",
+        "指令",
+        "完整解答"
+      ],
+      "afterReboot": true
+    },
+    {
+      "id": "nics",
+      "title": "啟用兩張額外網卡",
+      "detail": "啟用兩張額外網卡",
+      "hints": [
+        "方向",
+        "指令",
+        "完整解答"
+      ]
+    }
+  ]
+}

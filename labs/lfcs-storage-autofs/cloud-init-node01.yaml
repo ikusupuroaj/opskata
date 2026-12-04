@@ -1,0 +1,13 @@
+#cloud-config
+# LFCS 儲存 › 自動掛載 — node01（用戶端；套件由學員自己安裝）
+hostname: node01
+package_update: false
+package_upgrade: false
+write_files:
+  - path: /etc/motd
+    permissions: "0644"
+    content: |
+
+      == LFCS 練習：autofs（node01）==
+      NFS 伺服器是 node02（分享 /srv/nfs）。套件請自己安裝（sudo apt update 後再 apt install）。
+      做完按「驗證」：會先檢查一次、重開所有主機，再存取目錄檢查是否自動掛上。

@@ -1,0 +1,26 @@
+#cloud-config
+# LFCS 維運部署 › 容器 — 練習環境初始設定（docker 與 podman 都裝；docker 不改 FORWARD 預設規則，避免 podman 對外的埠被擋）
+hostname: node01
+package_update: true
+package_upgrade: false
+packages: [docker.io, podman]
+write_files:
+  - path: /etc/docker/daemon.json
+    permissions: "0644"
+    content: |
+      {"ip-forward-no-drop": true}
+  - path: '{{webdir}}/index.html'
+    permissions: "0644"
+    content: |
+      {{token}} served from {{webdir}}
+  - path: /etc/motd
+    permissions: "0644"
+    content: |
+
+      == LFCS 練習：容器（node01）==
+      docker 和 podman 都已安裝，選一套用就好（記得加 sudo）。
+      網頁檔案在 {{webdir}}。
+      先試著只看網頁上的「實考題型」完成；卡住再看步驟與提示。
+      做完按「驗證」：會先檢查一次、重開機，再檢查網站是否自己回來。
+runcmd:
+  - [systemctl, enable, --now, docker]

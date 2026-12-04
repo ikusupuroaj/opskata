@@ -1,0 +1,13 @@
+#cloud-config
+# LFCS 儲存 › 虛擬檔案系統 — 練習環境初始設定
+hostname: node01
+package_update: false
+package_upgrade: false
+write_files:
+  - path: /etc/motd
+    permissions: "0644"
+    content: |
+
+      == LFCS 練習：tmpfs 與 /proc、/sys（node01）==
+      先試著只看網頁上的「實考題型」完成；卡住再看步驟與提示。
+      做完按「驗證」：會先檢查一次、重開機，再檢查 tmpfs 是否自動掛上。

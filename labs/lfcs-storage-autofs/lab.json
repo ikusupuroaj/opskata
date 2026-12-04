@@ -1,0 +1,92 @@
+{
+  "title": "用 autofs 在存取時自動掛載 NFS 目錄",
+  "exam": "LFCS",
+  "domain": "儲存",
+  "competency": "自動掛載（automounter）",
+  "competencyId": "S6",
+  "minutes": 20,
+  "params": {
+    "base": {
+      "choices": ["/remote", "/mnt/projects", "/srv/auto"],
+      "default": "/remote"
+    },
+    "a": {
+      "choices": ["alpha", "sales", "design"],
+      "default": "alpha"
+    },
+    "b": {
+      "choices": ["beta", "legal", "ops"],
+      "default": "beta"
+    },
+    "t": {
+      "int": [60, 300],
+      "step": 60,
+      "default": 120
+    }
+  },
+  "vms": [
+    {
+      "name": "node01",
+      "image": "24.04",
+      "cpus": 1,
+      "memory": "1G",
+      "disk": "5G",
+      "cloudInit": "cloud-init-node01.yaml"
+    },
+    {
+      "name": "node02",
+      "image": "24.04",
+      "cpus": 1,
+      "memory": "1G",
+      "disk": "5G",
+      "cloudInit": "cloud-init-node02.yaml"
+    }
+  ],
+  "terminal": "node01",
+  "checks": {
+    "node01": "check-node01.sh"
+  },
+  "solutions": {
+    "node01": "solution-node01.sh"
+  },
+  "scenario": "node02 用 NFS 分享 /srv/nfs，底下每個子目錄是一個專案（{{a}}、{{b}}…，之後還會增加）。請在 node01 用 autofs 設定：存取 {{base}}/<專案名稱> 時，自動掛上 node02:/srv/nfs/<專案名稱>，閒置 {{t}} 秒後自動卸載。之後新增專案不必改設定，而且重開機後仍有效。不要用 /etc/fstab 固定掛載。",
+  "steps": [
+    {
+      "id": "map",
+      "title": "autofs 接管 {{base}}，閒置 {{t}} 秒卸載",
+      "detail": "安裝並啟用 autofs，在主設定裡讓 {{base}} 由一個對應檔管理，閒置逾時設為 {{t}} 秒。驗證時會重開機後再檢查。",
+      "hints": [
+        "autofs 的主設定 /etc/auto.master（或 /etc/auto.master.d/*.autofs）每一行：「要接管的目錄 對應檔 選項」。逾時用 --timeout=秒數。",
+        "sudo apt install -y autofs nfs-common；新增 /etc/auto.master.d/lab.autofs，內容「{{base}} /etc/auto.lab --timeout={{t}}」。autofs 要 enable，重開機才會自動啟動。",
+        "sudo apt update && sudo apt install -y autofs nfs-common && echo '{{base}} /etc/auto.lab --timeout={{t}}' | sudo tee /etc/auto.master.d/lab.autofs && sudo systemctl enable autofs"
+      ],
+      "afterReboot": true
+    },
+    {
+      "id": "one",
+      "title": "存取 {{base}}/{{a}} 時自動掛上 node02:/srv/nfs/{{a}}",
+      "detail": "在對應檔裡設定，讓 ls {{base}}/{{a}} 時自動掛上 node02 的 /srv/nfs/{{a}}，看得到 README.txt。驗證時會重開機後再檢查。",
+      "hints": [
+        "對應檔每一行：「子目錄名稱 掛載選項 來源」。NFS 來源寫成 主機:路徑。autofs 的目錄平常是空的，要直接存取完整路徑才會掛上（ls {{base}} 看不到東西是正常的）。",
+        "在 /etc/auto.lab 寫一行 {{a}} -rw node02:/srv/nfs/{{a}}；改完 sudo systemctl restart autofs，再 ls {{base}}/{{a}}。",
+        "echo '{{a}} -rw node02:/srv/nfs/{{a}}' | sudo tee /etc/auto.lab && sudo systemctl restart autofs && ls {{base}}/{{a}} && findmnt {{base}}/{{a}}"
+      ],
+      "afterReboot": true
+    },
+    {
+      "id": "wild",
+      "title": "任何專案名稱都能自動掛上（例如 {{b}}）",
+      "detail": "改成萬用寫法：存取 {{base}}/<任何名稱> 都掛上 node02:/srv/nfs/<同一個名稱>，以後新增專案不必改設定。驗證時會用 {{b}} 測試（重開機後）。",
+      "hints": [
+        "對應檔的鍵可以用 * 代表任何名稱，來源路徑裡的 & 會被換成那個名稱。",
+        "把 /etc/auto.lab 改成一行：* -rw node02:/srv/nfs/&；重啟 autofs 後 ls {{base}}/{{b}} 測試。",
+        "echo '* -rw node02:/srv/nfs/&' | sudo tee /etc/auto.lab && sudo systemctl restart autofs && ls {{base}}/{{a}} {{base}}/{{b}}"
+      ],
+      "afterReboot": true
+    }
+  ],
+  "task": {
+    "host": "node01",
+    "text": "node02 exports /srv/nfs via NFS; each subdirectory is a project.\nOn node01, configure autofs so that accessing {{base}}/<name> automatically mounts node02:/srv/nfs/<name> for any project name (for example {{a}} and {{b}}). Unmount after {{t}} seconds of inactivity. The configuration must persist across reboots. Do not use /etc/fstab."
+  }
+}

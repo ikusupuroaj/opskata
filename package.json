@@ -1,0 +1,20 @@
+{
+  "name": "opskata",
+  "version": "0.9.0",
+  "private": true,
+  "description": "opskata 維運修煉場：Linux 維運實機練習平台（零 npm 相依）",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node server/server.js",
+    "test": "node --test test/*.test.js"
+  },
+  "license": "MIT",
+  "author": "ikusupuroaj",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ikusupuroaj/opskata"
+  }
+}

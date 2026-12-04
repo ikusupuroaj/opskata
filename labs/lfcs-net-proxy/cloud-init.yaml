@@ -1,0 +1,55 @@
+#cloud-config
+# LFCS 網路 › 反向代理與負載平衡 — 練習環境初始設定
+# 預埋：兩個後端服務（python http.server，只聽 127.0.0.1）；nginx 裝好但只有預設站台
+hostname: node01
+package_update: true
+package_upgrade: false
+packages: [nginx]
+write_files:
+  - path: /etc/motd
+    permissions: "0644"
+    content: |
+
+      == LFCS 練習：反向代理與負載平衡（node01）==
+      後端：127.0.0.1:{{p1}}（{{site}}-a）、127.0.0.1:{{p2}}（{{site}}-b）
+      先試著只看網頁上的「實考題型」完成；卡住再看步驟與提示。
+      做完按「驗證」：會先檢查一次、重開機，再檢查是否仍然輪流轉給兩個後端。
+  - path: '/srv/{{site}}-a/index.html'
+    permissions: "0644"
+    content: |
+      {{site}} backend a
+  - path: '/srv/{{site}}-b/index.html'
+    permissions: "0644"
+    content: |
+      {{site}} backend b
+  - path: '/etc/systemd/system/{{site}}-a.service'
+    permissions: "0644"
+    content: |
+      [Unit]
+      Description={{site}} backend a
+      After=network.target
+
+      [Service]
+      DynamicUser=yes
+      ExecStart=/usr/bin/python3 -m http.server {{p1}} --bind 127.0.0.1 --directory /srv/{{site}}-a
+      Restart=always
+
+      [Install]
+      WantedBy=multi-user.target
+  - path: '/etc/systemd/system/{{site}}-b.service'
+    permissions: "0644"
+    content: |
+      [Unit]
+      Description={{site}} backend b
+      After=network.target
+
+      [Service]
+      DynamicUser=yes
+      ExecStart=/usr/bin/python3 -m http.server {{p2}} --bind 127.0.0.1 --directory /srv/{{site}}-b
+      Restart=always
+
+      [Install]
+      WantedBy=multi-user.target
+runcmd:
+  - systemctl daemon-reload
+  - systemctl enable --now '{{site}}-a' '{{site}}-b'

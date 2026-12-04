@@ -1,0 +1,63 @@
+{
+  "title": "Git：clone、開分支提交、合併並推回",
+  "exam": "LFCS",
+  "domain": "基本指令",
+  "competency": "Git 基本操作",
+  "competencyId": "E1",
+  "minutes": 20,
+  "params": {
+    "repo": { "choices": ["webapp", "inventory", "toolkit"], "default": "webapp" },
+    "branch": { "choices": ["feature-login", "fix-timeout", "update-config"], "default": "update-config" },
+    "ver": { "int": [2, 9], "step": 1, "default": 2 },
+    "email": { "choices": ["dev@example.com", "ops@example.org", "lab@example.net"], "default": "dev@example.com" }
+  },
+  "vms": [
+    {
+      "name": "node01",
+      "image": "24.04",
+      "cpus": 1,
+      "memory": "1G",
+      "disk": "5G",
+      "cloudInit": "cloud-init.yaml"
+    }
+  ],
+  "terminal": "node01",
+  "verifyOn": "node01",
+  "scenario": "專案 {{repo}} 的中央儲存庫放在 node01 的 /srv/git/{{repo}}.git。請以 ubuntu 帳號把它 clone 下來，在新分支 {{branch}} 把 app.conf 的版本改成 1.{{ver}}（提交者 email 要用 {{email}}），推回中央儲存庫後再合併進 main 並推回。",
+  "steps": [
+    {
+      "id": "clone",
+      "title": "clone 到 /home/ubuntu/{{repo}}",
+      "detail": "以 ubuntu 帳號（不要加 sudo）把 /srv/git/{{repo}}.git clone 到 /home/ubuntu/{{repo}}。",
+      "hints": [
+        "git clone 後面接儲存庫位置；本機路徑就直接寫路徑。不指定目的資料夾時，會用儲存庫名稱去掉 .git 當資料夾名。",
+        "cd ~ 之後 git clone /srv/git/{{repo}}.git；進去用 git remote -v 看 origin 指向哪裡、git log --oneline 看歷史。",
+        "cd ~ && git clone /srv/git/{{repo}}.git && cd {{repo}} && git remote -v && git log --oneline"
+      ]
+    },
+    {
+      "id": "branch",
+      "title": "在 {{branch}} 分支改版本並推回",
+      "detail": "設定提交者 email 為 {{email}}（名字自訂）；在新分支 {{branch}} 把 app.conf 的 version 那一行改成 version=1.{{ver}} 並提交，再把這個分支推到 origin。",
+      "hints": [
+        "提交前 git 要知道你是誰：git config 設 user.name 與 user.email（--global 存在家目錄，之後都用得到）。開新分支並切過去用 git switch -c。",
+        "git config --global user.email {{email}}；git config --global user.name 'Your Name'；git switch -c {{branch}}；改好 app.conf 後 git commit -am '說明'；git push -u origin {{branch}}。",
+        "cd ~/{{repo}} && git config --global user.email {{email}} && git config --global user.name 'Lab Dev' && git switch -c {{branch}} && sed -i 's/^version=.*/version=1.{{ver}}/' app.conf && git commit -am 'bump version to 1.{{ver}}' && git push -u origin {{branch}}"
+      ]
+    },
+    {
+      "id": "merge",
+      "title": "合併進 main 並推回",
+      "detail": "把 {{branch}} 合併進 main，再把 main 推到 origin，讓中央儲存庫的 main 也是 version=1.{{ver}}。",
+      "hints": [
+        "合併是「站在要接收的分支上」執行：先切回 main，再 git merge 另一個分支。",
+        "git switch main；git merge {{branch}}；git push origin main；用 git log --oneline --graph --all 看結果。",
+        "cd ~/{{repo}} && git switch main && git merge {{branch}} && git push origin main && git log --oneline --graph --all"
+      ]
+    }
+  ],
+  "task": {
+    "host": "node01",
+    "text": "On node01, as user ubuntu:\n1. Clone the repository /srv/git/{{repo}}.git into /home/ubuntu/{{repo}}.\n2. Configure your Git e-mail as {{email}}. Create a branch named {{branch}}, change the line in app.conf to version=1.{{ver}}, commit, and push the branch to origin.\n3. Merge {{branch}} into main and push main to origin."
+  }
+}

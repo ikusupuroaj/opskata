@@ -1,0 +1,86 @@
+{
+  "title": "把腳本做成系統服務，並修好壞掉的服務",
+  "exam": "LFCS",
+  "domain": "基本指令",
+  "competency": "建立、設定與排錯服務",
+  "competencyId": "E2",
+  "minutes": 25,
+  "params": {
+    "app": {
+      "choices": [
+        "heartbeat",
+        "pinger",
+        "collector",
+        "notifier"
+      ],
+      "default": "heartbeat"
+    },
+    "user": {
+      "choices": [
+        "svcmon",
+        "appsvc",
+        "runner",
+        "jobuser"
+      ],
+      "default": "svcmon"
+    },
+    "broken": {
+      "choices": [
+        "docsite",
+        "wiki",
+        "statuspage",
+        "portal"
+      ],
+      "default": "docsite"
+    },
+    "bport": {
+      "int": [
+        8100,
+        8900
+      ],
+      "step": 100,
+      "default": 8200
+    }
+  },
+  "vms": [
+    {
+      "name": "node01",
+      "image": "24.04",
+      "cpus": 1,
+      "memory": "1G",
+      "disk": "5G",
+      "cloudInit": "cloud-init.yaml"
+    }
+  ],
+  "terminal": "node01",
+  "verifyOn": "node01",
+  "scenario": "開發同事寫好了一支常駐程式 /usr/local/bin/{{app}}，請把它做成系統服務：開機自動啟動、以 {{user}} 帳號執行、當掉時自動重啟。另外，文件網站服務 {{broken}}（應在本機 {{bport}} 埠提供網頁）一直起不來，請修好它。",
+  "steps": [
+    {
+      "id": "create",
+      "title": "建立 {{app}} 服務（以 {{user}} 執行、失敗自動重啟、開機啟動）",
+      "detail": "建立 /etc/systemd/system/{{app}}.service 執行 /usr/local/bin/{{app}}：以使用者 {{user}} 執行、Restart=on-failure、開機自動啟動，並且現在就啟動。驗證時會重開機後再檢查。",
+      "hints": [
+        "systemd 服務由 unit 檔描述，自己寫的放在 /etc/systemd/system/。三個區段：[Unit] 說明、[Service] 怎麼執行、[Install] 開機時掛在哪個 target 底下。",
+        "[Service] 寫 ExecStart=/usr/local/bin/{{app}}、User={{user}}、Restart=on-failure；[Install] 寫 WantedBy=multi-user.target。寫完 systemctl daemon-reload，再 systemctl enable --now {{app}}。",
+        "printf '[Unit]\\nDescription={{app}}\\n\\n[Service]\\nExecStart=/usr/local/bin/{{app}}\\nUser={{user}}\\nRestart=on-failure\\n\\n[Install]\\nWantedBy=multi-user.target\\n' | sudo tee /etc/systemd/system/{{app}}.service && sudo systemctl daemon-reload && sudo systemctl enable --now {{app}}"
+      ],
+      "afterReboot": true
+    },
+    {
+      "id": "fix",
+      "title": "修好 {{broken}} 服務",
+      "detail": "找出 {{broken}}.service 起不來的原因並修正，讓它正常執行（curl http://127.0.0.1:{{bport}}/ 有回應），而且開機會自動啟動。驗證時會重開機後再檢查。",
+      "hints": [
+        "先用 systemctl status 看錯誤碼，再用 journalctl -u {{broken}} 看細節；錯誤訊息會指出是哪個檔案出問題。",
+        "203/EXEC 加上 No such file or directory，代表 ExecStart 指定的程式不存在。用 systemctl cat {{broken}} 看設定，用 which 或 ls 找出正確路徑；改完要 daemon-reload 再重啟。",
+        "sudo sed -i 's|/usr/bin/python |/usr/bin/python3 |' /etc/systemd/system/{{broken}}.service && sudo systemctl daemon-reload && sudo systemctl restart {{broken}} && sleep 1 && curl http://127.0.0.1:{{bport}}/"
+      ],
+      "afterReboot": true
+    }
+  ],
+  "task": {
+    "host": "node01",
+    "text": "On node01, perform the following:\n1. Create a systemd service named {{app}} that runs /usr/local/bin/{{app}}. It must run as user {{user}}, restart automatically on failure, start at boot, and be running now.\n2. The service {{broken}} fails to start. Find and fix the problem so that it serves HTTP on 127.0.0.1:{{bport}} and starts at boot."
+  }
+}

@@ -1,0 +1,35 @@
+#cloud-config
+# LFCS 網路 › 靜態路由 — node02（路由器；ens4 192.168.{{n}}.12/24，內部網段 172.{{y}}.0.1/24 用 dummy 網卡模擬）
+hostname: node02
+package_update: false
+package_upgrade: false
+write_files:
+  - path: /etc/netplan/60-ens4.yaml
+    permissions: "0600"
+    content: |
+      network:
+        version: 2
+        ethernets:
+          ens4:
+            addresses: [192.168.{{n}}.12/24]
+  - path: /etc/systemd/network/20-labnet.netdev
+    permissions: "0644"
+    content: |
+      [NetDev]
+      Name=labnet0
+      Kind=dummy
+  - path: /etc/systemd/network/20-labnet.network
+    permissions: "0644"
+    content: |
+      [Match]
+      Name=labnet0
+      [Network]
+      Address=172.{{y}}.0.1/24
+      ConfigureWithoutCarrier=yes
+  - path: /etc/sysctl.d/60-lab-router.conf
+    permissions: "0644"
+    content: |
+      net.ipv4.ip_forward = 1
+runcmd:
+  - sysctl --system
+  - netplan apply

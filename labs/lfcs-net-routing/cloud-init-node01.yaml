@@ -1,0 +1,24 @@
+#cloud-config
+# LFCS 網路 › 靜態路由 — node01（ens4 已設 192.168.{{n}}.11/24；額外網卡由後端接上）
+hostname: node01
+package_update: false
+package_upgrade: false
+write_files:
+  - path: /etc/netplan/60-ens4.yaml
+    permissions: "0600"
+    content: |
+      network:
+        version: 2
+        ethernets:
+          ens4:
+            addresses: [192.168.{{n}}.11/24]
+  - path: /etc/motd
+    permissions: "0644"
+    content: |
+
+      == LFCS 練習：靜態路由（node01）==
+      ens4：192.168.{{n}}.11/24（設定檔 /etc/netplan/60-ens4.yaml）。路由器 node02：192.168.{{n}}.12。
+      eth0 是終端機連線用的網卡，預設路由也走它，不要改。
+      做完按「驗證」：會先檢查一次、重開所有主機，再檢查路由是否還在。
+runcmd:
+  - netplan apply

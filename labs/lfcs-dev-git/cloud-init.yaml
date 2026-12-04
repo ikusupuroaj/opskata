@@ -1,0 +1,36 @@
+#cloud-config
+# LFCS 基本指令 › Git 基本操作 — 練習環境初始設定
+# 預埋：/srv/git/{{repo}}.git（bare，預設分支 main，兩個提交），擁有者 ubuntu。建立腳本跑完即刪除。
+hostname: node01
+package_update: false
+package_upgrade: false
+write_files:
+  - path: /etc/motd
+    permissions: "0644"
+    content: |
+
+      == LFCS 練習：Git（node01）==
+      中央儲存庫：/srv/git/{{repo}}.git（用 ubuntu 帳號操作，不要加 sudo）
+      先試著只看網頁上的「實考題型」完成；卡住再看步驟與提示。
+  - path: /var/lib/lab-setup/repo.sh
+    permissions: "0700"
+    content: |
+      #!/bin/bash
+      set -e
+      export HOME=/root
+      R='{{repo}}'
+      mkdir -p /srv/git
+      git init -q --bare -b main "/srv/git/$R.git"
+      w=$(mktemp -d)
+      git -C "$w" init -q -b main
+      g() { git -C "$w" -c user.name=Admin -c user.email=admin@example.com "$@"; }
+      printf '# %s\n\nInternal service.\n' "$R" > "$w/README.md"
+      g add README.md && g commit -q -m "initial commit"
+      printf 'name=%s\nversion=1.0\nport=8080\n' "$R" > "$w/app.conf"
+      g add app.conf && g commit -q -m "add app.conf"
+      g push -q "/srv/git/$R.git" main
+      rm -rf "$w"
+      chown -R ubuntu:ubuntu /srv/git
+runcmd:
+  - [bash, /var/lib/lab-setup/repo.sh]
+  - [rm, -rf, /var/lib/lab-setup]

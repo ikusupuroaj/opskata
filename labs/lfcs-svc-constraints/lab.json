@@ -1,0 +1,113 @@
+{
+  "title": "查出服務的帳號與埠，並限制它的記憶體與 CPU",
+  "exam": "LFCS",
+  "domain": "基本指令",
+  "competency": "應用程式與服務的資源限制",
+  "competencyId": "E4",
+  "minutes": 20,
+  "params": {
+    "svc": {
+      "choices": [
+        "catalog-web",
+        "docs-web",
+        "assets-web",
+        "files-web"
+      ],
+      "default": "catalog-web"
+    },
+    "user": {
+      "choices": [
+        "webapp",
+        "svcrun",
+        "appsvc",
+        "wwwapp"
+      ],
+      "default": "webapp"
+    },
+    "port": {
+      "int": [
+        8100,
+        8900
+      ],
+      "step": 100,
+      "default": 8300
+    },
+    "mem": {
+      "int": [
+        64,
+        256
+      ],
+      "step": 64,
+      "default": 128
+    },
+    "cpu": {
+      "int": [
+        20,
+        60
+      ],
+      "step": 10,
+      "default": 30
+    }
+  },
+  "vms": [
+    {
+      "name": "node01",
+      "image": "24.04",
+      "cpus": 1,
+      "memory": "1G",
+      "disk": "5G",
+      "cloudInit": "cloud-init.yaml"
+    }
+  ],
+  "terminal": "node01",
+  "verifyOn": "node01",
+  "scenario": "node01 上的服務 {{svc}} 是別人裝的，沒有文件。請先查出它以哪個帳號執行、在哪個 TCP 埠提供服務，寫進答案檔；再用 systemd 限制它：記憶體最多 {{mem}}M、CPU 最多 {{cpu}}%，重開機後仍要有效。",
+  "steps": [
+    {
+      "id": "user",
+      "title": "查出 {{svc}} 以哪個帳號執行",
+      "detail": "把 {{svc}} 執行時使用的帳號名稱寫進 /opt/answers/svc-user.txt。",
+      "hints": [
+        "可以從服務設定看，也可以直接看正在執行的程序屬於誰。",
+        "systemctl show -p User {{svc}}；或 systemctl status {{svc}} 找到主程序 PID，再用 ps -o user= -p <PID>。",
+        "ps -o user= -p $(systemctl show -p MainPID --value {{svc}}) | sudo tee /opt/answers/svc-user.txt"
+      ]
+    },
+    {
+      "id": "port",
+      "title": "查出 {{svc}} 監聽的 TCP 埠",
+      "detail": "把 {{svc}} 監聽的 TCP 埠號（只寫數字）寫進 /opt/answers/svc-port.txt。",
+      "hints": [
+        "有工具可以列出所有正在監聽的埠，以及是哪個程序在聽。",
+        "ss -ltnp（l 監聽中、t TCP、n 數字、p 顯示程序；看程序要 sudo），對照 {{svc}} 主程序的 PID。",
+        "sudo ss -ltnpH | grep \"pid=$(systemctl show -p MainPID --value {{svc}}),\" | awk '{print $4}' | sed 's/.*://' | sudo tee /opt/answers/svc-port.txt"
+      ]
+    },
+    {
+      "id": "memory",
+      "title": "限制 {{svc}} 記憶體最多 {{mem}}M（重開機後仍有效）",
+      "detail": "用 systemd 把 {{svc}} 的記憶體上限（MemoryMax）設為 {{mem}}M，重開機後仍要有效。驗證時會重開機後再檢查。",
+      "hints": [
+        "systemd 用 cgroup 限制服務資源；可以寫在服務的 drop-in 設定檔，或用 systemctl set-property（預設就會永久保存）。",
+        "systemctl set-property {{svc}} MemoryMax={{mem}}M；或 systemctl edit {{svc}} 在 [Service] 加 MemoryMax={{mem}}M。用 systemctl show -p MemoryMax {{svc}} 檢查。",
+        "sudo systemctl set-property {{svc}} MemoryMax={{mem}}M && systemctl show -p MemoryMax {{svc}}"
+      ],
+      "afterReboot": true
+    },
+    {
+      "id": "cpu",
+      "title": "限制 {{svc}} CPU 最多 {{cpu}}%（重開機後仍有效）",
+      "detail": "用 systemd 把 {{svc}} 的 CPU 上限（CPUQuota）設為 {{cpu}}%，重開機後仍要有效。驗證時會重開機後再檢查。",
+      "hints": [
+        "做法和記憶體一樣，只是換成 CPU 的設定項目。",
+        "CPUQuota={{cpu}}%；systemctl show 會把它顯示成 CPUQuotaPerSecUSec（例如 30% 顯示 300ms）。",
+        "sudo systemctl set-property {{svc}} CPUQuota={{cpu}}% && systemctl show -p CPUQuotaPerSecUSec {{svc}}"
+      ],
+      "afterReboot": true
+    }
+  ],
+  "task": {
+    "host": "node01",
+    "text": "On node01, the service {{svc}} is running.\n1. Write the name of the user account that {{svc}} runs as to /opt/answers/svc-user.txt.\n2. Write the TCP port number that {{svc}} listens on to /opt/answers/svc-port.txt.\n3. Limit {{svc}} to a maximum of {{mem}}M of memory.\n4. Limit {{svc}} to {{cpu}}% of one CPU.\nThe limits must persist across reboots."
+  }
+}

@@ -1,0 +1,110 @@
+{
+  "title": "OpenSSH：金鑰登入、用戶端設定與 sshd 強化",
+  "exam": "LFCS",
+  "domain": "網路",
+  "competency": "OpenSSH 伺服器與用戶端",
+  "competencyId": "N4",
+  "minutes": 25,
+  "params": {
+    "user": {
+      "choices": [
+        "deploy",
+        "webops",
+        "backupsvc"
+      ],
+      "default": "deploy"
+    },
+    "alias": {
+      "choices": [
+        "app",
+        "web1",
+        "prod"
+      ],
+      "default": "app"
+    },
+    "port": {
+      "choices": [
+        "2222",
+        "2022",
+        "2200"
+      ],
+      "default": "2222"
+    }
+  },
+  "vms": [
+    {
+      "name": "base",
+      "image": "24.04",
+      "cpus": 1,
+      "memory": "512M",
+      "disk": "5G",
+      "cloudInit": "cloud-init-base.yaml"
+    },
+    {
+      "name": "node01",
+      "image": "24.04",
+      "cpus": 1,
+      "memory": "512M",
+      "disk": "5G",
+      "cloudInit": "cloud-init-node01.yaml"
+    }
+  ],
+  "terminal": "base",
+  "checks": {
+    "base": "check-base.sh",
+    "node01": "check-node01.sh"
+  },
+  "solutions": {
+    "node01": "solution-node01.sh",
+    "base": "solution-base.sh"
+  },
+  "scenario": "你在起點主機 base，帳號 ubuntu 已經可以免密碼 ssh node01。現在要讓自動部署用的帳號 {{user}} 也能從 base 用金鑰登入 node01，並在 base 設一個簡短的連線名稱 {{alias}}。node01 的 sshd 要另外開 {{port}} 埠（22 埠保留），禁止 root 直接登入、關閉密碼登入。node01 的 sshd 設定與連接埠都要撐過重開機。",
+  "steps": [
+    {
+      "id": "key",
+      "title": "base 的 ubuntu 用金鑰登入 {{user}}@node01",
+      "detail": "讓 base 上的 ubuntu 用自己現有的金鑰（~/.ssh/id_ed25519）登入 node01 的 {{user}} 帳號，不需要密碼。",
+      "hints": [
+        "金鑰登入的原理：把用戶端的「公鑰」放進伺服器上目標帳號的 ~/.ssh/authorized_keys。{{user}} 沒有密碼，ssh-copy-id 用不了，但你可以先用 ubuntu 帳號連過去再用 sudo 放。",
+        "目錄 /home/{{user}}/.ssh 權限要 700、authorized_keys 要 600，擁有者都要是 {{user}}，否則 sshd 會拒絕使用。做完用 ssh {{user}}@node01 whoami 測試。",
+        "cat ~/.ssh/id_ed25519.pub | ssh node01 'sudo install -d -m 700 -o {{user}} -g {{user}} /home/{{user}}/.ssh && sudo tee -a /home/{{user}}/.ssh/authorized_keys >/dev/null && sudo chown {{user}}:{{user}} /home/{{user}}/.ssh/authorized_keys && sudo chmod 600 /home/{{user}}/.ssh/authorized_keys' && ssh {{user}}@node01 whoami"
+      ]
+    },
+    {
+      "id": "client",
+      "title": "在 base 設定連線名稱 {{alias}}",
+      "detail": "在 base 的 ubuntu 帳號設定用戶端設定檔，讓 ssh {{alias}} 直接以 {{user}} 身分、走 {{port}} 埠連到 node01。",
+      "hints": [
+        "用戶端個人設定檔是 ~/.ssh/config：用 Host 定義一個別名，底下寫真正的主機名稱、帳號、連接埠。",
+        "Host {{alias}} 底下寫 HostName node01、User {{user}}、Port {{port}}；檔案權限 600。用 ssh -G {{alias}} 看最後生效的設定。第一次連新的連接埠會問要不要信任主機金鑰，回答 yes。",
+        "printf 'Host {{alias}}\\n    HostName node01\\n    User {{user}}\\n    Port {{port}}\\n' >> ~/.ssh/config && chmod 600 ~/.ssh/config && ssh {{alias}} whoami（要先完成「另開 {{port}} 埠」那一步）"
+      ]
+    },
+    {
+      "id": "port",
+      "title": "node01 的 sshd 同時聽 22 與 {{port}} 埠",
+      "detail": "讓 node01 的 sshd 除了 22 埠，也接受 {{port}} 埠的連線。22 埠一定要保留（終端機與驗證要用）。驗證時會重開機後再檢查。",
+      "hints": [
+        "sshd 可以寫多行 Port。Ubuntu 24.04 的 sshd 由 ssh.socket 代為監聽：改了 Port 之後，要讓 systemd 重新產生監聽設定（daemon-reload）並重啟 ssh.socket，只重啟 ssh.service 不會生效。",
+        "在 node01 新增 /etc/ssh/sshd_config.d/ 底下的 .conf，寫兩行 Port 22 與 Port {{port}}；sudo sshd -t 檢查語法，再 sudo systemctl daemon-reload && sudo systemctl restart ssh.socket，用 ss -ltn 確認。",
+        "ssh node01 → printf 'Port 22\\nPort {{port}}\\n' | sudo tee -a /etc/ssh/sshd_config.d/10-lab.conf && sudo sshd -t && sudo systemctl daemon-reload && sudo systemctl restart ssh.socket && ss -ltn | grep -E ':(22|{{port}})\\b'"
+      ],
+      "afterReboot": true
+    },
+    {
+      "id": "harden",
+      "title": "node01 禁止 root 登入、關閉密碼登入",
+      "detail": "讓 node01 的 sshd 實際生效的設定是 PermitRootLogin no 與 PasswordAuthentication no。驗證時會重開機後再檢查。",
+      "hints": [
+        "sshd 的同一個設定，以「第一次讀到的值」為準，而 sshd_config.d/ 底下的檔案會在主設定檔前面被讀進來。先看 /etc/ssh/sshd_config.d/ 裡有沒有其他檔案已經寫了 PasswordAuthentication yes。",
+        "用 sudo sshd -T | grep -Ei 'permitrootlogin|passwordauthentication' 看實際生效的值。可以改掉那個檔案裡的值，或把你的設定寫在檔名排序更前面的檔案（例如 10-lab.conf）。",
+        "ssh node01 → printf 'PermitRootLogin no\\nPasswordAuthentication no\\n' | sudo tee -a /etc/ssh/sshd_config.d/10-lab.conf && sudo sshd -t && sudo systemctl restart ssh && sudo sshd -T | grep -Ei 'permitrootlogin|passwordauthentication'"
+      ],
+      "afterReboot": true
+    }
+  ],
+  "task": {
+    "host": "base",
+    "text": "1. Allow user ubuntu on base to log in to node01 as user {{user}} using the existing key ~/.ssh/id_ed25519 (no password).\n2. On base, configure the SSH client for user ubuntu so that `ssh {{alias}}` connects to node01 as {{user}} on port {{port}}.\n3. On node01, configure sshd to listen on port {{port}} in addition to port 22.\n4. On node01, disable root login and password authentication for sshd.\nThe sshd changes on node01 must persist across reboots."
+  }
+}

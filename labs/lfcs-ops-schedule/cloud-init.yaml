@@ -1,0 +1,40 @@
+#cloud-config
+# LFCS 維運部署 › 排程工作 — 練習環境初始設定
+# 預埋：三支腳本、帳號；安裝 at（雲端映像不一定有）
+hostname: node01
+package_update: true
+package_upgrade: false
+packages: [at]
+write_files:
+  - path: /etc/motd
+    permissions: "0644"
+    content: |
+
+      == LFCS 練習：排程工作（node01）==
+      要排程的腳本都在 /usr/local/bin。
+      先試著只看網頁上的「實考題型」完成；卡住再看步驟與提示。
+      做完按「驗證」：會先檢查一次、重開機，再檢查 timer 是否自動啟動。
+  - path: '/usr/local/bin/{{user}}-backup.sh'
+    permissions: "0755"
+    content: |
+      #!/bin/bash
+      # 備份自己的家目錄設定檔到 ~/backups
+      mkdir -p "$HOME/backups"
+      tar czf "$HOME/backups/dotfiles-$(date +%F).tar.gz" -C "$HOME" . --exclude=./backups 2>/dev/null
+  - path: '/usr/local/bin/{{timer}}.sh'
+    permissions: "0755"
+    content: |
+      #!/bin/bash
+      # 刪除一小時前的暫存檔並留下紀錄
+      find /var/tmp -name '*.tmp' -mmin +60 -delete
+      echo "$(date '+%F %T') {{timer}} ran" >> '/var/log/{{timer}}.log'
+  - path: /usr/local/bin/notify-maint.sh
+    permissions: "0755"
+    content: |
+      #!/bin/bash
+      # 維護公告：寫進系統紀錄並通知所有登入者
+      logger -t maint "scheduled maintenance tonight"
+      wall "scheduled maintenance tonight" 2>/dev/null
+runcmd:
+  - [useradd, -m, -s, /bin/bash, '{{user}}']
+  - [systemctl, enable, --now, atd]

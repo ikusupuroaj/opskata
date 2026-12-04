@@ -1,0 +1,62 @@
+{
+  "title": "套件管理：安裝、鎖定版本、找出被改過的套件檔",
+  "exam": "LFCS",
+  "domain": "維運部署",
+  "competency": "套件與套件庫",
+  "competencyId": "O4",
+  "minutes": 20,
+  "params": {
+    "pkg": { "choices": ["figlet", "ncdu", "pv", "tree"], "default": "figlet" },
+    "hold": { "choices": ["curl", "rsync", "git", "wget"], "default": "curl" },
+    "tamper": { "choices": ["nano", "bash-completion", "vim-runtime"], "default": "nano" }
+  },
+  "vms": [
+    {
+      "name": "node01",
+      "image": "24.04",
+      "cpus": 1,
+      "memory": "1G",
+      "disk": "5G",
+      "cloudInit": "cloud-init.yaml"
+    }
+  ],
+  "terminal": "node01",
+  "verifyOn": "node01",
+  "scenario": "node01 要交給開發組使用：先裝好他們要的工具 {{pkg}}；{{hold}} 目前的版本經過相容性測試，系統更新時不能跟著升級；另外資安掃描發現有某個套件安裝的檔案被人改過，請找出是哪個套件並恢復原狀。",
+  "steps": [
+    {
+      "id": "install",
+      "title": "安裝 {{pkg}}",
+      "detail": "用 apt 安裝套件 {{pkg}}。",
+      "hints": [
+        "這台練習機剛建好，還沒抓過套件清單，直接安裝會說找不到套件。先更新清單再安裝。",
+        "sudo apt update 更新清單；apt search 或 apt show {{pkg}} 可以先查；再 sudo apt install -y {{pkg}}。裝好用 dpkg -l {{pkg}} 確認狀態是 ii。",
+        "sudo apt update && sudo apt install -y {{pkg}} && dpkg -l {{pkg}}"
+      ]
+    },
+    {
+      "id": "hold",
+      "title": "鎖定 {{hold}} 不被升級",
+      "detail": "把已安裝的套件 {{hold}} 設成 hold，之後 apt upgrade 不會升級它。",
+      "hints": [
+        "apt 有「hold」標記：被標記的套件在升級時會被跳過。",
+        "sudo apt-mark hold {{hold}}；用 apt-mark showhold 列出目前鎖定的套件（解除用 unhold）。",
+        "sudo apt-mark hold {{hold}} && apt-mark showhold"
+      ]
+    },
+    {
+      "id": "verify",
+      "title": "找出被改過的套件檔並修復",
+      "detail": "有一個套件安裝的檔案內容被改過。找出是哪個套件，把套件名稱（只寫名稱，例如 openssh-server）寫進 /opt/answers/tampered.txt，再重新安裝這個套件讓檔案恢復原狀。",
+      "hints": [
+        "dpkg 記得每個套件檔案的檢查碼，可以比對目前檔案有沒有被改過；不加套件名稱就檢查全部套件（要等一下）。",
+        "sudo dpkg -V 會列出有問題的檔案，第一欄第三個字元是 5 代表內容（md5）不符，第二欄出現 c 的是設定檔（管理員本來就會改，先略過）；用 dpkg -S <檔案路徑> 查這個檔案屬於哪個套件；修復用 sudo apt install --reinstall <套件>，再跑一次 dpkg -V <套件> 應該沒有輸出。",
+        "f=$(sudo dpkg -V | awk '$1 ~ /^..5/ && $2 != \"c\" {print $NF}' | head -1) && p=$(dpkg -S \"$f\" | cut -d: -f1) && echo \"$p\" | sudo tee /opt/answers/tampered.txt && sudo apt update && sudo apt install -y --reinstall \"$p\" && sudo dpkg -V \"$p\""
+      ]
+    }
+  ],
+  "task": {
+    "host": "node01",
+    "text": "On node01, perform the following:\n1. Install the package {{pkg}}.\n2. Put the installed package {{hold}} on hold so that it is not upgraded.\n3. A file installed by one package has been modified. Identify the package, write its name to /opt/answers/tampered.txt, and restore the original file by reinstalling the package."
+  }
+}

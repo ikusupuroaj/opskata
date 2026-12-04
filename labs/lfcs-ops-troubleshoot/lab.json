@@ -1,0 +1,85 @@
+{
+  "title": "排除起不來的服務與吃滿 CPU 的程序",
+  "exam": "LFCS",
+  "domain": "維運部署",
+  "competency": "程序與服務的診斷與排錯",
+  "competencyId": "O2",
+  "minutes": 20,
+  "params": {
+    "svc": {
+      "choices": [
+        "inventory",
+        "reportapi",
+        "catalog",
+        "ledger"
+      ],
+      "default": "inventory"
+    },
+    "port": {
+      "int": [
+        8100,
+        8900
+      ],
+      "step": 100,
+      "default": 8100
+    },
+    "hog": {
+      "choices": [
+        "datacrunch",
+        "indexer",
+        "thumbgen",
+        "rebalancer"
+      ],
+      "default": "datacrunch"
+    }
+  },
+  "vms": [
+    {
+      "name": "node01",
+      "image": "24.04",
+      "cpus": 1,
+      "memory": "1G",
+      "disk": "5G",
+      "cloudInit": "cloud-init.yaml"
+    }
+  ],
+  "terminal": "node01",
+  "verifyOn": "node01",
+  "scenario": "node01 有兩個狀況：內部服務 {{svc}}（應在本機 {{port}} 埠提供網頁）起不來，而且也沒設成開機自動啟動；另外有一個不明程序把 CPU 吃滿了。請找出原因、修好服務，並找出那個程序、記下名稱後結束它。",
+  "steps": [
+    {
+      "id": "service",
+      "title": "修好 {{svc}} 服務，並設成開機自動啟動",
+      "detail": "找出 {{svc}}.service 起不來的原因並修正，讓它正常執行（curl http://127.0.0.1:{{port}}/ 有回應），而且開機會自動啟動。",
+      "hints": [
+        "先看服務狀態與錯誤訊息，再看服務紀錄（journal）找原因；不要急著改設定檔。",
+        "systemctl status {{svc}} 看 ExecStart 跑的是哪個檔、錯誤碼是什麼；journalctl -u {{svc}} 看細節。203/EXEC、Permission denied 通常代表那個檔案沒有執行權限，用 ls -l 確認。",
+        "sudo chmod +x /usr/local/bin/{{svc}} && sudo systemctl enable --now {{svc}} && sleep 1 && curl http://127.0.0.1:{{port}}/"
+      ]
+    },
+    {
+      "id": "answer",
+      "title": "找出吃滿 CPU 的程序，把名稱寫進答案檔",
+      "detail": "找出目前 CPU 使用率最高的程序，把它的名稱（COMMAND 欄，只寫名稱）寫進 /opt/answers/cpuhog.txt。",
+      "hints": [
+        "有工具可以即時列出各程序的 CPU 使用率並排序。",
+        "top（按 P 依 CPU 排序，q 離開），或 ps -eo pid,comm,%cpu --sort=-%cpu | head。",
+        "ps -eo comm --sort=-%cpu | sed -n 2p | sudo tee /opt/answers/cpuhog.txt"
+      ]
+    },
+    {
+      "id": "kill",
+      "title": "結束那個程序",
+      "detail": "結束上一步找到的程序，確認它已經不在了。",
+      "hints": [
+        "先記下它的 PID（top 或 ps 的第一欄），再送出結束訊號。",
+        "kill <PID>；沒反應再用 kill -9。也可以用 pkill 依名稱結束。確認用 pgrep 或 ps。",
+        "sudo pkill -x {{hog}}; sleep 1; pgrep -x {{hog}} || echo 已結束"
+      ]
+    }
+  ],
+  "task": {
+    "host": "node01",
+    "text": "On node01, perform the following:\n1. The service {{svc}} fails to start. Find the cause and fix it so that the service is running and serves HTTP on 127.0.0.1:{{port}}. The service must also start automatically at boot.\n2. A process is consuming most of the CPU. Write its name to /opt/answers/cpuhog.txt.\n3. Terminate that process."
+  }
+}

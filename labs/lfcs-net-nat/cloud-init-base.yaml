@@ -1,0 +1,15 @@
+#cloud-config
+# LFCS 網路 › 封包過濾、埠轉址、NAT — base（起點主機）
+hostname: base
+package_update: false
+package_upgrade: false
+write_files:
+  - path: /etc/motd
+    permissions: "0644"
+    content: |
+
+      == LFCS 練習：埠轉址與 NAT（base）==
+      這裡是起點主機。題目要在 node01 上做：ssh node01（不用密碼）。
+      node02 是內部網站主機（80 埠）。在 base 可以用 curl 測試連線。
+      注意：不要擋掉 node01 的 22 埠，否則終端機與驗證都會失效。
+      做完按「驗證」：會先檢查一次、重開所有主機，再檢查設定是否還在。

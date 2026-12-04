@@ -1,0 +1,51 @@
+#!/usr/sbin/nft -f
+# opskata 維運修煉場：限制練習機（Multipass 虛擬機）的網路，只能連外網。
+# 學員在練習機裡有 root，沒有這組規則時，練習機連得到主機的 SSH／網頁、家用路由器管理頁、
+# Tailscale 內網的其他裝置（2026-12-03 實測）。
+#
+# 設計：
+# - 獨立的一張表 opskata_vmguard，只「擋」不「放」：本表的 accept 只代表本表不處理，
+#   主機原有的防火牆（ufw、Multipass、Docker 的規則）照常運作，不會被改動或清掉。
+# - 只管從 Multipass 網橋（名稱 mpqemubr 開頭）進來的封包；主機自己的連線不受影響。
+# - 練習機之間（同一個或不同的 Multipass 網橋）照常互通，多台主機的題目要用。
+# - 練習機連主機只放行：主機主動連進去的回應（multipass shell／exec）、DHCP、DNS、ping。
+# - 練習機連外：擋私有網段（區域網路、Tailscale 100.64.0.0/10、鏈路本地），其餘放行（題目要裝套件）。
+#
+# 重複載入不會疊加：先建空表再刪，再整張重建（同一次載入、原子生效）。
+
+table inet opskata_vmguard
+delete table inet opskata_vmguard
+
+table inet opskata_vmguard {
+  set private4 {
+    type ipv4_addr
+    flags interval
+    elements = { 10.0.0.0/8, 100.64.0.0/10, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16 }
+  }
+  set private6 {
+    type ipv6_addr
+    flags interval
+    elements = { fc00::/7, fe80::/10 }
+  }
+
+  # 練習機 → 主機本身（不論連主機的哪個位址：網橋、區網、Tailscale）
+  chain input {
+    type filter hook input priority filter - 10; policy accept;
+    iifname != "mpqemubr*" accept
+    ct state established,related accept
+    udp dport { 53, 67 } accept
+    tcp dport 53 accept
+    meta l4proto { icmp, ipv6-icmp } accept
+    counter drop
+  }
+
+  # 練習機 → 其他地方（經主機轉送）
+  chain forward {
+    type filter hook forward priority filter - 10; policy accept;
+    iifname != "mpqemubr*" accept
+    oifname "mpqemubr*" accept
+    ct state established,related accept
+    ip daddr @private4 counter drop
+    ip6 daddr @private6 counter drop
+  }
+}

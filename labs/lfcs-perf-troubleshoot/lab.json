@@ -1,0 +1,71 @@
+{
+  "title": "找出拖慢系統的程序：調低優先權或結束",
+  "exam": "LFCS",
+  "domain": "基本指令",
+  "competency": "系統效能與服務監控排錯",
+  "competencyId": "E3",
+  "minutes": 15,
+  "params": {
+    "batch": {
+      "choices": ["nightly", "batchcalc", "rollup", "aggregator"],
+      "default": "nightly"
+    },
+    "nice": {
+      "int": [10, 19],
+      "default": 15
+    },
+    "mem": {
+      "choices": ["sessiond", "imgcache", "previewd", "indexd"],
+      "default": "sessiond"
+    }
+  },
+  "vms": [
+    {
+      "name": "node01",
+      "image": "24.04",
+      "cpus": 1,
+      "memory": "1G",
+      "disk": "5G",
+      "cloudInit": "cloud-init.yaml"
+    }
+  ],
+  "terminal": "node01",
+  "verifyOn": "node01",
+  "scenario": "使用者反映 node01 很慢。經查有兩個原因：批次作業 {{batch}} 用掉大量 CPU（它是正常工作，不能停，但要讓出 CPU 給別人）；另外有一個程序佔用了大量記憶體，它是多餘的，可以結束。",
+  "steps": [
+    {
+      "id": "renice",
+      "title": "把 {{batch}} 的優先權（nice 值）調成 {{nice}}",
+      "detail": "不要結束 {{batch}}，只把它正在執行的程序 nice 值調成 {{nice}}（數字越大越禮讓其他程序）。",
+      "hints": [
+        "Linux 用 nice 值決定 CPU 分配的優先順序，範圍 -20～19，預設 0；調高 nice 值就會讓出 CPU。已經在跑的程序也可以改。",
+        "先用 top 或 pgrep -x {{batch}} 找到 PID，再用 renice 調整；ps -o pid,ni,comm -p <PID> 確認。",
+        "sudo renice -n {{nice}} -p $(pgrep -x {{batch}}) && ps -o pid,ni,comm -p $(pgrep -x {{batch}})"
+      ]
+    },
+    {
+      "id": "answer",
+      "title": "找出佔用最多記憶體的程序，把名稱寫進答案檔",
+      "detail": "找出目前佔用實體記憶體（RES／RSS）最多的程序，把名稱（只寫名稱）寫進 /opt/answers/memhog.txt。",
+      "hints": [
+        "先看整體記憶體（free -h），再看是哪個程序佔用最多。",
+        "top 裡按 M 依記憶體排序；或 ps -eo pid,comm,rss --sort=-rss | head。",
+        "ps -eo comm --sort=-rss | sed -n 2p | sudo tee /opt/answers/memhog.txt"
+      ]
+    },
+    {
+      "id": "kill",
+      "title": "結束佔用記憶體的那個程序",
+      "detail": "結束上一步找到的程序，並確認 {{batch}} 仍在執行。",
+      "hints": [
+        "這次只結束多餘的那一個，不要動到 {{batch}}。",
+        "kill <PID> 或 pkill -x <名稱>；用 free -h 看記憶體是否釋放。",
+        "sudo pkill -x $(cat /opt/answers/memhog.txt) && free -h && pgrep -x {{batch}}"
+      ]
+    }
+  ],
+  "task": {
+    "host": "node01",
+    "text": "On node01, the system is slow.\n1. The process {{batch}} is a legitimate job that must keep running. Change its niceness to {{nice}}.\n2. Find the process using the most resident memory and write its name to /opt/answers/memhog.txt.\n3. Terminate that process. {{batch}} must still be running."
+  }
+}

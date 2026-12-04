@@ -1,0 +1,20 @@
+#cloud-config
+# LFCS 網路 › OpenSSH — node01
+# 預埋：ssh_pwauth: true 會讓 cloud-init 寫 /etc/ssh/sshd_config.d/50-cloud-init.conf（PasswordAuthentication yes），
+#       學員只改主設定檔不會生效（sshd 取第一次讀到的值）；另建部署帳號 {{user}}（沒有密碼、沒有金鑰）。
+hostname: node01
+package_update: false
+package_upgrade: false
+ssh_pwauth: true
+users:
+  - default
+  - name: '{{user}}'
+    shell: /bin/bash
+    lock_passwd: true
+write_files:
+  - path: /etc/motd
+    permissions: "0644"
+    content: |
+
+      == LFCS 練習：OpenSSH（node01）==
+      注意：22 埠一定要保留，ubuntu 的金鑰登入也不要關，否則終端機與驗證都會失效。

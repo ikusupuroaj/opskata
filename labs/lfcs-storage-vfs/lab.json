@@ -1,0 +1,73 @@
+{
+  "title": "tmpfs 掛載與從 /proc、/sys 讀取系統資訊",
+  "exam": "LFCS",
+  "domain": "儲存",
+  "competency": "虛擬檔案系統",
+  "competencyId": "S2",
+  "minutes": 15,
+  "params": {
+    "mount": {
+      "choices": ["/mnt/cache", "/srv/tmpcache", "/mnt/ramdisk", "/var/scratch"],
+      "default": "/mnt/cache"
+    },
+    "size": {
+      "int": [128, 512],
+      "step": 128,
+      "default": 256
+    },
+    "field": {
+      "choices": ["MemTotal", "Hugepagesize", "CommitLimit"],
+      "default": "MemTotal"
+    }
+  },
+  "vms": [
+    {
+      "name": "node01",
+      "image": "24.04",
+      "cpus": 1,
+      "memory": "1G",
+      "disk": "5G",
+      "cloudInit": "cloud-init.yaml"
+    }
+  ],
+  "terminal": "node01",
+  "verifyOn": "node01",
+  "scenario": "應用程式需要一個放在記憶體裡、速度很快的暫存空間：請在 {{mount}} 掛一個 {{size}}M 的 tmpfs，重開機後要自動掛上。另外，維運報表需要兩項系統資訊，請從 /proc 與 /sys 讀出來，存到 /opt/answers/ 底下。",
+  "steps": [
+    {
+      "id": "tmpfs",
+      "title": "在 {{mount}} 掛 {{size}}M 的 tmpfs（重開機後仍掛著）",
+      "detail": "建立 {{mount}}，掛上大小 {{size}}M 的 tmpfs，並寫進 /etc/fstab 讓重開機後自動掛載。驗證時會重開機後再檢查。",
+      "hints": [
+        "tmpfs 是放在記憶體裡的檔案系統，不需要磁碟；大小用掛載選項 size= 指定。重開機後內容會清空，但「掛載」本身可以靠 fstab 每次自動建立。",
+        "fstab 一行六欄：裝置 掛載點 類型 選項 dump pass；tmpfs 的裝置欄就寫 tmpfs，選項寫 size={{size}}M。改完跑 systemctl daemon-reload、mount -a，再用 df -h {{mount}} 確認大小。",
+        "sudo mkdir -p {{mount}} && echo 'tmpfs {{mount}} tmpfs size={{size}}M 0 0' | sudo tee -a /etc/fstab && sudo systemctl daemon-reload && sudo mount -a && df -h {{mount}}"
+      ],
+      "afterReboot": true
+    },
+    {
+      "id": "proc",
+      "title": "從 /proc 讀出 {{field}}",
+      "detail": "從 /proc/meminfo 讀出 {{field}} 的數值（單位 kB，只要數字），存到 /opt/answers/meminfo.txt。",
+      "hints": [
+        "/proc 是核心即時產生的虛擬檔案系統，不佔磁碟；/proc/meminfo 列出記憶體相關的各項數值。",
+        "用 grep 找出 {{field}} 那一行，再用 awk 取出第二欄的數字；存檔前先 sudo mkdir -p /opt/answers。",
+        "sudo mkdir -p /opt/answers && awk '/^{{field}}:/ {print $2}' /proc/meminfo | sudo tee /opt/answers/meminfo.txt"
+      ]
+    },
+    {
+      "id": "sys",
+      "title": "從 /sys 讀出主要網卡的 MAC 位址",
+      "detail": "找出預設路由使用的網卡，從 /sys/class/net/<網卡>/address 讀出它的 MAC 位址，存到 /opt/answers/mac.txt。",
+      "hints": [
+        "/sys 是核心把裝置資訊整理成檔案的虛擬檔案系統；每張網卡在 /sys/class/net/ 底下都有一個資料夾。",
+        "先用 ip route show default 看「dev」後面的網卡名稱，再 cat /sys/class/net/<網卡>/address。",
+        "sudo mkdir -p /opt/answers && dev=$(ip route show default | awk '{print $5; exit}') && cat /sys/class/net/$dev/address | sudo tee /opt/answers/mac.txt"
+      ]
+    }
+  ],
+  "task": {
+    "host": "node01",
+    "text": "On node01, perform the following:\n1. Mount a tmpfs filesystem of size {{size}}M at {{mount}}. The mount must persist across reboots.\n2. Read the value of {{field}} (in kB, number only) from /proc/meminfo and save it to /opt/answers/meminfo.txt.\n3. Find the network interface used by the default route and save its MAC address, read from /sys, to /opt/answers/mac.txt."
+  }
+}

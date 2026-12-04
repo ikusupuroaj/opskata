@@ -1,0 +1,14 @@
+#cloud-config
+# LFCS 網路 › bridge 與 bonding — 練習環境初始設定（額外網卡 ens4、ens5 由後端接上，未設定 IP）
+hostname: node01
+package_update: false
+package_upgrade: false
+write_files:
+  - path: /etc/motd
+    permissions: "0644"
+    content: |
+
+      == LFCS 練習：bonding（node01）==
+      額外網卡：ens4、ens5（未設定）。eth0 是終端機連線用的網卡，不要改它的設定。
+      先試著只看網頁上的「實考題型」完成；卡住再看步驟與提示。
+      做完按「驗證」：會先檢查一次、重開機，再檢查設定是否還在。

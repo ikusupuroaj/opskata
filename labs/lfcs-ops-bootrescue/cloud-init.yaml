@@ -1,0 +1,57 @@
+#cloud-config
+# LFCS 維運部署 › 故障復原（開機救援）— 練習環境初始設定
+# 預埋：裝 libvirt／QEMU、下載 Ubuntu 24.04 minimal 雲端映像，做成虛擬機 {{vm}} 的磁碟；開機前離線改好：
+#   ① 開機選單改成顯示 15 秒、走序列主控台（virsh console 看得到選單）
+#   ② root 改成沒人知道的隨機密碼；關掉 cloud-init（內層不需要，也避免開機等很久）
+# 這份映像沒有 initramfs，開機選單的 root 直接寫 /dev/vda1；GRUB_DISABLE_LINUX_UUID 讓學員在裡面重跑 update-grub 也不會變成開不了機的寫法。
+hostname: node01
+package_update: true
+package_upgrade: false
+write_files:
+  - path: /etc/motd
+    permissions: "0644"
+    content: |
+
+      == LFCS 練習：開機救援（node01）==
+      虛擬機 {{vm}} 跑在這台上：sudo virsh console {{vm}} 接主控台，離開按 Ctrl+]。
+      接上後畫面沒動是正常的（{{vm}} 已經停在登入畫面），按 Enter 會出現 login:。
+      要看到開機選單：sudo virsh reset {{vm}}; sudo virsh console {{vm}}，倒數 15 秒內按 e。
+      先試著只看網頁上的「實考題型」完成；卡住再看步驟與提示。
+      做完按「驗證」：會從主控台用 root 和新密碼登入一次（你開著的 virsh console 會被中斷，再接一次就好）。
+  - path: /usr/local/sbin/lab-prep
+    permissions: "0755"
+    content: |
+      #!/bin/bash
+      # opskata 預埋（cloud-init 執行一次）
+      set -euo pipefail
+      export DEBIAN_FRONTEND=noninteractive
+      apt-get install -y -q --no-install-recommends qemu-system-x86 qemu-utils libvirt-daemon-system libvirt-clients virtinst expect
+      I=/var/lib/libvirt/images; B=$I/ubuntu-24.04-minimal.img; D=$I/{{vm}}.qcow2
+      curl -fsSL --retry 5 --retry-delay 5 -o "$B.part" https://cloud-images.ubuntu.com/minimal/releases/noble/release/ubuntu-24.04-minimal-cloudimg-amd64.img
+      mv "$B.part" "$B"
+      qemu-img create -q -f qcow2 -F qcow2 -b "$B" "$D" 6G
+      modprobe nbd max_part=8
+      N=/dev/nbd0; M=/mnt/lab-img; mkdir -p "$M"
+      qemu-nbd -c "$N" "$D"
+      pl() { lsblk -nrpo NAME,LABEL "$N" | awk -v l="$1" '$2==l{print $1}'; }
+      for i in $(seq 1 40); do [ -n "$(pl BOOT)" ] && break; sleep 0.5; done
+      mount "$(pl cloudimg-rootfs)" "$M"; mount "$(pl BOOT)" "$M/boot"; mount "$(pl UEFI)" "$M/boot/efi"
+      for x in dev proc sys; do mount --bind "/$x" "$M/$x"; done
+      printf '%s\n' 'GRUB_TIMEOUT_STYLE=menu' 'GRUB_TIMEOUT=15' 'GRUB_RECORDFAIL_TIMEOUT=15' \
+        'GRUB_TERMINAL="serial console"' 'GRUB_SERIAL_COMMAND="serial --unit=0 --speed=115200"' \
+        'GRUB_CMDLINE_LINUX_DEFAULT="console=tty1 console=ttyS0"' 'GRUB_FORCE_PARTUUID=' 'GRUB_DISABLE_LINUX_UUID=true' \
+        > "$M/etc/default/grub.d/99-lab.cfg"
+      chroot "$M" update-grub
+      sed -i "s#root=$(pl cloudimg-rootfs) #root=/dev/vda1 #" "$M/boot/grub/grub.cfg"
+      ! grep -q "$N" "$M/boot/grub/grub.cfg"
+      echo '{{vm}}' > "$M/etc/hostname"
+      printf '127.0.1.1 %s\n' '{{vm}}' >> "$M/etc/hosts"
+      echo "root:$(head -c 24 /dev/urandom | base64)" | chroot "$M" chpasswd
+      touch "$M/etc/cloud/cloud-init.disabled"
+      for x in sys proc dev boot/efi boot; do umount "$M/$x"; done; umount "$M"
+      qemu-nbd -d "$N" >/dev/null
+      virt-install --name '{{vm}}' --memory 512 --vcpus 1 --import --disk "path=$D,bus=virtio" \
+        --osinfo detect=on,require=off --network none --graphics none --console pty,target_type=serial --noautoconsole
+      virsh autostart '{{vm}}'
+runcmd:
+  - [/usr/local/sbin/lab-prep]

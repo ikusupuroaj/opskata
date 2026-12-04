@@ -1,0 +1,18 @@
+#cloud-config
+# LFCS 網路 › 時間同步 — 練習環境初始設定
+# 預埋：把自動校時關掉（timedatectl set-ntp false 會停用並停止 systemd-timesyncd）
+hostname: node01
+package_update: false
+package_upgrade: false
+timezone: Etc/UTC
+write_files:
+  - path: /etc/motd
+    permissions: "0644"
+    content: |
+
+      == LFCS 練習：時區與網路校時（node01）==
+      先試著只看網頁上的「實考題型」完成；卡住再看步驟與提示。
+      做完按「驗證」：會先檢查一次、重開機，再檢查自動校時是否還開著。
+runcmd:
+  # 用整行字串：陣列寫法裡的 "false" 經 Multipass 轉手會變成布林值，cloud-init 格式檢查不過
+  - timedatectl set-ntp false

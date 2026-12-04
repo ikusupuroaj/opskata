@@ -1,0 +1,45 @@
+#cloud-config
+# LFCS 網路 › 網路監控與排錯 — 練習環境初始設定（全部在本機，不需要連外）
+# 預埋三個故障：① /etc/hosts 把網站名稱對到文件範例位址 192.0.2.10（不存在的主機）
+# ② 網站服務的埠設錯（EnvironmentFile）③ iptables 丟掉往正確埠的封包
+hostname: node01
+package_update: false
+package_upgrade: false
+write_files:
+  - path: /etc/motd
+    permissions: "0644"
+    content: |
+
+      == LFCS 練習：網路排錯（node01）==
+      先試著只看網頁上的「實考題型」完成；卡住再看步驟與提示。
+      做完按「驗證」。需要管理員權限時用 sudo（或 sudo -i）。
+  - path: '/srv/{{site}}/index.html'
+    permissions: "0644"
+    content: |
+      {{site}} OK
+  - path: '/etc/default/{{site}}-web'
+    permissions: "0644"
+    content: |
+      # {{site}}-web 設定
+      PORT={{wrong}}
+  - path: '/etc/systemd/system/{{site}}-web.service'
+    permissions: "0644"
+    content: |
+      [Unit]
+      Description={{site}} internal website
+      After=network.target
+
+      [Service]
+      EnvironmentFile=/etc/default/{{site}}-web
+      ExecStart=/usr/bin/python3 -m http.server ${PORT} --bind 0.0.0.0 --directory /srv/{{site}}
+      Restart=on-failure
+
+      [Install]
+      WantedBy=multi-user.target
+
+runcmd:
+  - echo '192.0.2.10 {{site}}.lab.internal' >> /etc/hosts
+  - systemctl daemon-reload
+  - systemctl enable --now '{{site}}-web'
+  - command -v iptables >/dev/null || (apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -y -q iptables)
+  - iptables -I INPUT -p tcp --dport '{{port}}' -j DROP

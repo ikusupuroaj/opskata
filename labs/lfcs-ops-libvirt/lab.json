@@ -1,0 +1,108 @@
+{
+  "title": "用 libvirt 建立、設定與移除虛擬機",
+  "exam": "LFCS",
+  "domain": "維運部署",
+  "competency": "管理虛擬機（libvirt）",
+  "competencyId": "O6",
+  "minutes": 25,
+  "params": {
+    "vm": {
+      "choices": [
+        "web01",
+        "app02",
+        "db03"
+      ],
+      "default": "web01"
+    },
+    "mem": {
+      "choices": [
+        "512",
+        "768"
+      ],
+      "default": "512"
+    },
+    "cpus": {
+      "choices": [
+        "1",
+        "2"
+      ],
+      "default": "1"
+    },
+    "size": {
+      "choices": [
+        "8",
+        "10",
+        "12"
+      ],
+      "default": "8"
+    },
+    "old": {
+      "choices": [
+        "legacy01",
+        "oldweb",
+        "testvm"
+      ],
+      "default": "legacy01"
+    }
+  },
+  "vms": [
+    {
+      "name": "node01",
+      "image": "24.04",
+      "cpus": 2,
+      "memory": "2G",
+      "disk": "10G",
+      "cloudInit": "cloud-init.yaml"
+    }
+  ],
+  "terminal": "node01",
+  "verifyOn": "node01",
+  "scenario": "node01 是一台 KVM 主機，已經裝好 libvirt，/var/lib/libvirt/images/ubuntu-24.04-minimal.img 是 Ubuntu 24.04 的雲端映像。請在上面建立一台新的虛擬機 {{vm}}（{{mem}} MiB 記憶體、{{cpus}} 顆 vCPU），它的磁碟要以那份映像為底，node01 重開機後 {{vm}} 要自己開起來。另外有一台淘汰的虛擬機 {{old}}，把它連同磁碟一起移除。",
+  "steps": [
+    {
+      "id": "disk",
+      "title": "以雲端映像為底，建立 {{vm}} 的磁碟",
+      "detail": "建立 /var/lib/libvirt/images/{{vm}}.qcow2：qcow2 格式，以 /var/lib/libvirt/images/ubuntu-24.04-minimal.img 為底（backing file，不要整份複製），虛擬大小 {{size}}G。",
+      "hints": [
+        "qcow2 可以「疊」在另一份映像上：只記錄和底層不同的部分，建得快又省空間。建磁碟的工具是 qemu-img。",
+        "qemu-img create 用 -f 指定新檔格式、-b 指定底層映像、-F 指定底層的格式，最後寫大小；建好用 qemu-img info 確認 backing file 與 virtual size。",
+        "sudo qemu-img create -f qcow2 -F qcow2 -b /var/lib/libvirt/images/ubuntu-24.04-minimal.img /var/lib/libvirt/images/{{vm}}.qcow2 {{size}}G && sudo qemu-img info /var/lib/libvirt/images/{{vm}}.qcow2"
+      ]
+    },
+    {
+      "id": "create",
+      "title": "建立並啟動虛擬機 {{vm}}（{{mem}} MiB、{{cpus}} vCPU）",
+      "detail": "用剛建好的磁碟建立虛擬機 {{vm}}：記憶體 {{mem}} MiB、{{cpus}} 顆 vCPU，建好要是開機（running）狀態。不需要圖形畫面。",
+      "hints": [
+        "virt-install 可以直接拿現成的磁碟開機（不用安裝光碟）；沒有圖形介面時要關掉圖形輸出，也不要讓它卡在主控台等你。",
+        "virt-install 要用到的選項：--name、--memory（單位 MiB）、--vcpus、--disk path=…、--import、--osinfo、--network network=default（接 libvirt 預設網路）、--graphics none、--noautoconsole。--osinfo 不知道填什麼可以寫 detect=on,require=off。",
+        "sudo virt-install --name {{vm}} --memory {{mem}} --vcpus {{cpus}} --disk path=/var/lib/libvirt/images/{{vm}}.qcow2,bus=virtio --import --osinfo detect=on,require=off --network network=default --graphics none --noautoconsole && sudo virsh dominfo {{vm}}"
+      ]
+    },
+    {
+      "id": "autostart",
+      "title": "node01 重開機後 {{vm}} 自動開機",
+      "detail": "設定 {{vm}} 隨 libvirt 自動啟動。驗證時會把 node01 重開機，再檢查 {{vm}} 是不是 running。",
+      "hints": [
+        "libvirt 每台虛擬機都有一個「自動啟動」設定，libvirtd 啟動時會把有設定的虛擬機開起來。",
+        "virsh autostart <名稱> 打開它；virsh dominfo 的 Autostart 欄位會顯示 enable。",
+        "sudo virsh autostart {{vm}} && sudo virsh dominfo {{vm}} | grep -i autostart"
+      ],
+      "afterReboot": true
+    },
+    {
+      "id": "remove",
+      "title": "移除虛擬機 {{old}} 和它的磁碟",
+      "detail": "{{old}} 已經淘汰：先關掉它，再把它的定義和磁碟檔 /var/lib/libvirt/images/{{old}}.qcow2 一起刪掉。",
+      "hints": [
+        "virsh list --all 看所有虛擬機（含關機的）。正在跑的要先強制關機，才能移除定義。",
+        "virsh destroy 是「拔電源」式關機；virsh undefine 移除定義，加 --remove-all-storage 會一起刪掉它的磁碟。",
+        "sudo virsh destroy {{old}}; sudo virsh undefine {{old}} --remove-all-storage && sudo virsh list --all && ls /var/lib/libvirt/images/"
+      ]
+    }
+  ],
+  "task": {
+    "host": "node01",
+    "text": "On node01 (a KVM host managed with libvirt):\n1. Create a qcow2 disk /var/lib/libvirt/images/{{vm}}.qcow2 with a virtual size of {{size}}G that uses /var/lib/libvirt/images/ubuntu-24.04-minimal.img as its backing file.\n2. Create a virtual machine named {{vm}} that boots from that disk, with {{mem}} MiB of memory and {{cpus}} vCPU(s). It must be running.\n3. Configure {{vm}} to start automatically when the host boots.\n4. The virtual machine {{old}} is no longer needed. Remove it together with its storage."
+  }
+}

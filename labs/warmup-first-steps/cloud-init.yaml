@@ -1,0 +1,13 @@
+#cloud-config
+# 暖身題 — 練習環境初始設定
+hostname: node01
+package_update: false
+package_upgrade: false
+write_files:
+  - path: /etc/motd
+    permissions: "0644"
+    content: |
+
+      == 暖身：第一次在練習機上下指令（node01）==
+      照網頁左邊的步驟做；需要管理員權限時在指令前加 sudo。做完按「驗證」。
+

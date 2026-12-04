@@ -1,0 +1,90 @@
+{
+  "title": "用容器跑網站：埠對應、掛載目錄、重開機自動啟動",
+  "exam": "LFCS",
+  "domain": "維運部署",
+  "competency": "容器",
+  "competencyId": "O7",
+  "minutes": 20,
+  "params": {
+    "name": {
+      "choices": ["webapp", "frontend", "site01", "portal"],
+      "default": "webapp"
+    },
+    "port": {
+      "choices": ["8080", "8081", "8088", "9090"],
+      "default": "8080"
+    },
+    "webdir": {
+      "choices": ["/srv/web", "/opt/site", "/srv/www-data", "/var/www/lab"],
+      "default": "/srv/web"
+    },
+    "token": {
+      "choices": ["LAB-O7-ALPHA", "LAB-O7-BRAVO", "LAB-O7-CHARLIE", "LAB-O7-DELTA"],
+      "default": "LAB-O7-ALPHA"
+    },
+    "engine": {
+      "choices": ["docker", "podman"],
+      "default": "docker"
+    }
+  },
+  "vms": [
+    {
+      "name": "node01",
+      "image": "24.04",
+      "cpus": 1,
+      "memory": "2G",
+      "disk": "8G",
+      "cloudInit": "cloud-init.yaml"
+    }
+  ],
+  "terminal": "node01",
+  "verifyOn": "node01",
+  "scenario": "node01 已經裝好 docker 和 podman（兩套都能用，選你熟的）。網頁檔案放在 {{webdir}}。請用容器跑一個 nginx 網站：名稱 {{name}}，從主機的 {{port}} 埠連得到，網頁內容直接用 {{webdir}} 裡的檔案，而且 node01 重開機後網站要自己回來。",
+  "steps": [
+    {
+      "id": "s1",
+      "title": "用 nginx 映像跑一個名為 {{name}} 的容器",
+      "detail": "用映像 docker.io/library/nginx:alpine 在背景啟動容器，名稱 {{name}}。",
+      "hints": [
+        "容器引擎都有「下載映像並在背景啟動容器」的指令，記得指定名稱。",
+        "docker run（或 podman run）加 -d（背景）與 --name。映像名稱寫完整的 docker.io/library/nginx:alpine，podman 才不會問你要從哪裡下載。",
+        "sudo docker run -d --name {{name}} docker.io/library/nginx:alpine（之後的步驟要加參數，可以先 sudo docker rm -f {{name}} 再重建）"
+      ]
+    },
+    {
+      "id": "s2",
+      "title": "把 {{webdir}} 掛進容器當網頁目錄",
+      "detail": "主機的 {{webdir}} 要掛到容器裡的 /usr/share/nginx/html（nginx 預設的網頁目錄）。",
+      "hints": [
+        "容器建立後不能再加掛載，要刪掉重建。掛載是在建立容器時指定「主機路徑:容器路徑」。",
+        "run 的 -v 主機目錄:容器目錄（可以加 :ro 唯讀）。",
+        "sudo docker rm -f {{name}}，再加上 -v {{webdir}}:/usr/share/nginx/html:ro 重新 run"
+      ]
+    },
+    {
+      "id": "s3",
+      "title": "從主機的 {{port}} 埠連得到網站",
+      "detail": "主機的 {{port}} 埠對應到容器的 80 埠；curl http://localhost:{{port}}/ 要看到 {{webdir}}/index.html 的內容。",
+      "hints": [
+        "埠對應也是建立容器時指定，格式是「主機埠:容器埠」。",
+        "run 的 -p {{port}}:80；建好後用 curl http://localhost:{{port}}/ 確認。",
+        "sudo docker run -d --name {{name}} -p {{port}}:80 -v {{webdir}}:/usr/share/nginx/html:ro docker.io/library/nginx:alpine"
+      ]
+    },
+    {
+      "id": "s4",
+      "title": "node01 重開機後網站自動回來",
+      "detail": "設定容器的重啟政策，讓 node01 重開機後容器自動啟動。按「驗證」會重開機後再檢查。",
+      "afterReboot": true,
+      "hints": [
+        "容器有「重啟政策」（restart policy），預設是不會自動重啟。",
+        "run 加 --restart always（docker 已建立的容器也可以用 docker update --restart always）。podman 還要啟用 podman-restart 服務，開機時它才會把 always 的容器叫起來。",
+        "docker：建立時加 --restart always。podman：建立時加 --restart always，再執行 sudo systemctl enable podman-restart.service"
+      ]
+    }
+  ],
+  "task": {
+    "host": "node01",
+    "text": "On node01, using either docker or podman:\n1. Run a detached container named {{name}} from the image docker.io/library/nginx:alpine.\n2. Mount the host directory {{webdir}} to /usr/share/nginx/html inside the container.\n3. Publish container port 80 on host port {{port}}.\n4. Ensure the container starts automatically after node01 reboots."
+  }
+}

@@ -1,0 +1,20 @@
+#cloud-config
+# LFCS 基本指令 › SSL 憑證 — 練習環境初始設定
+# 預埋：nginx（只有 80 預設站台）、舊憑證 legacy-api.crt（效期 {{legacy}} 天，用來練查到期日）
+hostname: node01
+package_update: true
+package_upgrade: false
+packages: [nginx]
+write_files:
+  - path: /etc/motd
+    permissions: "0644"
+    content: |
+
+      == LFCS 練習：SSL 憑證（node01）==
+      答案檔放在 /opt/answers。
+      先試著只看網頁上的「實考題型」完成；卡住再看步驟與提示。
+      做完按「驗證」：會先檢查一次、重開機，再檢查 443 是否自己回來。
+runcmd:
+  - [mkdir, -p, /opt/answers]
+  # 整行字串：陣列裡的純數字參數經 Multipass 轉手會變成數字，cloud-init 格式檢查不過
+  - openssl req -x509 -newkey rsa:2048 -nodes -keyout /etc/ssl/private/legacy-api.key -out /etc/ssl/certs/legacy-api.crt -days {{legacy}} -subj /O=Legacy/CN=api.legacy.example.com

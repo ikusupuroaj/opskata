@@ -1,0 +1,77 @@
+#cloud-config
+# LFCS 基本指令 › 磁碟空間排錯 — 練習環境初始設定（練習磁碟 /dev/loop10 由後端自動接上）
+# 預埋（磁碟接上後才做，見下方 lab-seed）：/srv/{{app}} 約 97% 滿
+#   ① 已輪替的舊日誌 200 MB（可刪）② worker 開著已刪除的 150 MB 日誌（要重啟服務）③ 資料庫檔 80 MB（不能動）
+# 做法：後端接練習磁碟的服務 lab-disks.service 啟動時，透過下面的 drop-in 順便執行 lab-seed（只做一次）。
+hostname: node01
+package_update: false
+package_upgrade: false
+write_files:
+  - path: /etc/motd
+    permissions: "0644"
+    content: |
+
+      == LFCS 練習：磁碟空間排錯（node01）==
+      先試著只看網頁上的「實考題型」完成；卡住再看步驟與提示。
+      做完按「驗證」。需要管理員權限時用 sudo（或 sudo -i）。
+      這台當成正式機：請不要用重開機解決問題。
+  - path: /usr/local/bin/{{app}}-worker
+    permissions: "0755"
+    content: |
+      #!/usr/bin/python3
+      # {{app}} 背景服務：每 30 秒寫一行日誌。第一次啟動時模擬「有人把它開著的日誌刪掉了」。
+      import os, time
+      log = "/srv/{{app}}/logs/worker.log"
+      f = open(log, "a")
+      flag = "/var/lib/lab-seed/delete-worker-log"
+      if os.path.exists(flag):
+          os.remove(log)
+          os.remove(flag)
+      while True:
+          f.write(time.strftime("%F %T") + " heartbeat\n")
+          f.flush()
+          time.sleep(30)
+  - path: /etc/systemd/system/{{app}}-worker.service
+    permissions: "0644"
+    content: |
+      [Unit]
+      Description={{app}} background worker
+      RequiresMountsFor=/srv/{{app}}
+      [Service]
+      ExecStart=/usr/local/bin/{{app}}-worker
+      Restart=on-failure
+      [Install]
+      WantedBy=multi-user.target
+  - path: /usr/local/sbin/lab-seed
+    permissions: "0755"
+    content: |
+      #!/bin/sh
+      # opskata 預埋：練習磁碟接上後執行一次
+      set -eu
+      [ -e /var/lib/lab-seed/done ] && exit 0
+      M=/srv/{{app}}
+      mkdir -p /var/lib/lab-seed "$M"
+      mkfs.ext4 -q -F -b 4096 /dev/loop10
+      mount /dev/loop10 "$M"
+      grep -q "^/dev/loop10 " /etc/fstab || echo "/dev/loop10 $M ext4 defaults,nofail 0 2" >> /etc/fstab
+      mkdir -p "$M/data" "$M/logs"
+      head -c 80M /dev/urandom > "$M/data/{{app}}.db"
+      sha256sum "$M/data/{{app}}.db" | cut -d' ' -f1 > /var/lib/lab-seed/db.sha256
+      chmod 600 /var/lib/lab-seed/db.sha256
+      fallocate -l 200M "$M/logs/{{old}}"
+      echo "$(date '+%F %T') service started" > "$M/logs/app.log"
+      fallocate -l 150M "$M/logs/worker.log"
+      touch /var/lib/lab-seed/delete-worker-log
+      touch /var/lib/lab-seed/done
+      systemctl start --no-block {{app}}-worker.service
+      # 等 worker 開好日誌並刪掉（最多 10 秒）；worker 不排在 lab-disks 之後，在這裡等不會互相卡住
+      i=0; while [ -e /var/lib/lab-seed/delete-worker-log ] && [ $i -lt 20 ]; do sleep 0.5; i=$((i+1)); done
+  - path: /etc/systemd/system/lab-disks.service.d/lab-seed.conf
+    permissions: "0644"
+    content: |
+      [Service]
+      ExecStartPost=/usr/local/sbin/lab-seed
+runcmd:
+  - mkdir -p /opt/answers
+  - systemctl daemon-reload
+  - systemctl enable '{{app}}-worker.service'

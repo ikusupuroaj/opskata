@@ -1,0 +1,74 @@
+{
+  "title": "SSL 憑證：金鑰、自簽憑證、CSR 與 nginx HTTPS",
+  "exam": "LFCS",
+  "domain": "基本指令",
+  "competency": "SSL 憑證",
+  "competencyId": "E6",
+  "minutes": 25,
+  "params": {
+    "site": { "choices": ["shop", "portal", "intranet"], "default": "shop" },
+    "days": { "choices": ["365", "730", "1095"], "default": "365" },
+    "org": { "choices": ["Acme", "Globex", "Initech"], "default": "Acme" },
+    "legacy": { "int": [40, 300], "step": 1, "default": 90 }
+  },
+  "vms": [
+    {
+      "name": "node01",
+      "image": "24.04",
+      "cpus": 1,
+      "memory": "1G",
+      "disk": "5G",
+      "cloudInit": "cloud-init.yaml"
+    }
+  ],
+  "terminal": "node01",
+  "verifyOn": "node01",
+  "scenario": "{{site}}.example.com 要開 HTTPS：先用自簽憑證上線，同時準備一份給正式憑證機構的 CSR（組織名稱 {{org}}）。nginx 已經裝好。另外，資安組想知道舊憑證 /etc/ssl/certs/legacy-api.crt 哪天到期。",
+  "steps": [
+    {
+      "id": "cert",
+      "title": "產生金鑰與 {{days}} 天的自簽憑證",
+      "detail": "產生 RSA 私鑰 /etc/ssl/private/{{site}}.key（2048 位元以上），以及用這把金鑰簽的自簽憑證 /etc/ssl/certs/{{site}}.crt：CN 為 {{site}}.example.com，效期 {{days}} 天。",
+      "hints": [
+        "openssl req 加 -x509 會直接產生自簽憑證（不是 CSR）；-newkey 可以同時產生新金鑰，-nodes 讓金鑰不加密碼（nginx 啟動時才不用輸入）。",
+        "openssl req -x509 -newkey rsa:2048 -nodes -keyout <金鑰> -out <憑證> -days {{days}} -subj '/CN={{site}}.example.com'；用 openssl x509 -in <憑證> -noout -subject -dates 檢查。",
+        "sudo openssl req -x509 -newkey rsa:2048 -nodes -keyout /etc/ssl/private/{{site}}.key -out /etc/ssl/certs/{{site}}.crt -days {{days}} -subj '/CN={{site}}.example.com' && sudo openssl x509 -in /etc/ssl/certs/{{site}}.crt -noout -subject -dates"
+      ]
+    },
+    {
+      "id": "csr",
+      "title": "用同一把金鑰產生 CSR",
+      "detail": "用 /etc/ssl/private/{{site}}.key 產生憑證簽署請求 /etc/ssl/{{site}}.csr，主體要有 O={{org}} 與 CN={{site}}.example.com。",
+      "hints": [
+        "CSR 是交給憑證機構簽的申請書，用 openssl req -new 產生；-key 指定現有金鑰（不要再產生新的）。",
+        "openssl req -new -key <金鑰> -out <CSR> -subj '/O={{org}}/CN={{site}}.example.com'；用 openssl req -in <CSR> -noout -text -verify 檢查。",
+        "sudo openssl req -new -key /etc/ssl/private/{{site}}.key -out /etc/ssl/{{site}}.csr -subj '/O={{org}}/CN={{site}}.example.com' && sudo openssl req -in /etc/ssl/{{site}}.csr -noout -subject -verify"
+      ]
+    },
+    {
+      "id": "https",
+      "title": "nginx 用這張憑證提供 443",
+      "detail": "設定 nginx 在 443 埠用 /etc/ssl/certs/{{site}}.crt 與對應金鑰提供 HTTPS，開機自動啟動。驗證時會重開機後再檢查。",
+      "hints": [
+        "nginx 的 server 區塊寫 listen 443 ssl;，再用 ssl_certificate、ssl_certificate_key 指定憑證與金鑰。Ubuntu 的站台設定放 /etc/nginx/sites-available/，在 sites-enabled/ 建連結才會生效。",
+        "寫好站台設定後 sudo nginx -t 檢查、sudo systemctl reload nginx；用 curl -k https://127.0.0.1/ 測試，openssl s_client -connect 127.0.0.1:443 可以看送出的是哪張憑證。",
+        "printf 'server {\\n    listen 443 ssl;\\n    server_name {{site}}.example.com;\\n    ssl_certificate /etc/ssl/certs/{{site}}.crt;\\n    ssl_certificate_key /etc/ssl/private/{{site}}.key;\\n    root /var/www/html;\\n    index index.html index.nginx-debian.html;\\n}\\n' | sudo tee /etc/nginx/sites-available/{{site}}-ssl && sudo ln -sf /etc/nginx/sites-available/{{site}}-ssl /etc/nginx/sites-enabled/ && sudo nginx -t && sudo systemctl reload nginx && sudo systemctl enable nginx && curl -k -s -o /dev/null -w '%{http_code}\\n' https://127.0.0.1/"
+      ],
+      "afterReboot": true
+    },
+    {
+      "id": "expiry",
+      "title": "查出舊憑證的到期日",
+      "detail": "查出 /etc/ssl/certs/legacy-api.crt 的到期日，以 YYYY-MM-DD 格式（UTC）寫進 /opt/answers/legacy-expiry.txt。",
+      "hints": [
+        "憑證裡的 notAfter 就是到期時間；openssl x509 可以只印出這一項。",
+        "openssl x509 -in /etc/ssl/certs/legacy-api.crt -noout -enddate 會印出 notAfter=…；用 date -u -d '<那段時間>' +%F 轉成 YYYY-MM-DD。",
+        "date -u -d \"$(openssl x509 -in /etc/ssl/certs/legacy-api.crt -noout -enddate | cut -d= -f2)\" +%F | sudo tee /opt/answers/legacy-expiry.txt"
+      ]
+    }
+  ],
+  "task": {
+    "host": "node01",
+    "text": "On node01, perform the following:\n1. Generate an RSA private key (at least 2048 bits) at /etc/ssl/private/{{site}}.key and a self-signed certificate /etc/ssl/certs/{{site}}.crt with CN={{site}}.example.com, valid for {{days}} days.\n2. Using the same key, create a certificate signing request /etc/ssl/{{site}}.csr with O={{org}} and CN={{site}}.example.com.\n3. Configure nginx to serve HTTPS on port 443 using that certificate. It must work after a reboot.\n4. Write the expiry date of /etc/ssl/certs/legacy-api.crt in YYYY-MM-DD format (UTC) to /opt/answers/legacy-expiry.txt."
+  }
+}

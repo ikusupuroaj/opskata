@@ -1,0 +1,55 @@
+{
+  "title": "暖身：第一次在練習機上下指令",
+  "exam": "LFCS",
+  "warmup": true,
+  "domain": "暖身",
+  "competency": "熟悉練習流程",
+  "minutes": 5,
+  "vms": [
+    {
+      "name": "node01",
+      "image": "24.04",
+      "cpus": 1,
+      "memory": "512M",
+      "disk": "5G",
+      "cloudInit": "cloud-init.yaml"
+    }
+  ],
+  "scenario": "這一題只是讓你熟悉練習的流程：按「建立練習環境」→ 在右邊的終端機打指令（打完按 Enter）→ 做完按「驗證」看哪幾步通過。需要管理員權限的指令，前面加 sudo。卡住就按「看提示」，第 3 層提示是可以直接複製的完整解答。",
+  "steps": [
+    {
+      "id": "dir",
+      "title": "建立目錄 /srv/warmup",
+      "detail": "/srv 只有管理員能寫，所以指令前面要加 sudo。",
+      "hints": [
+        "建立目錄的指令是 mkdir（make directory）。",
+        "sudo mkdir 後面接完整路徑；可以加 -p，目錄已存在也不會報錯。",
+        "sudo mkdir -p /srv/warmup\nls -ld /srv/warmup"
+      ]
+    },
+    {
+      "id": "file",
+      "title": "在裡面建立 hello.txt，內容是一行 Hello LFCS",
+      "detail": "檔案路徑是 /srv/warmup/hello.txt，內容只有一行 Hello LFCS（大小寫要一樣）。",
+      "hints": [
+        "可以用 echo 產生文字，再寫進檔案；也可以用 nano 編輯器（存檔 Ctrl+O、離開 Ctrl+X）。",
+        "因為目錄要管理員權限才能寫，echo 'Hello LFCS' > 檔案 會被拒絕；改用 echo 'Hello LFCS' | sudo tee 檔案。",
+        "echo 'Hello LFCS' | sudo tee /srv/warmup/hello.txt\ncat /srv/warmup/hello.txt"
+      ]
+    },
+    {
+      "id": "perm",
+      "title": "把 hello.txt 的擁有者改成 ubuntu，權限改成 600",
+      "detail": "600 代表只有擁有者能讀寫，其他人都不能讀。改完用 ls -l 看看。",
+      "hints": [
+        "改擁有者用 chown，改權限用 chmod；兩個都要 sudo。",
+        "sudo chown ubuntu 檔案、sudo chmod 600 檔案。ls -l 的第一欄應該是 -rw-------，第三欄是 ubuntu。",
+        "sudo chown ubuntu /srv/warmup/hello.txt\nsudo chmod 600 /srv/warmup/hello.txt\nls -l /srv/warmup/hello.txt"
+      ]
+    }
+  ],
+  "task": {
+    "host": "node01",
+    "text": "On node01, create the directory /srv/warmup. Inside it, create the file hello.txt containing the single line \"Hello LFCS\". The file must be owned by the user ubuntu and be readable and writable only by its owner."
+  }
+}

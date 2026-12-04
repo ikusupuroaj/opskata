@@ -1,0 +1,18 @@
+#cloud-config
+# LFCS 使用者與群組 › 使用者資源限制 — 練習環境初始設定（預先建立群組與兩位成員）
+hostname: node01
+package_update: false
+package_upgrade: false
+write_files:
+  - path: /etc/motd
+    permissions: "0644"
+    content: |
+
+      == LFCS 練習：使用者資源限制（node01）==
+      先試著只看網頁上的「實考題型」完成；卡住再看步驟與提示。
+      做完按「驗證」。需要管理員權限時用 sudo（或 sudo -i）。
+
+runcmd:
+  - [groupadd, '{{group}}']
+  - [useradd, -m, -s, /bin/bash, -G, '{{group}}', '{{user1}}']
+  - [useradd, -m, -s, /bin/bash, -G, '{{group}}', '{{user2}}']

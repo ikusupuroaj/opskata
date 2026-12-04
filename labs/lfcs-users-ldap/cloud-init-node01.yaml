@@ -1,0 +1,13 @@
+#cloud-config
+# LFCS 使用者與群組 › 使用 LDAP 帳號 — node01（用戶端；套件由學員自己安裝）
+hostname: node01
+package_update: false
+package_upgrade: false
+write_files:
+  - path: /etc/motd
+    permissions: "0644"
+    content: |
+
+      == LFCS 練習：LDAP 帳號（node01）==
+      LDAP 伺服器：ldap://node02（dc=lab,dc=example，可匿名查詢）。套件請自己安裝（sudo apt update 後再 apt install）。
+      做完按「驗證」：會先檢查一次、重開所有主機，再檢查帳號是否還查得到。

@@ -1,0 +1,85 @@
+{
+  "title": "新增 swap 磁碟與 swap 檔、設定優先順序並移除舊的 swap",
+  "exam": "LFCS",
+  "domain": "儲存",
+  "competency": "swap",
+  "competencyId": "S5",
+  "minutes": 20,
+  "params": {
+    "pdisk": {
+      "int": [10, 50],
+      "step": 10,
+      "default": 20
+    },
+    "swf": {
+      "choices": ["/swapfile", "/var/swap.img", "/opt/extra.swap"],
+      "default": "/swapfile"
+    },
+    "fsize": {
+      "int": [256, 512],
+      "step": 128,
+      "default": 256
+    },
+    "pfile": {
+      "int": [1, 5],
+      "default": 5
+    },
+    "old": {
+      "choices": ["/swap-legacy.img", "/var/old.swap", "/legacy-swap"],
+      "default": "/swap-legacy.img"
+    }
+  },
+  "vms": [
+    {
+      "name": "node01",
+      "image": "24.04",
+      "cpus": 1,
+      "memory": "1G",
+      "disk": "5G",
+      "cloudInit": "cloud-init.yaml",
+      "disks": ["512M"]
+    }
+  ],
+  "terminal": "node01",
+  "verifyOn": "node01",
+  "scenario": "node01 記憶體不夠用。前任管理員用了一個舊的 swap 檔 {{old}}，現在要換掉：新磁碟 /dev/loop10（512 MB）整顆當 swap、優先順序 {{pdisk}}；另外建一個 {{fsize}} MB 的 swap 檔 {{swf}}，優先順序 {{pfile}}（磁碟比較快，所以優先用磁碟）。舊的 {{old}} 要停用並刪掉。全部都要撐過重開機。",
+  "steps": [
+    {
+      "id": "disk",
+      "title": "把 /dev/loop10 設成 swap，優先順序 {{pdisk}}",
+      "detail": "整顆 /dev/loop10 當 swap 使用，優先順序（priority）為 {{pdisk}}，重開機後自動啟用。驗證時會重開機後再檢查。",
+      "hints": [
+        "swap 的流程：mkswap 寫入 swap 標記 → swapon 啟用 → 寫進 /etc/fstab 讓開機自動啟用。優先順序數字越大越先用。",
+        "swapon -p {{pdisk}} 可以立即指定優先順序；fstab 的 swap 行寫法：UUID=<uuid> none swap pri={{pdisk}} 0 0。用 swapon --show 確認 PRIO 欄。",
+        "sudo mkswap /dev/loop10 && sudo swapon -p {{pdisk}} /dev/loop10 && echo \"UUID=$(sudo blkid -s UUID -o value /dev/loop10) none swap pri={{pdisk}} 0 0\" | sudo tee -a /etc/fstab && swapon --show"
+      ],
+      "afterReboot": true
+    },
+    {
+      "id": "file",
+      "title": "建立 {{fsize}} MB 的 swap 檔 {{swf}}，優先順序 {{pfile}}",
+      "detail": "建立大小 {{fsize}} MB 的 {{swf}}，權限只有 root 可讀寫（600），啟用為 swap，優先順序 {{pfile}}，重開機後自動啟用。驗證時會重開機後再檢查。",
+      "hints": [
+        "swap 檔要先建出固定大小的檔案，再 mkswap。權限太寬時 swapon 會警告（別人能讀到記憶體內容），要設 600。",
+        "fallocate -l {{fsize}}M {{swf}}（或 dd if=/dev/zero of={{swf}} bs=1M count={{fsize}}），chmod 600，mkswap，swapon -p {{pfile}}；fstab 寫 {{swf}} none swap pri={{pfile}} 0 0。",
+        "sudo fallocate -l {{fsize}}M {{swf}} && sudo chmod 600 {{swf}} && sudo mkswap {{swf}} && sudo swapon -p {{pfile}} {{swf}} && echo '{{swf}} none swap pri={{pfile}} 0 0' | sudo tee -a /etc/fstab && swapon --show"
+      ],
+      "afterReboot": true
+    },
+    {
+      "id": "remove",
+      "title": "停用並刪除舊的 swap 檔 {{old}}",
+      "detail": "{{old}} 目前正在使用中。停用它、從 /etc/fstab 移除它的設定，再把檔案刪掉。驗證時會重開機後再檢查。",
+      "hints": [
+        "使用中的 swap 檔不能直接刪：要先 swapoff 停用。只停用不改 fstab，重開機又會被啟用。",
+        "swapoff {{old}}；編輯 /etc/fstab 刪掉 {{old}} 那一行（或用 sed）；最後 rm 檔案。用 swapon --show 確認它不在清單裡。",
+        "sudo swapoff {{old}} && sudo sed -i '\\#^{{old}}[[:space:]]#d' /etc/fstab && sudo rm {{old}} && swapon --show && cat /etc/fstab"
+      ],
+      "afterReboot": true
+    }
+  ],
+  "task": {
+    "host": "node01",
+    "text": "On node01:\n1. Configure the disk /dev/loop10 as swap space with priority {{pdisk}}.\n2. Create a {{fsize}} MB swap file at {{swf}} with permissions 600 and priority {{pfile}}.\n3. Disable the existing swap file {{old}}, remove it from /etc/fstab and delete the file.\nAll changes must persist across reboots."
+  }
+}

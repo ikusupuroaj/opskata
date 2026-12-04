@@ -1,0 +1,68 @@
+{
+  "title": "磁碟滿了：找出佔用空間的元凶並釋放空間",
+  "exam": "LFCS",
+  "domain": "基本指令",
+  "competency": "磁碟空間排錯",
+  "competencyId": "E5",
+  "minutes": 20,
+  "params": {
+    "app": {
+      "choices": ["shop", "crm", "billing", "portal"],
+      "default": "shop"
+    },
+    "old": {
+      "choices": ["access.log.1", "debug.log.1", "audit.log.1"],
+      "default": "access.log.1"
+    }
+  },
+  "vms": [
+    {
+      "name": "node01",
+      "image": "24.04",
+      "cpus": 1,
+      "memory": "1G",
+      "disk": "5G",
+      "cloudInit": "cloud-init.yaml",
+      "disks": ["512M"]
+    }
+  ],
+  "terminal": "node01",
+  "verifyOn": "node01",
+  "scenario": "node01 上 {{app}} 系統的資料磁碟 /srv/{{app}} 快滿了，程式開始寫不進去。請找出是什麼佔掉空間並釋放：已經輪替掉的舊日誌可以刪；資料庫檔 /srv/{{app}}/data/{{app}}.db 絕對不能刪或改；背景服務 {{app}}-worker 要繼續執行。注意：有人已經刪過一個檔案，但空間沒有回來。正式機不能隨便重開機，請不要用重開機解決。",
+  "steps": [
+    {
+      "id": "biggest",
+      "title": "找出 /srv/{{app}} 裡最大的檔案",
+      "detail": "刪任何檔案之前，先把 /srv/{{app}} 底下最大那個檔案的完整路徑寫進 /opt/answers/biggest.txt（只寫一行路徑）。",
+      "hints": [
+        "df 看整個檔案系統用了多少；du 看每個目錄、檔案各佔多少。從最上層往下找最大的目錄。",
+        "du -ah /srv/{{app}} | sort -h | tail；或 find /srv/{{app}} -type f -size +10M -exec ls -lh {} +。",
+        "sudo du -a /srv/{{app}} | sort -n | tail -5；最大的檔案是 /srv/{{app}}/logs/{{old}}：echo /srv/{{app}}/logs/{{old}} | sudo tee /opt/answers/biggest.txt"
+      ]
+    },
+    {
+      "id": "holder",
+      "title": "收回「已刪除但仍被佔用」的空間",
+      "detail": "有個檔案已被刪除，但程式還開著它，所以空間沒有釋放。找出是哪個程式，讓空間收回來；{{app}}-worker 服務要繼續執行（不能停掉不管）。",
+      "hints": [
+        "檔案刪除後，只要還有程式開著它，空間就不會釋放；du 看不到它，df 卻算得到。lsof 可以列出這類檔案（標示為 deleted）。",
+        "sudo lsof +L1 /srv/{{app}}，或 sudo lsof | grep deleted；看到是哪個程式（PID）後，重新啟動它的服務，讓它放掉舊檔。",
+        "sudo lsof +L1 /srv/{{app}}（會看到 {{app}}-worker 開著已刪除的 worker.log）→ sudo systemctl restart {{app}}-worker && sudo systemctl is-active {{app}}-worker && df -h /srv/{{app}}"
+      ]
+    },
+    {
+      "id": "space",
+      "title": "釋放空間：使用率降到 30% 以下，資料庫檔不能動",
+      "detail": "刪掉可以刪的檔案，讓 /srv/{{app}} 的使用率降到 30% 以下；/srv/{{app}}/data/{{app}}.db 要保持原狀。",
+      "hints": [
+        "先分辨哪些檔案能刪：結尾 .1、.gz 的通常是已輪替的舊日誌；正在寫的日誌、資料檔不能刪。",
+        "rm 刪掉舊日誌後用 df -h /srv/{{app}} 確認 Use%。如果使用率還是高，回頭檢查上一步：已刪除但仍被佔用的空間收回了嗎？",
+        "sudo rm /srv/{{app}}/logs/{{old}} && df -h /srv/{{app}}"
+      ]
+    }
+  ],
+  "task": {
+    "host": "node01",
+    "text": "On node01, the filesystem mounted at /srv/{{app}} is almost full.\n1. Find the largest file under /srv/{{app}} and write its full path to /opt/answers/biggest.txt.\n2. A deleted file is still held open by a process. Reclaim that space while keeping the {{app}}-worker service running.\n3. Reduce the usage of /srv/{{app}} to below 30%. Do not delete or modify /srv/{{app}}/data/{{app}}.db."
+  }
+}

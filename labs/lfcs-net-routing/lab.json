@@ -1,0 +1,84 @@
+{
+  "title": "設定永久靜態路由：經由路由器到達內部網段",
+  "exam": "LFCS",
+  "domain": "網路",
+  "competency": "靜態路由",
+  "competencyId": "N6",
+  "minutes": 15,
+  "params": {
+    "n": {
+      "int": [20, 60],
+      "step": 10,
+      "default": 30
+    },
+    "y": {
+      "int": [20, 29],
+      "default": 24
+    }
+  },
+  "vms": [
+    {
+      "name": "node01",
+      "image": "24.04",
+      "cpus": 1,
+      "memory": "512M",
+      "disk": "5G",
+      "cloudInit": "cloud-init-node01.yaml",
+      "nics": 1
+    },
+    {
+      "name": "node02",
+      "image": "24.04",
+      "cpus": 1,
+      "memory": "512M",
+      "disk": "5G",
+      "cloudInit": "cloud-init-node02.yaml",
+      "nics": 1
+    }
+  ],
+  "terminal": "node01",
+  "checks": {
+    "node01": "check-node01.sh"
+  },
+  "solutions": {
+    "node01": "solution-node01.sh"
+  },
+  "scenario": "node01 的第二張網卡 ens4 已設好 192.168.{{n}}.11/24，同一段網路上的 node02（192.168.{{n}}.12）是通往內部網段 172.{{y}}.0.0/24 的路由器。現在 node01 連不到 172.{{y}}.0.1（封包被送往預設閘道，從 eth0 出去了）。請在 node01 加一條靜態路由，讓往 172.{{y}}.0.0/24 的封包經由 192.168.{{n}}.12 走 ens4，而且重開機後仍有效。預設路由（eth0）不要動。",
+  "steps": [
+    {
+      "id": "route",
+      "title": "加上往 172.{{y}}.0.0/24 經 192.168.{{n}}.12 的路由",
+      "detail": "在 node01 的路由表加一條：目的 172.{{y}}.0.0/24，下一站（gateway）192.168.{{n}}.12，網卡 ens4。",
+      "hints": [
+        "先用 ip route 看目前的路由表，再用 ip route get 172.{{y}}.0.1 看這個位址現在會從哪裡出去。",
+        "ip route add <網段> via <下一站> dev <網卡> 可以立即加上路由，但重開機就沒了；永久設定寫在 netplan 的 routes:（to／via）。",
+        "sudo ip route add 172.{{y}}.0.0/24 via 192.168.{{n}}.12 dev ens4 && ip route get 172.{{y}}.0.1"
+      ]
+    },
+    {
+      "id": "reach",
+      "title": "node01 連得到 172.{{y}}.0.1",
+      "detail": "加好路由後，從 node01 ping 得到 172.{{y}}.0.1；預設路由仍走 eth0。",
+      "hints": [
+        "ping 不通時，用 ip route get 確認封包走的網卡與下一站，並確認 192.168.{{n}}.12 本身 ping 得到。",
+        "ping -c 2 172.{{y}}.0.1；ip route show default 應該還是 eth0。",
+        "ping -c 2 172.{{y}}.0.1 && ip route show default"
+      ]
+    },
+    {
+      "id": "persist",
+      "title": "重開機後路由仍在",
+      "detail": "把路由寫進 netplan，讓重開機後仍然有效。驗證時會重開機後再檢查路由與連線。",
+      "hints": [
+        "ens4 的設定在 /etc/netplan/60-ens4.yaml。在 ens4 底下加 routes:，每一條寫 to 與 via。",
+        "routes: 下面寫 - to: 172.{{y}}.0.0/24 與 via: 192.168.{{n}}.12；用 sudo netplan try 試套用（設錯會自動還原），沒問題再 netplan apply。",
+        "sudo tee /etc/netplan/60-ens4.yaml <<'EOF'\nnetwork:\n  version: 2\n  ethernets:\n    ens4:\n      addresses: [192.168.{{n}}.11/24]\n      routes:\n        - to: 172.{{y}}.0.0/24\n          via: 192.168.{{n}}.12\nEOF\nsudo chmod 600 /etc/netplan/60-ens4.yaml && sudo netplan apply && ip route show 172.{{y}}.0.0/24"
+      ],
+      "afterReboot": true
+    }
+  ],
+  "task": {
+    "host": "node01",
+    "text": "On node01, add a persistent static route to the network 172.{{y}}.0.0/24 via the gateway 192.168.{{n}}.12 on interface ens4. Verify that 172.{{y}}.0.1 is reachable. Do not change the default route."
+  }
+}

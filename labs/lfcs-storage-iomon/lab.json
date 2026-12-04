@@ -1,0 +1,87 @@
+{
+  "title": "找出大量寫入磁碟的程序並讓它停下來",
+  "exam": "LFCS",
+  "domain": "儲存",
+  "competency": "儲存效能監控",
+  "competencyId": "S7",
+  "minutes": 20,
+  "params": {
+    "writer": {
+      "choices": [
+        "datasync",
+        "logpump",
+        "cachefill",
+        "spoolwriter"
+      ],
+      "default": "datasync"
+    },
+    "unit": {
+      "choices": [
+        "metrics-agent",
+        "log-forwarder",
+        "backup-helper",
+        "telemetry"
+      ],
+      "default": "metrics-agent"
+    },
+    "datafile": {
+      "choices": [
+        "/var/tmp/.sync/chunk.bin",
+        "/var/cache/.spool/blob.dat",
+        "/var/lib/misc/.queue.dat",
+        "/srv/.tmp/buffer.bin"
+      ],
+      "default": "/var/tmp/.sync/chunk.bin"
+    }
+  },
+  "vms": [
+    {
+      "name": "node01",
+      "image": "24.04",
+      "cpus": 1,
+      "memory": "1G",
+      "disk": "5G",
+      "cloudInit": "cloud-init.yaml"
+    }
+  ],
+  "terminal": "node01",
+  "verifyOn": "node01",
+  "scenario": "node01 的磁碟一直很忙，應用程式存檔變得很慢。請找出是哪個程序在大量寫入、寫的是哪個檔案，記錄下來；再讓它停下來，而且重開機後也不能再出現。",
+  "steps": [
+    {
+      "id": "process",
+      "title": "找出大量寫入磁碟的程序",
+      "detail": "找出目前寫入磁碟最多的程序，把它的程序名稱（ps 的 COMMAND 欄、pidstat 的 Command 欄，只寫名稱）寫進 /opt/answers/io-process.txt。",
+      "hints": [
+        "先確認磁碟真的很忙（iostat），再找是哪個程序；CPU 的 top 看不出磁碟讀寫。",
+        "iostat -x 2 看磁碟使用率；pidstat -d 2 列出正在讀寫的程序與速度（kB_wr/s 欄）。iotop 顯示的是完整指令列，名稱請以 ps -o comm -p <PID> 為準。",
+        "sudo pidstat -d 2 1 | sort -k5 -n | tail -1 | awk '{print $NF}' | sudo tee /opt/answers/io-process.txt"
+      ]
+    },
+    {
+      "id": "file",
+      "title": "找出它正在寫的檔案",
+      "detail": "找出這個程序正在寫入的檔案，把完整路徑寫進 /opt/answers/io-file.txt。",
+      "hints": [
+        "每個程序開著的檔案都看得到；先拿到它的 PID。",
+        "sudo ls -l /proc/<PID>/fd 列出它開著的檔案；有 lsof 也可以用 lsof -p <PID>。",
+        "sudo sh -c 'readlink /proc/$(pgrep -xo {{writer}})/fd/*' | grep '^/' | grep -v '^/dev/' | sudo tee /opt/answers/io-file.txt"
+      ]
+    },
+    {
+      "id": "stop",
+      "title": "讓它停下來，重開機後也不再出現",
+      "detail": "停止這個程序，並確保重開機後它不會再自動執行。驗證時會重開機後再檢查。",
+      "hints": [
+        "直接 kill 它，過幾秒又出現了？代表它是被某個服務帶起來、而且設了自動重啟。要從服務下手。",
+        "systemctl status <PID> 可以查出這個程序屬於哪個服務（看第一行的 .service 名稱）；找到後 stop 並 disable。",
+        "sudo systemctl status $(pgrep -xo {{writer}}) | head -1 && sudo systemctl disable --now {{unit}}"
+      ],
+      "afterReboot": true
+    }
+  ],
+  "task": {
+    "host": "node01",
+    "text": "On node01, the disk is under heavy write load.\n1. Identify the process generating the most disk writes and write its process name (as shown by ps -o comm) to /opt/answers/io-process.txt.\n2. Write the full path of the file that this process is writing to /opt/answers/io-file.txt.\n3. Stop the process and make sure it does not run again after a reboot."
+  }
+}

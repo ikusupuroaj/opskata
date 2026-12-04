@@ -1,0 +1,14 @@
+#cloud-config
+# LFCS 網路 › OpenSSH — base（起點主機；ubuntu 的金鑰由後端產生並放到 node01）
+hostname: base
+package_update: false
+package_upgrade: false
+write_files:
+  - path: /etc/motd
+    permissions: "0644"
+    content: |
+
+      == LFCS 練習：OpenSSH（base）==
+      這裡是起點主機。ubuntu 已可免密碼 ssh node01（金鑰：~/.ssh/id_ed25519）。
+      注意：node01 的 22 埠一定要保留，ubuntu 的金鑰登入也不要關，否則終端機與驗證都會失效。
+      做完按「驗證」：會先檢查一次、重開所有主機，再檢查設定是否還在。

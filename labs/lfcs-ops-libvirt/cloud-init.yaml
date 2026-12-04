@@ -1,0 +1,35 @@
+#cloud-config
+# LFCS 維運部署 › 管理虛擬機（libvirt）— 練習環境初始設定
+# 預埋：裝 libvirt／QEMU、下載 Ubuntu 24.04 minimal 雲端映像、建一台跑著的淘汰虛擬機 {{old}}（空磁碟，開機只會停在找不到開機裝置，幾乎不吃記憶體）
+hostname: node01
+package_update: true
+package_upgrade: false
+write_files:
+  - path: /etc/motd
+    permissions: "0644"
+    content: |
+
+      == LFCS 練習：管理虛擬機（node01）==
+      libvirt 已裝好，請用 sudo virsh／sudo virt-install（不加 sudo 會連到另一個空的使用者層級環境）。
+      雲端映像：/var/lib/libvirt/images/ubuntu-24.04-minimal.img
+      先試著只看網頁上的「實考題型」完成；卡住再看步驟與提示。
+      做完按「驗證」：會先檢查一次、重開機，再檢查虛擬機有沒有自己開起來。
+  - path: /usr/local/sbin/lab-prep
+    permissions: "0755"
+    content: |
+      #!/bin/sh
+      # opskata 預埋（cloud-init 執行一次）
+      set -eu
+      export DEBIAN_FRONTEND=noninteractive
+      apt-get install -y -q --no-install-recommends qemu-system-x86 qemu-utils libvirt-daemon-system libvirt-clients virtinst dnsmasq-base
+      I=/var/lib/libvirt/images
+      curl -fsSL --retry 5 --retry-delay 5 -o "$I/ubuntu-24.04-minimal.img.part" https://cloud-images.ubuntu.com/minimal/releases/noble/release/ubuntu-24.04-minimal-cloudimg-amd64.img
+      mv "$I/ubuntu-24.04-minimal.img.part" "$I/ubuntu-24.04-minimal.img"
+      chmod 644 "$I/ubuntu-24.04-minimal.img"
+      virsh net-autostart default >/dev/null 2>&1 || true
+      virsh net-start default >/dev/null 2>&1 || true
+      qemu-img create -q -f qcow2 "$I/{{old}}.qcow2" 1G
+      virt-install --name '{{old}}' --memory 256 --vcpus 1 --import --disk "path=$I/{{old}}.qcow2,bus=virtio" \
+        --osinfo detect=on,require=off --network none --graphics none --noautoconsole
+runcmd:
+  - [/usr/local/sbin/lab-prep]

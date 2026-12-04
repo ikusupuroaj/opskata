@@ -1,0 +1,16 @@
+#cloud-config
+# LFCS 使用者與群組 › 本機帳號與群組 — 練習環境初始設定
+hostname: node01
+package_update: false
+package_upgrade: false
+write_files:
+  - path: /etc/motd
+    permissions: "0644"
+    content: |
+
+      == LFCS 練習：本機帳號與群組（node01）==
+      先試著只看網頁上的「實考題型」完成；卡住再看步驟與提示。
+      做完按「驗證」。需要管理員權限時用 sudo（或 sudo -i）。
+
+runcmd:
+  - [mkdir, -p, /srv]

@@ -1,0 +1,62 @@
+{
+  "title": "時區與網路校時",
+  "exam": "LFCS",
+  "domain": "網路",
+  "competency": "時間同步",
+  "competencyId": "N2",
+  "minutes": 15,
+  "params": {
+    "tz": { "choices": ["Asia/Taipei", "Asia/Tokyo", "Europe/Berlin", "America/Chicago"], "default": "Asia/Taipei" },
+    "ntp": { "choices": ["time.cloudflare.com", "time.google.com", "pool.ntp.org", "time.nist.gov"], "default": "time.cloudflare.com" }
+  },
+  "vms": [
+    {
+      "name": "node01",
+      "image": "24.04",
+      "cpus": 1,
+      "memory": "1G",
+      "disk": "5G",
+      "cloudInit": "cloud-init.yaml"
+    }
+  ],
+  "terminal": "node01",
+  "verifyOn": "node01",
+  "scenario": "node01 要搬到 {{tz}} 的機房，紀錄時間要用當地時區；公司規定所有主機改用 {{ntp}} 校時。另外有人之前把自動校時關掉了，請重新打開，並確認重開機後仍會自動校時。",
+  "steps": [
+    {
+      "id": "tz",
+      "title": "時區設成 {{tz}}",
+      "detail": "把系統時區設成 {{tz}}。",
+      "hints": [
+        "systemd 用 timedatectl 管時區與校時；時區名稱是「洲/城市」的格式。",
+        "timedatectl list-timezones 可以查名稱；sudo timedatectl set-timezone {{tz}}；再用 timedatectl 看 Time zone 那一行。",
+        "sudo timedatectl set-timezone {{tz}} && timedatectl"
+      ]
+    },
+    {
+      "id": "ntp",
+      "title": "校時伺服器改成 {{ntp}}",
+      "detail": "設定校時服務改用 {{ntp}} 作為時間伺服器，寫進設定檔（重開機後仍有效）。系統內建的是 systemd-timesyncd；若改用 chrony 也可以。",
+      "hints": [
+        "systemd-timesyncd 的設定檔是 /etc/systemd/timesyncd.conf，[Time] 區段的 NTP= 指定伺服器；也可以在 /etc/systemd/timesyncd.conf.d/ 放一個 .conf 檔（不動原檔）。注意 FallbackNTP 是備用的，不是這題要的。",
+        "建立 /etc/systemd/timesyncd.conf.d/ntp.conf，內容兩行「[Time]」「NTP={{ntp}}」，然後 sudo systemctl restart systemd-timesyncd；用 timedatectl show-timesync 看 SystemNTPServers。",
+        "sudo mkdir -p /etc/systemd/timesyncd.conf.d && printf '[Time]\\nNTP={{ntp}}\\n' | sudo tee /etc/systemd/timesyncd.conf.d/ntp.conf && sudo systemctl restart systemd-timesyncd && timedatectl show-timesync | grep NTPServers"
+      ]
+    },
+    {
+      "id": "enable",
+      "title": "打開自動校時（重開機後仍開著）",
+      "detail": "把網路自動校時打開，校時服務要在執行、開機也會自動啟動。驗證時會重開機後再檢查。",
+      "hints": [
+        "timedatectl 顯示的「NTP service」就是自動校時的開關；關掉時校時服務會被停用。",
+        "sudo timedatectl set-ntp true 會同時啟用並啟動校時服務；用 timedatectl 看「NTP service: active」，systemctl is-enabled systemd-timesyncd 應為 enabled。",
+        "sudo timedatectl set-ntp true && timedatectl && systemctl is-enabled systemd-timesyncd"
+      ],
+      "afterReboot": true
+    }
+  ],
+  "task": {
+    "host": "node01",
+    "text": "On node01, perform the following:\n1. Set the system time zone to {{tz}}.\n2. Configure the time synchronization service to use the NTP server {{ntp}}. The setting must persist across reboots.\n3. Network time synchronization is currently disabled. Enable it so that it is active now and after a reboot."
+  }
+}

@@ -1,0 +1,96 @@
+{
+  "title": "讓系統使用 LDAP 帳號與群組（sssd）",
+  "exam": "LFCS",
+  "domain": "使用者與群組",
+  "competency": "使用 LDAP 帳號與群組",
+  "competencyId": "U5",
+  "minutes": 25,
+  "params": {
+    "user": {
+      "choices": ["jdoe", "mlin", "kchen"],
+      "default": "jdoe"
+    },
+    "uid": {
+      "int": [10010, 10090],
+      "step": 10,
+      "default": 10010
+    },
+    "group": {
+      "choices": ["devops", "finance", "research"],
+      "default": "devops"
+    }
+  },
+  "vms": [
+    {
+      "name": "node01",
+      "image": "24.04",
+      "cpus": 1,
+      "memory": "1G",
+      "disk": "5G",
+      "cloudInit": "cloud-init-node01.yaml"
+    },
+    {
+      "name": "node02",
+      "image": "24.04",
+      "cpus": 1,
+      "memory": "1G",
+      "disk": "5G",
+      "cloudInit": "cloud-init-node02.yaml"
+    }
+  ],
+  "terminal": "node01",
+  "checks": {
+    "node01": "check-node01.sh"
+  },
+  "solutions": {
+    "node01": "solution-node01.sh"
+  },
+  "scenario": "公司的帳號集中放在 node02 的 LDAP 伺服器（ldap://node02，搜尋起點 dc=lab,dc=example；帳號在 ou=people、群組在 ou=groups，可以匿名查詢）。請設定 node01 透過 sssd 使用這些帳號：查得到 {{user}}（UID {{uid}}）與群組 {{group}}，{{user}} 第一次登入時自動建立家目錄，而且重開機後仍有效。不要在 node01 本機建立同名帳號。",
+  "steps": [
+    {
+      "id": "lookup",
+      "title": "node01 查得到 LDAP 帳號 {{user}}",
+      "detail": "安裝並設定 sssd，讓 getent passwd {{user}} 查得到 UID {{uid}} 的 LDAP 帳號（不是 /etc/passwd 裡的本機帳號）。",
+      "hints": [
+        "先確認伺服器有資料：安裝 ldap-utils 後用 ldapsearch -x -H ldap://node02 -b dc=lab,dc=example 查。系統要透過 sssd 才能把 LDAP 帳號當成本機帳號用。",
+        "安裝 sssd-ldap libnss-sss libpam-sss；寫 /etc/sssd/sssd.conf（權限必須 600、擁有者 root，否則 sssd 拒絕啟動）：[sssd] 的 domains、[domain/名稱] 的 id_provider = ldap、ldap_uri、ldap_search_base。",
+        "sudo apt update && sudo apt install -y sssd-ldap libnss-sss libpam-sss ldap-utils && printf '[sssd]\\nservices = nss, pam\\ndomains = lab\\n\\n[domain/lab]\\nid_provider = ldap\\nauth_provider = ldap\\nldap_uri = ldap://node02\\nldap_search_base = dc=lab,dc=example\\nldap_auth_disable_tls_never_use_in_production = true\\n' | sudo tee /etc/sssd/sssd.conf && sudo chmod 600 /etc/sssd/sssd.conf && sudo systemctl restart sssd && getent passwd {{user}}"
+      ]
+    },
+    {
+      "id": "group",
+      "title": "{{user}} 屬於 LDAP 群組 {{group}}",
+      "detail": "讓 id {{user}} 看得到它屬於 LDAP 群組 {{group}}。",
+      "hints": [
+        "LDAP 的群組成員關係也要透過 sssd 查。如果 getent group {{group}} 查得到、id 卻沒列出，多半是 sssd 的快取還沒更新。",
+        "用 getent group {{group}} 與 id {{user}} 檢查；需要時清快取：sudo sss_cache -E，或重啟 sssd。",
+        "getent group {{group}} && id {{user}}"
+      ]
+    },
+    {
+      "id": "home",
+      "title": "第一次登入時自動建立家目錄",
+      "detail": "LDAP 帳號在 node01 沒有家目錄。設定 PAM 讓帳號第一次登入時自動建立，並用 sudo su - {{user}} 登入一次，讓 /home/{{user}} 建出來。",
+      "hints": [
+        "自動建立家目錄是 PAM 模組 pam_mkhomedir 的工作，要加在 session 階段。Ubuntu 用 pam-auth-update 管理這些設定。",
+        "sudo pam-auth-update --enable mkhomedir；之後 sudo su - {{user}} 登入一次，再 exit，ls -ld /home/{{user}}。",
+        "sudo pam-auth-update --enable mkhomedir && sudo su - {{user}} -c pwd && ls -ld /home/{{user}}"
+      ]
+    },
+    {
+      "id": "persist",
+      "title": "重開機後仍查得到 LDAP 帳號",
+      "detail": "sssd 要設成開機自動啟動。驗證時會重開機後再查 {{user}}。",
+      "hints": [
+        "設定檔改好了不代表開機會自動啟動服務。",
+        "用 systemctl is-enabled sssd 確認；沒有就 enable。",
+        "sudo systemctl enable sssd && systemctl is-enabled sssd"
+      ],
+      "afterReboot": true
+    }
+  ],
+  "task": {
+    "host": "node01",
+    "text": "An LDAP server is running on node02 (ldap://node02, base dc=lab,dc=example; anonymous read is allowed).\n1. Configure node01 to use LDAP user and group accounts via sssd, so that the user {{user}} (UID {{uid}}) can be resolved.\n2. {{user}} must be a member of the LDAP group {{group}}.\n3. Home directories must be created automatically on first login; log in once as {{user}} so /home/{{user}} exists.\n4. The configuration must persist across reboots. Do not create a local account named {{user}}."
+  }
+}

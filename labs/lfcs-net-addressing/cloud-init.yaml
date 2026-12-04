@@ -1,0 +1,20 @@
+#cloud-config
+# LFCS 網路 › IPv4／IPv6 與主機名稱解析 — 練習環境初始設定（額外網卡 ens4 由後端接上，未設定 IP）
+hostname: node01
+# 學員要自己改 /etc/hosts：不讓 cloud-init 每次開機用範本重寫它。
+# 但這樣 /etc/hosts 就沒有本機名稱，sudo 會去問 DNS；學員把 DNS 指到 ens4（連不到外面）後每次 sudo 要等 5 秒以上，
+# 平台重開機時會逾時失敗（2026-12-04 實測）。所以照一般 Ubuntu 安裝的慣例補上 127.0.1.1 node01。
+manage_etc_hosts: false
+package_update: false
+package_upgrade: false
+write_files:
+  - path: /etc/motd
+    permissions: "0644"
+    content: |
+
+      == LFCS 練習：IP 位址與名稱解析（node01）==
+      額外網卡：ens4（未設定）。eth0 是終端機連線用的網卡，不要改它的設定。
+      先試著只看網頁上的「實考題型」完成；卡住再看步驟與提示。
+      做完按「驗證」：會先檢查一次、重開機，再檢查設定是否還在。
+runcmd:
+  - echo '127.0.1.1 node01' >> /etc/hosts

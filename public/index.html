@@ -1,0 +1,95 @@
+<!doctype html>
+<!-- opskata 入口頁。由 server/server.js 提供，需在本機後端下開啟。 -->
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LFCS 練習入口｜opskata 維運修煉場</title>
+  <link rel="icon" href="assets/img/terminal-window.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="assets/css/style.css">
+  <script src="assets/js/theme.js"></script>
+  <script src="assets/js/progress.js" defer></script>
+  <script src="assets/js/portal.js" defer></script>
+</head>
+<body>
+  <header class="nav">
+    <div class="nav__inner">
+      <a class="nav__brand" href="./"><span class="nav__dot" aria-hidden="true"></span>opskata 維運修煉場</a>
+      <span class="pill">預覽版</span>
+      <span class="nav__spacer"></span>
+      <a class="nav__link" href="#rules">實考規則</a>
+      <a class="nav__link" href="#domains">考試範圍</a>
+    </div>
+  </header>
+
+  <main class="page">
+    <section class="hero" aria-labelledby="hero-title">
+      <p class="hero__eyebrow">LFCS · Linux Foundation Certified System Administrator</p>
+      <h1 class="hero__title" id="hero-title">LFCS 練習入口</h1>
+      <p class="hero__lead">LFCS 是實作型考試：在真的 Linux 終端機裡把題目要求做出來，系統自動檢查結果。這裡依官方考試範圍拆成 34 項能力，每一題配一台真的 Ubuntu 練習機：先看英文實考題型試著獨立完成，卡住再看步驟與提示，最後按下驗證。</p>
+    </section>
+
+    <section class="warmup" id="warmup" aria-labelledby="warmup-title" hidden>
+      <div class="warmup__text">
+        <h2 class="warmup__title" id="warmup-title">第一次來？先做 5 分鐘暖身題</h2>
+        <p class="warmup__lead">建立練習機、在終端機打指令、按驗證看結果。三個小步驟，每步都有完整解答，做一次就知道怎麼練。</p>
+      </div>
+      <a class="btn btn--primary" id="warmup-go" href="#"><span class="icon icon--play" aria-hidden="true"></span>開始暖身</a>
+    </section>
+
+    <section class="facts" aria-label="考試基本資訊">
+      <div class="facts__item"><p class="facts__value">2 小時</p><p class="facts__label">線上監考、實作題</p></div>
+      <div class="facts__item"><p class="facts__value">17～20 題</p><p class="facts__label">67% 及格，只檢查結果、不限作法</p></div>
+      <div class="facts__item"><p class="facts__value">5 大領域</p><p class="facts__label">共 34 項能力（2023-05 新版課綱）</p></div>
+      <div class="facts__item"><p class="facts__value">含一次重考</p><p class="facts__label">無先修，證照效期 2 年</p></div>
+    </section>
+
+    <section class="section" id="rules" aria-labelledby="rules-title">
+      <div class="section__head">
+        <h2 class="section__title" id="rules-title">實考規則，練習時就照著做</h2>
+        <p class="section__note">依 LF「LFCS Important Instructions」與考生心得整理</p>
+      </div>
+      <div class="rules">
+        <div class="rules__item">
+          <h3 class="rules__title">先確認自己在對的主機上</h3>
+          <p class="rules__text">每題會指定一台主機，要從起點主機 <code>base</code> 用 <code>ssh</code> 過去，做完 <code>exit</code> 回來，不能在主機之間再 ssh。做在錯的主機上，整題 0 分。</p>
+        </div>
+        <div class="rules__item">
+          <h3 class="rules__title">設定要能撐過重開機</h3>
+          <p class="rules__text">掛載寫進 <code>/etc/fstab</code>、核心參數寫進 <code>/etc/sysctl.d/</code>、服務記得 <code>enable</code>、防火牆規則要存檔。只在當下生效的設定，常常就是失分原因。</p>
+        </div>
+        <div class="rules__item">
+          <h3 class="rules__title">只能查 man 和 /usr/share 文件</h3>
+          <p class="rules__text">考試不能上網。練習時也盡量只用 <code>man</code>、<code>--help</code>、<code>man -k</code>（apropos）找答案，提示看越少越好。</p>
+        </div>
+        <div class="rules__item">
+          <h3 class="rules__title">一題不要卡太久</h3>
+          <p class="rules__text">2 小時大約 17～20 題，平均每題 6 分鐘左右。卡住就先跳過，回頭再做。</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="domains" aria-labelledby="domains-title">
+      <div class="section__head">
+        <h2 class="section__title" id="domains-title">考試範圍與練習</h2>
+        <p class="section__note">領域、權重與能力項目依 LFOSSA LFCS 考試頁（2026-12-03 查證）；中文為本站翻譯</p>
+      </div>
+      <div class="progress" id="progress" hidden>
+        <p class="progress__text"><span class="progress__count" id="progress-count"></span><span class="progress__note">進度只存在這台電腦的這個瀏覽器；換電腦、換瀏覽器或清除瀏覽資料就不見了。</span></p>
+        <button class="btn btn--ghost" id="progress-clear" type="button"><span class="icon icon--trash" aria-hidden="true"></span>清除進度</button>
+      </div>
+      <div class="domains" id="domain-grid" aria-live="polite"></div>
+    </section>
+
+    <section class="section" aria-label="說明">
+      <p class="callout">題目陸續補齊中，標示「規劃中」的能力還沒有練習。練習機大多使用 Ubuntu 24.04，SELinux 題使用 Fedora；官方表示考試與發行版無關，實考版本未確認。</p>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="footer__inner">
+      資料來源：LFOSSA LFCS 考試頁、Linux Foundation LFCS Important Instructions（2026-12-03 查證）。本站為個人練習用途，與 Linux Foundation 無關。
+    </div>
+  </footer>
+</body>
+</html>

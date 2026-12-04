@@ -1,0 +1,35 @@
+{
+  "title": "測試：Fedora 練習機",
+  "exam": "LFCS",
+  "domain": "測試",
+  "competency": "測試",
+  "competencyId": "O8",
+  "minutes": 10,
+  "scenario": "後端能力測試用題目（不會出現在入口頁）",
+  "task": {
+    "host": "node01",
+    "text": "Backend capability probe."
+  },
+  "vms": [
+    {
+      "name": "node01",
+      "image": "fedora",
+      "cpus": 1,
+      "memory": "1G",
+      "disk": "8G",
+      "cloudInit": "cloud-init.yaml"
+    }
+  ],
+  "steps": [
+    {
+      "id": "context",
+      "title": "/srv/web/index.html 的 SELinux 類型是 httpd_sys_content_t",
+      "detail": "/srv/web/index.html 的 SELinux 類型是 httpd_sys_content_t",
+      "hints": [
+        "方向",
+        "指令",
+        "完整解答"
+      ]
+    }
+  ]
+}

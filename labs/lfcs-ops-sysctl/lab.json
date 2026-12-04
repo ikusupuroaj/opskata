@@ -1,0 +1,85 @@
+{
+  "title": "核心參數：當下生效與重開機後仍有效",
+  "exam": "LFCS",
+  "domain": "維運部署",
+  "competency": "核心參數（持久與非持久）",
+  "competencyId": "O1",
+  "minutes": 15,
+  "params": {
+    "swappiness": {
+      "int": [10, 40],
+      "step": 10,
+      "default": 10
+    },
+    "conf": {
+      "choices": ["99-lfcs.conf", "80-tuning.conf", "60-node.conf", "90-custom.conf"],
+      "default": "99-lfcs.conf"
+    },
+    "dirty": {
+      "int": [25, 40],
+      "step": 5,
+      "default": 30
+    }
+  },
+  "vms": [
+    {
+      "name": "node01",
+      "image": "24.04",
+      "cpus": 1,
+      "memory": "1G",
+      "disk": "5G",
+      "cloudInit": "cloud-init.yaml"
+    }
+  ],
+  "terminal": "node01",
+  "verifyOn": "node01",
+  "scenario": "node01 之後要當路由器使用，而且記憶體不多，希望少用 swap。請開啟 IPv4 轉送、把 swappiness 調成 {{swappiness}}，兩者都要寫進 /etc/sysctl.d/{{conf}}，重開機後仍然有效。另外，為了做一次短暫的效能測試，請把 vm.dirty_ratio 暫時調成 {{dirty}}，但這個值「不能」寫進設定檔，重開機後要恢復預設。",
+  "steps": [
+    {
+      "id": "forward",
+      "title": "開啟 IPv4 轉送（重開機後仍有效）",
+      "detail": "把 net.ipv4.ip_forward 設為 1，現在立刻生效，而且重開機後仍然是 1。驗證時會重開機後再檢查。",
+      "hints": [
+        "核心參數可以用 sysctl 當下修改，但只存在記憶體裡，重開機就消失；要永久生效得寫進設定檔。",
+        "設定檔放在 /etc/sysctl.d/，一行一個「參數 = 值」；寫好後用 sysctl --system（或 sysctl -p <檔案>）立刻套用，sysctl net.ipv4.ip_forward 檢查。",
+        "echo 'net.ipv4.ip_forward = 1' | sudo tee -a /etc/sysctl.d/{{conf}} && sudo sysctl -p /etc/sysctl.d/{{conf}}"
+      ],
+      "afterReboot": true
+    },
+    {
+      "id": "swappiness",
+      "title": "swappiness 調成 {{swappiness}}（重開機後仍有效）",
+      "detail": "把 vm.swappiness 設為 {{swappiness}}，現在立刻生效，而且重開機後仍然是 {{swappiness}}。驗證時會重開機後再檢查。",
+      "hints": [
+        "swappiness 越小，系統越晚把記憶體內容搬到 swap。做法和上一步一樣：寫進設定檔再套用。",
+        "同一個 /etc/sysctl.d/{{conf}} 再加一行 vm.swappiness = {{swappiness}}，再套用一次；cat /proc/sys/vm/swappiness 也可以直接看。",
+        "echo 'vm.swappiness = {{swappiness}}' | sudo tee -a /etc/sysctl.d/{{conf}} && sudo sysctl -p /etc/sysctl.d/{{conf}}"
+      ],
+      "afterReboot": true
+    },
+    {
+      "id": "file",
+      "title": "兩個設定都寫在 /etc/sysctl.d/{{conf}}",
+      "detail": "確認 /etc/sysctl.d/{{conf}} 同時有 net.ipv4.ip_forward 與 vm.swappiness 兩行。",
+      "hints": [
+        "題目指定了檔名；寫在 /etc/sysctl.conf 或別的檔案雖然也會生效，但不符合要求。",
+        "cat /etc/sysctl.d/{{conf}} 檢查兩行都在、值正確。",
+        "cat /etc/sysctl.d/{{conf}}"
+      ]
+    },
+    {
+      "id": "runtime",
+      "title": "vm.dirty_ratio 暫時調成 {{dirty}}（不要寫進設定檔）",
+      "detail": "只在當下把 vm.dirty_ratio 改成 {{dirty}}，不寫進任何設定檔（重開機後應恢復預設）。這一步取重開機「前」的檢查結果。",
+      "hints": [
+        "這是「非持久」的修改：只用指令改記憶體裡的值，不碰 /etc/sysctl.conf 與 /etc/sysctl.d/。",
+        "sysctl -w 參數=值，或直接寫 /proc/sys/vm/dirty_ratio。",
+        "sudo sysctl -w vm.dirty_ratio={{dirty}}"
+      ]
+    }
+  ],
+  "task": {
+    "host": "node01",
+    "text": "On node01, perform the following:\n1. Enable IPv4 packet forwarding. The change must take effect immediately and persist across reboots.\n2. Set vm.swappiness to {{swappiness}}. The change must take effect immediately and persist across reboots.\n3. Both persistent settings must be stored in /etc/sysctl.d/{{conf}}.\n4. Set vm.dirty_ratio to {{dirty}} for the running system only. Do not make this change persistent."
+  }
+}

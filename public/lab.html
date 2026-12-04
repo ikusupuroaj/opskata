@@ -1,0 +1,91 @@
+<!doctype html>
+<!-- opskata 練習頁：步驟、提示、驗證與真實終端機。需由 server/server.js 提供。 -->
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>練習｜opskata 維運修煉場</title>
+  <link rel="stylesheet" href="vendor/xterm/xterm.css">
+  <link rel="icon" href="assets/img/terminal-window.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="assets/css/style.css">
+  <script src="assets/js/theme.js"></script>
+  <script src="vendor/xterm/xterm.js" defer></script>
+  <script src="vendor/xterm/addon-fit.js" defer></script>
+  <script src="assets/js/progress.js" defer></script>
+  <script src="assets/js/tour.js" defer></script>
+  <script src="assets/js/lab.js" defer></script>
+</head>
+<body>
+  <header class="nav">
+    <div class="nav__inner">
+      <a class="nav__brand" href="./"><span class="nav__dot" aria-hidden="true"></span>opskata 維運修煉場</a>
+      <span class="pill">預覽版</span>
+      <span class="nav__spacer"></span>
+      <button class="nav__link nav__btn" id="btn-tour" type="button">操作導覽</button>
+      <a class="nav__link" id="link-leave" href="./"><span class="icon icon--back" aria-hidden="true"></span>回到入口</a>
+    </div>
+  </header>
+
+  <main class="lab">
+    <aside class="lab__side" aria-label="練習說明">
+      <section>
+        <div class="lab__meta" id="lab-meta"></div>
+        <h1 class="lab__title" id="lab-title">載入中…</h1>
+        <p class="lab__scenario" id="lab-scenario"></p>
+      </section>
+
+      <section class="examtask" id="exam-task" aria-labelledby="exam-task-title" hidden>
+        <h2 class="examtask__head" id="exam-task-title">實考題型</h2>
+        <p class="examtask__note">實考是英文題目、不給步驟。先只看這段試著做完，卡住再看下面的步驟與提示。</p>
+        <p class="examtask__text" id="exam-task-text"></p>
+      </section>
+
+      <section class="envcard" aria-labelledby="env-label">
+        <div class="envcard__row">
+          <span class="envcard__light" id="env-light" aria-hidden="true"></span>
+          <span id="env-label">練習環境：檢查中…</span>
+        </div>
+        <p class="envcard__note" id="env-note" hidden></p>
+        <p class="envcard__error" id="env-error" role="alert" hidden></p>
+        <div class="envcard__actions">
+          <button class="btn btn--primary" id="btn-create" type="button" hidden><span class="icon icon--play" aria-hidden="true"></span>建立練習環境</button>
+          <button class="btn btn--primary" id="btn-start" type="button" hidden><span class="icon icon--play" aria-hidden="true"></span>開機，繼續練習</button>
+          <button class="btn" id="btn-rebuild" type="button" hidden><span class="icon icon--reload" aria-hidden="true"></span>重建環境（從頭再練）</button>
+          <button class="btn" id="btn-cancel-queue" type="button" hidden><span class="icon icon--x" aria-hidden="true"></span>取消排隊</button>
+          <button class="btn btn--ghost" id="btn-delete" type="button" hidden><span class="icon icon--trash" aria-hidden="true"></span>刪除環境</button>
+        </div>
+        <label class="envcard__random" id="random-wrap" hidden><input type="checkbox" id="opt-random">隨機出題：每次建立或重建時，帳號名稱、日期、路徑等都換一組</label>
+        <pre class="envcard__log" id="env-log" hidden></pre>
+        <ul class="envcard__policy" id="env-policy" hidden></ul>
+      </section>
+
+      <section aria-labelledby="steps-title">
+        <h2 class="visually-hidden" id="steps-title">步驟</h2>
+        <ol class="steps" id="steps"></ol>
+      </section>
+
+      <section class="verify" aria-live="polite">
+        <button class="btn btn--primary" id="btn-verify" type="button" disabled><span class="icon icon--check" aria-hidden="true"></span>驗證</button>
+        <p class="verify__summary" id="verify-summary">環境就緒後即可驗證</p>
+        <button class="btn" id="btn-finish" type="button" hidden><span class="icon icon--trash" aria-hidden="true"></span>結束練習並刪除練習機</button>
+      </section>
+    </aside>
+
+    <section class="term" aria-label="終端機">
+      <div class="term__bar">
+        <span class="icon icon--terminal" aria-hidden="true"></span>
+        <span id="term-title">終端機</span>
+        <span class="term__bar-spacer"></span>
+        <button class="btn btn--on-dark" id="btn-reconnect" type="button" hidden><span class="icon icon--reload" aria-hidden="true"></span>重新連線</button>
+      </div>
+      <div class="term__empty" id="term-empty">
+        <div>
+          <span class="icon icon--lock" aria-hidden="true"></span>
+          <p>練習環境建立好之後，這裡會自動連上練習機的終端機。</p>
+        </div>
+      </div>
+      <div class="term__screen" id="term-screen" hidden></div>
+    </section>
+  </main>
+</body>
+</html>

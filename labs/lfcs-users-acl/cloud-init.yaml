@@ -1,0 +1,22 @@
+#cloud-config
+# LFCS 使用者與群組 › ACL — 練習環境初始設定（確保有 acl 工具、預先建立使用者、群組、資料夾與檔案）
+hostname: node01
+package_update: false
+package_upgrade: false
+write_files:
+  - path: /etc/motd
+    permissions: "0644"
+    content: |
+
+      == LFCS 練習：ACL（node01）==
+      先試著只看網頁上的「實考題型」完成；卡住再看步驟與提示。
+      做完按「驗證」。需要管理員權限時用 sudo（或 sudo -i）。
+
+runcmd:
+  - command -v setfacl >/dev/null || (apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -y -q acl)
+  - [groupadd, '{{auditors}}']
+  - [useradd, -m, -s, /bin/bash, '{{user}}']
+  - [mkdir, -p, '{{dir}}']
+  - [chown, 'root:root', '{{dir}}']
+  - chmod 750 '{{dir}}'
+  - [sh, -c, 'echo "name,amount" > "$1" && chmod 640 "$1"', sh, '{{dir}}/{{file}}']

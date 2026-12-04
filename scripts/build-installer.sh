@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# 產生單一檔案的安裝程式：dist/opskata（installer/opskata.sh＋程式本體 tar.gz 的 base64）
+# 用法：scripts/build-installer.sh      （在 macOS 或 Linux 都可以執行）
+# 程式本體只放執行需要的檔案；開發用的 test/、state/、ctl.sh、本專案教訓檔不放。
+set -euo pipefail
+DIR="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$DIR"
+VERSION="$(tr -d '[:space:]' < VERSION)"
+[[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "VERSION 格式不對：$VERSION"; exit 1; }
+node scripts/check-labs.js >/dev/null || { echo "題目格式檢查沒過，先執行 node scripts/check-labs.js"; exit 1; }
+FILES=(server public labs package.json VERSION LICENSE README.md CHANGELOG.md INSTALL.md OPERATIONS.md
+       scripts/vm-guard.sh scripts/vm-guard.nft scripts/vm-guard-check.sh scripts/log-rotate.sh scripts/check-labs.js scripts/selftest-lab.js)
+for f in "${FILES[@]}"; do [[ -e "$f" ]] || { echo "缺少 $f"; exit 1; }; done
+mkdir -p dist
+out="dist/opskata"
+tmp="$(mktemp)"
+# COPYFILE_DISABLE：macOS 的 tar 不要夾帶 ._ 開頭的屬性檔
+COPYFILE_DISABLE=1 tar czf "$tmp" --exclude '.DS_Store' --exclude '._*' "${FILES[@]}"
+sed "s/__OPSKATA_VERSION__/$VERSION/" installer/opskata.sh > "$out"
+grep -q '^__OPSKATA_PAYLOAD_BELOW__$' "$out" && { echo "installer/opskata.sh 裡不該有本體標記行"; exit 1; }
+printf '%s\n' "__OPSKATA_PAYLOAD_BELOW__" >> "$out"
+base64 < "$tmp" | fold -w 76 >> "$out"
+rm -f "$tmp"
+chmod 0755 "$out"
+( cd dist && { command -v sha256sum >/dev/null && sha256sum opskata || shasum -a 256 opskata; } > opskata.sha256 )
+echo "已產生 $out（版本 $VERSION，$(du -h "$out" | cut -f1)）；檢查碼 dist/opskata.sha256"

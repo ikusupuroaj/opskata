@@ -1,0 +1,14 @@
+#cloud-config
+# LFCS 儲存 › LVM — 練習環境初始設定（練習磁碟 /dev/loop10、/dev/loop11 由後端自動接上）
+hostname: node01
+package_update: false
+package_upgrade: false
+write_files:
+  - path: /etc/motd
+    permissions: "0644"
+    content: |
+
+      == LFCS 練習：LVM（node01）==
+      練習磁碟：/dev/loop10、/dev/loop11（各 1 GB；實考通常是 /dev/vdb 這類名稱，操作方式相同）。
+      先試著只看網頁上的「實考題型」完成；卡住再看步驟與提示。
+      做完按「驗證」：會先檢查一次、重開機，再檢查掛載與大小。

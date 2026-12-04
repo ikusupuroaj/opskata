@@ -1,0 +1,49 @@
+#cloud-config
+# LFCS 維運部署 › 故障復原 — 練習環境初始設定（練習磁碟 /dev/loop10、/dev/loop11 由後端自動接上）
+# 預埋（磁碟接上後才做，見下方 lab-seed）：
+#   ① /dev/loop10：ext4（4K 區塊）放 {{file}}，再清掉主要 superblock；fstab 已有它那一行
+#   ② /dev/loop11：ext4，以唯讀掛在 {{logs}}；fstab 那一行的類型寫成 xfs
+#   兩行都加 nofail：學員還沒修好就重開機也不會卡在緊急模式（網頁驗收要能連回來）
+# 做法：後端接練習磁碟的服務 lab-disks.service 啟動時，透過下面的 drop-in 順便執行 lab-seed（只做一次）。
+hostname: node01
+package_update: false
+package_upgrade: false
+write_files:
+  - path: /etc/motd
+    permissions: "0644"
+    content: |
+
+      == LFCS 練習：故障復原（node01）==
+      練習磁碟：/dev/loop10、/dev/loop11（實考通常是 /dev/vdb 這類名稱，操作方式相同）。
+      先試著只看網頁上的「實考題型」完成；卡住再看步驟與提示。
+      做完按「驗證」：會先檢查一次、重開機，再檢查掛載。
+  - path: /usr/local/sbin/lab-seed
+    permissions: "0755"
+    content: |
+      #!/bin/sh
+      # opskata 預埋：練習磁碟接上後執行一次
+      set -eu
+      [ -e /var/lib/lab-seed/done ] && exit 0
+      D='{{data}}'; L='{{logs}}'
+      mkdir -p /var/lib/lab-seed "$D" "$L"
+      mkfs.ext4 -q -F -b 4096 /dev/loop10
+      t=$(mktemp -d)
+      mount /dev/loop10 "$t"
+      { echo "id,name,updated"; i=1; while [ $i -le 2000 ]; do echo "$i,record-$i,$(date +%F)"; i=$((i+1)); done; } > "$t/{{file}}"
+      head -c 4M /dev/urandom > "$t/archive.bin"
+      sha256sum "$t/{{file}}" | cut -d' ' -f1 > /var/lib/lab-seed/file.sha256
+      chmod 600 /var/lib/lab-seed/file.sha256
+      umount "$t"; rmdir "$t"
+      dd if=/dev/zero of=/dev/loop10 bs=1024 seek=1 count=1 conv=notrunc status=none
+      mkfs.ext4 -q -F /dev/loop11
+      mount /dev/loop11 "$L"
+      echo "$(date '+%F %T') log volume ready" > "$L/app.log"
+      mount -o remount,ro "$L"
+      echo "/dev/loop10 $D ext4 defaults,nofail 0 2" >> /etc/fstab
+      echo "/dev/loop11 $L xfs defaults,nofail 0 2" >> /etc/fstab
+      touch /var/lib/lab-seed/done
+  - path: /etc/systemd/system/lab-disks.service.d/lab-seed.conf
+    permissions: "0644"
+    content: |
+      [Service]
+      ExecStartPost=/usr/local/sbin/lab-seed

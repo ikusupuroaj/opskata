@@ -1,0 +1,91 @@
+{
+  "title": "設定 IPv4／IPv6 固定位址、DNS 與主機名稱對應",
+  "exam": "LFCS",
+  "domain": "網路",
+  "competency": "IPv4／IPv6 與主機名稱解析",
+  "competencyId": "N1",
+  "minutes": 20,
+  "params": {
+    "net": {
+      "int": [50, 90],
+      "step": 10,
+      "default": 50
+    },
+    "dns": {
+      "choices": ["9.9.9.9", "1.1.1.1", "8.8.4.4"],
+      "default": "9.9.9.9"
+    },
+    "domain": {
+      "choices": ["lab.example", "corp.example", "office.example"],
+      "default": "lab.example"
+    },
+    "host": {
+      "choices": ["db01", "files01", "backup01"],
+      "default": "db01"
+    }
+  },
+  "vms": [
+    {
+      "name": "node01",
+      "image": "24.04",
+      "cpus": 1,
+      "memory": "1G",
+      "disk": "5G",
+      "cloudInit": "cloud-init.yaml",
+      "nics": 1
+    }
+  ],
+  "terminal": "node01",
+  "verifyOn": "node01",
+  "scenario": "node01 多接了一張網卡 ens4，要接到內部網段。請給它固定的 IPv4 位址 192.168.{{net}}.11/24 與 IPv6 位址 fd00:{{net}}::11/64，DNS 伺服器用 {{dns}}、搜尋網域 {{domain}}。內部的 {{host}} 還沒登記在 DNS 裡，先在本機把 {{host}} 對應到 192.168.{{net}}.20。全部都要撐過重開機。eth0 是終端機連線用的網卡，不要動它，也不要在 ens4 設預設閘道。",
+  "steps": [
+    {
+      "id": "ipv4",
+      "title": "ens4 固定 IPv4：192.168.{{net}}.11/24",
+      "detail": "用 netplan 給 ens4 設定固定 IPv4 位址 192.168.{{net}}.11/24，重開機後仍在。驗證時會重開機後再檢查。",
+      "hints": [
+        "Ubuntu 的網路設定由 netplan 管理：在 /etc/netplan/ 新增一個 .yaml 檔（不要改 eth0 那份），用 netplan 套用。",
+        "ethernets: → ens4: → addresses: 列出位址（要寫遮罩長度）。設定檔權限要 600。用 sudo netplan try 試套用，設錯會自動還原。",
+        "sudo tee /etc/netplan/60-ens4.yaml <<'EOF'\nnetwork:\n  version: 2\n  ethernets:\n    ens4:\n      addresses:\n        - 192.168.{{net}}.11/24\n        - \"fd00:{{net}}::11/64\"\n      nameservers:\n        addresses: [{{dns}}]\n        search: [{{domain}}]\nEOF\nsudo chmod 600 /etc/netplan/60-ens4.yaml && sudo netplan apply && ip -br addr show ens4"
+      ],
+      "afterReboot": true
+    },
+    {
+      "id": "ipv6",
+      "title": "ens4 固定 IPv6：fd00:{{net}}::11/64",
+      "detail": "在同一張網卡加上固定 IPv6 位址 fd00:{{net}}::11/64，重開機後仍在。驗證時會重開機後再檢查。",
+      "hints": [
+        "IPv6 位址和 IPv4 一樣寫在 addresses: 底下，netplan 會自己分辨。IPv6 位址裡有冒號，YAML 裡建議加引號。",
+        "addresses: 加一行 - \"fd00:{{net}}::11/64\"；套用後用 ip -6 addr show dev ens4 確認。",
+        "完整設定檔見第 1 步（IPv4）的完整解答；套用後執行 ip -6 -br addr show ens4，應看到 fd00:{{net}}::11/64。"
+      ],
+      "afterReboot": true
+    },
+    {
+      "id": "dns",
+      "title": "ens4 的 DNS：伺服器 {{dns}}、搜尋網域 {{domain}}",
+      "detail": "讓 ens4 使用 DNS 伺服器 {{dns}}，搜尋網域為 {{domain}}，重開機後仍在。驗證時會重開機後再檢查。",
+      "hints": [
+        "Ubuntu 用 systemd-resolved 處理名稱解析，/etc/resolv.conf 是它產生的，直接改會被蓋掉；要寫在 netplan 的 nameservers: 底下。",
+        "ens4 底下加 nameservers: → addresses: [{{dns}}]、search: [{{domain}}]。套用後用 resolvectl status ens4 確認。",
+        "完整設定檔見第 1 步（IPv4）的完整解答；套用後執行 resolvectl dns ens4 與 resolvectl domain ens4。"
+      ],
+      "afterReboot": true
+    },
+    {
+      "id": "hosts",
+      "title": "把 {{host}} 對應到 192.168.{{net}}.20",
+      "detail": "在本機設定主機名稱對應：{{host}}（以及 {{host}}.{{domain}}）解析成 192.168.{{net}}.20。驗證時會重開機後再檢查。",
+      "hints": [
+        "還沒登記在 DNS 的名稱，可以寫在 /etc/hosts。系統查名稱的順序在 /etc/nsswitch.conf 的 hosts: 那一行（files 先、dns 後）。",
+        "/etc/hosts 一行一筆：位址 完整名稱 短名稱。用 getent hosts {{host}} 測試（不要用 dig／nslookup，它們不看 /etc/hosts）。",
+        "echo '192.168.{{net}}.20 {{host}}.{{domain}} {{host}}' | sudo tee -a /etc/hosts && getent hosts {{host}}"
+      ],
+      "afterReboot": true
+    }
+  ],
+  "task": {
+    "host": "node01",
+    "text": "On node01, configure the interface ens4 persistently:\n1. Static IPv4 address 192.168.{{net}}.11/24.\n2. Static IPv6 address fd00:{{net}}::11/64.\n3. DNS server {{dns}} with the search domain {{domain}}.\n4. Make the hostname {{host}} (and {{host}}.{{domain}}) resolve to 192.168.{{net}}.20 locally.\nDo not configure a default gateway on ens4 and do not change eth0."
+  }
+}

@@ -1,0 +1,73 @@
+{
+  "title": "網站連不到：名稱解析、監聽埠與防火牆排錯",
+  "exam": "LFCS",
+  "domain": "網路",
+  "competency": "網路監控與排錯",
+  "competencyId": "N3",
+  "minutes": 20,
+  "params": {
+    "site": {
+      "choices": ["shop", "intranet", "wiki", "status"],
+      "default": "intranet"
+    },
+    "port": {
+      "int": [8100, 8500],
+      "step": 100,
+      "default": 8100
+    },
+    "wrong": {
+      "int": [9100, 9500],
+      "step": 100,
+      "default": 9300
+    }
+  },
+  "vms": [
+    {
+      "name": "node01",
+      "image": "24.04",
+      "cpus": 1,
+      "memory": "1G",
+      "disk": "5G",
+      "cloudInit": "cloud-init.yaml"
+    }
+  ],
+  "terminal": "node01",
+  "verifyOn": "node01",
+  "scenario": "node01 上的內部網站應該可以用 http://{{site}}.lab.internal:{{port}}/ 打開（網站就跑在 node01 本機，服務名稱 {{site}}-web），但現在連不到。據說是好幾個地方都出了錯，請逐一找出來修好。",
+  "steps": [
+    {
+      "id": "resolve",
+      "title": "{{site}}.lab.internal 要解析到本機",
+      "detail": "讓 {{site}}.lab.internal 解析成本機的回送位址（127.0.0.1）。",
+      "hints": [
+        "先確認名稱解析的結果對不對；這台機器會先查本機的主機名稱對照檔，再問 DNS。",
+        "getent hosts {{site}}.lab.internal 看解析結果；對照檔是 /etc/hosts，找到錯誤的那一行並修正。",
+        "sudo sed -i 's/^192\\.0\\.2\\.10[[:space:]].*{{site}}\\.lab\\.internal.*/127.0.0.1 {{site}}.lab.internal/' /etc/hosts && getent hosts {{site}}.lab.internal"
+      ]
+    },
+    {
+      "id": "listen",
+      "title": "網站服務要在 {{port}} 埠監聽",
+      "detail": "讓 {{site}}-web 服務在 TCP {{port}} 埠監聽（重啟服務後仍要維持）。",
+      "hints": [
+        "先看服務實際在哪個埠監聽，和網址要求的埠一不一樣。",
+        "ss -ltnp 看監聽中的埠；systemctl cat {{site}}-web 看它的設定，埠號是從另一個設定檔（EnvironmentFile）讀來的。改完要 restart。",
+        "sudo sed -i 's/^PORT=.*/PORT={{port}}/' /etc/default/{{site}}-web && sudo systemctl restart {{site}}-web && ss -ltn | grep :{{port}}"
+      ]
+    },
+    {
+      "id": "connect",
+      "title": "移除擋住 {{port}} 埠的防火牆規則，網站可以打開",
+      "detail": "找出並移除擋住 TCP {{port}} 的防火牆規則，讓 curl http://{{site}}.lab.internal:{{port}}/ 可以拿到網頁。",
+      "hints": [
+        "名稱解析和監聽都對了還是連不到（一直卡住沒有回應），通常是封包被防火牆丟掉了。",
+        "sudo iptables -L INPUT -n --line-numbers 列出規則與編號；用 iptables -D INPUT <編號> 刪掉擋 {{port}} 的那一條。",
+        "sudo iptables -D INPUT -p tcp --dport {{port}} -j DROP && curl -m 5 http://{{site}}.lab.internal:{{port}}/"
+      ]
+    }
+  ],
+  "task": {
+    "host": "node01",
+    "text": "On node01, the internal website http://{{site}}.lab.internal:{{port}}/ is hosted locally by the service {{site}}-web, but it cannot be reached. Troubleshoot and fix all problems:\n1. {{site}}.lab.internal must resolve to 127.0.0.1.\n2. The service {{site}}-web must listen on TCP port {{port}}.\n3. Remove any firewall rule that blocks TCP port {{port}}, so that the website can be retrieved with curl."
+  }
+}

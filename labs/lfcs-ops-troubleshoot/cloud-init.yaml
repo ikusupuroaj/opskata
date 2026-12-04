@@ -1,0 +1,49 @@
+#cloud-config
+# LFCS 維運部署 › 程序與服務的診斷與排錯 — 練習環境初始設定
+# 預埋故障：① 服務腳本沒有執行權限（203/EXEC）且未 enable ② 一個吃滿 CPU 的程序（nice 19，終端機仍可操作）
+hostname: node01
+package_update: false
+package_upgrade: false
+write_files:
+  - path: /etc/motd
+    permissions: "0644"
+    content: |
+
+      == LFCS 練習：程序與服務排錯（node01）==
+      先試著只看網頁上的「實考題型」完成；卡住再看步驟與提示。
+      做完按「驗證」。需要管理員權限時用 sudo（或 sudo -i）。
+  - path: '/usr/local/bin/{{svc}}'
+    permissions: "0644"
+    content: |
+      #!/bin/sh
+      exec /usr/bin/python3 -m http.server {{port}} --bind 127.0.0.1 --directory /srv/{{svc}}
+  - path: '/srv/{{svc}}/index.html'
+    permissions: "0644"
+    content: |
+      {{svc}} OK
+  - path: '/etc/systemd/system/{{svc}}.service'
+    permissions: "0644"
+    content: |
+      [Unit]
+      Description={{svc}} internal web service
+      After=network.target
+
+      [Service]
+      ExecStart=/usr/local/bin/{{svc}}
+
+      [Install]
+      WantedBy=multi-user.target
+  - path: '/usr/local/bin/{{hog}}'
+    permissions: "0755"
+    content: |
+      #!/usr/bin/python3
+      import ctypes
+      ctypes.CDLL(None).prctl(15, b"{{hog}}", 0, 0, 0)
+      while True:
+          pass
+
+runcmd:
+  - mkdir -p /opt/answers
+  - systemctl daemon-reload
+  - systemctl start '{{svc}}' || true
+  - [systemd-run, --quiet, '--unit=job-{{hog}}', --nice=19, '/usr/local/bin/{{hog}}']

@@ -1,0 +1,31 @@
+#cloud-config
+# LFCS 維運部署 › 套件與套件庫 — 練習環境初始設定
+# 預埋：把 {{tamper}} 套件在 /usr/share 底下的第一個一般檔案改掉（dpkg -V 會抓到）。改檔腳本跑完即刪除。
+# 不預先 apt update：學員要自己更新套件清單。
+hostname: node01
+package_update: false
+package_upgrade: false
+write_files:
+  - path: /etc/motd
+    permissions: "0644"
+    content: |
+
+      == LFCS 練習：套件管理（node01）==
+      答案檔放在 /opt/answers。
+      先試著只看網頁上的「實考題型」完成；卡住再看步驟與提示。
+  - path: /var/lib/lab-setup/tamper.sh
+    permissions: "0700"
+    content: |
+      #!/bin/bash
+      pkg=$1
+      f=$(dpkg -L "$pkg" | while read -r p; do
+        case "$p" in
+          /usr/share/doc/*|/usr/share/man/*|/usr/share/locale/*|/usr/share/lintian/*|/usr/share/info/*) ;;
+          /usr/share/*) [ -f "$p" ] && [ ! -L "$p" ] && echo "$p" ;;
+        esac
+      done | sed -n 1p)
+      [ -n "$f" ] && echo "# local edit" >> "$f"
+runcmd:
+  - [mkdir, -p, /opt/answers]
+  - [bash, /var/lib/lab-setup/tamper.sh, '{{tamper}}']
+  - [rm, -rf, /var/lib/lab-setup]

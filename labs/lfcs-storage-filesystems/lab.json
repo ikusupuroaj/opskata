@@ -1,0 +1,88 @@
+{
+  "title": "格式化磁碟、用 UUID 掛載並設定掛載選項",
+  "exam": "LFCS",
+  "domain": "儲存",
+  "competency": "檔案系統建立、管理與排錯",
+  "competencyId": "S3",
+  "minutes": 20,
+  "params": {
+    "label": {
+      "choices": ["WEBDATA", "APPDATA", "REPORTS", "ARCHIVE"],
+      "default": "WEBDATA"
+    },
+    "m1": {
+      "choices": ["/srv/web", "/srv/app", "/data/reports", "/data/archive"],
+      "default": "/srv/web"
+    },
+    "opt": {
+      "choices": ["noexec", "nosuid", "nodev"],
+      "default": "noexec"
+    },
+    "m2": {
+      "choices": ["/srv/fast", "/data/xfs", "/mnt/scratch"],
+      "default": "/srv/fast"
+    }
+  },
+  "vms": [
+    {
+      "name": "node01",
+      "image": "24.04",
+      "cpus": 1,
+      "memory": "1G",
+      "disk": "5G",
+      "cloudInit": "cloud-init.yaml",
+      "disks": ["1G", "1G"]
+    }
+  ],
+  "terminal": "node01",
+  "verifyOn": "node01",
+  "scenario": "node01 新加了兩顆 1 GB 的空磁碟（/dev/loop10、/dev/loop11）。第一顆要格式化成 ext4、貼上標籤 {{label}}，用 UUID 掛到 {{m1}}，而且為了安全要加上 {{opt}} 掛載選項；第二顆格式化成 xfs，掛到 {{m2}}，並加上 noatime 減少寫入。兩個掛載重開機後都要自動掛上。",
+  "steps": [
+    {
+      "id": "ext4",
+      "title": "把 /dev/loop10 格式化成 ext4，標籤 {{label}}",
+      "detail": "在 /dev/loop10 建立 ext4 檔案系統，檔案系統標籤（label）設為 {{label}}。",
+      "hints": [
+        "建立檔案系統用 mkfs 系列指令；標籤可以在格式化時一起給，事後也能用 e2label 或 tune2fs -L 改。",
+        "mkfs.ext4 -L <標籤> <裝置>；做完用 blkid /dev/loop10 或 lsblk -f 確認 TYPE 與 LABEL。",
+        "sudo mkfs.ext4 -L {{label}} /dev/loop10 && sudo blkid /dev/loop10"
+      ]
+    },
+    {
+      "id": "xfs",
+      "title": "把 /dev/loop11 格式化成 xfs",
+      "detail": "在 /dev/loop11 建立 xfs 檔案系統。",
+      "hints": [
+        "xfs 的格式化工具是 mkfs.xfs（屬於 xfsprogs 套件）。",
+        "mkfs.xfs <裝置>；做完用 lsblk -f 確認 FSTYPE 是 xfs。",
+        "sudo mkfs.xfs /dev/loop11 && lsblk -f /dev/loop11"
+      ]
+    },
+    {
+      "id": "uuid",
+      "title": "用 UUID 把 ext4 掛到 {{m1}}，加上 {{opt}}",
+      "detail": "在 /etc/fstab 用 UUID=… 的寫法（不要寫 /dev/loop10）把 ext4 掛到 {{m1}}，掛載選項要有 {{opt}}。驗證時會重開機後再檢查。",
+      "hints": [
+        "裝置名稱可能因為接線順序改變，所以實務上 fstab 用 UUID 指定磁碟。UUID 用 blkid 查。{{opt}} 是寫在 fstab 第 4 欄（掛載選項）的選項之一。",
+        "fstab 一行六欄：UUID=<uuid> {{m1}} ext4 defaults,{{opt}} 0 2。寫完先 systemctl daemon-reload，再 mount -a 測試，用 findmnt {{m1}} 看 OPTIONS 欄有沒有 {{opt}}。",
+        "sudo mkdir -p {{m1}} && echo \"UUID=$(sudo blkid -s UUID -o value /dev/loop10) {{m1}} ext4 defaults,{{opt}} 0 2\" | sudo tee -a /etc/fstab && sudo systemctl daemon-reload && sudo mount -a && findmnt {{m1}}"
+      ],
+      "afterReboot": true
+    },
+    {
+      "id": "xfsmount",
+      "title": "把 xfs 掛到 {{m2}}，加上 noatime",
+      "detail": "寫進 /etc/fstab 把 /dev/loop11 的 xfs 掛到 {{m2}}，掛載選項要有 noatime（裝置可以寫 UUID、LABEL 或裝置路徑）。驗證時會重開機後再檢查。",
+      "hints": [
+        "noatime 讓讀檔時不更新存取時間，減少寫入。xfs 的 fstab 寫法和 ext4 一樣，只是第 3 欄寫 xfs。",
+        "加一行：UUID=<loop11 的 UUID> {{m2}} xfs defaults,noatime 0 0；一樣先 daemon-reload 再 mount -a，用 findmnt {{m2}} 檢查。",
+        "sudo mkdir -p {{m2}} && echo \"UUID=$(sudo blkid -s UUID -o value /dev/loop11) {{m2}} xfs defaults,noatime 0 0\" | sudo tee -a /etc/fstab && sudo systemctl daemon-reload && sudo mount -a && findmnt {{m2}}"
+      ],
+      "afterReboot": true
+    }
+  ],
+  "task": {
+    "host": "node01",
+    "text": "On node01, two empty disks are attached as /dev/loop10 and /dev/loop11.\n1. Create an ext4 filesystem on /dev/loop10 with the label {{label}}.\n2. Create an xfs filesystem on /dev/loop11.\n3. Mount the ext4 filesystem at {{m1}} using its UUID in /etc/fstab, with the mount option {{opt}}.\n4. Mount the xfs filesystem at {{m2}} with the mount option noatime.\nBoth mounts must persist across reboots."
+  }
+}

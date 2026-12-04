@@ -1,0 +1,24 @@
+#cloud-config
+# LFCS 網路 › 封包過濾、埠轉址、NAT — node02（內部網站，80 埠）
+hostname: node02
+package_update: false
+package_upgrade: false
+write_files:
+  - path: /srv/www/index.html
+    permissions: "0644"
+    content: |
+      LAB-N5 welcome from node02
+  - path: /etc/systemd/system/lab-web.service
+    permissions: "0644"
+    content: |
+      [Unit]
+      Description=LFCS lab internal web site (port 80)
+      After=network-online.target
+      [Service]
+      ExecStart=/usr/bin/python3 -m http.server 80 --bind 0.0.0.0 --directory /srv/www
+      Restart=always
+      [Install]
+      WantedBy=multi-user.target
+runcmd:
+  - [systemctl, daemon-reload]
+  - [systemctl, enable, --now, lab-web.service]

@@ -1,0 +1,93 @@
+{
+  "title": "全系統環境變數與新帳號預設檔案",
+  "exam": "LFCS",
+  "domain": "使用者與群組",
+  "competency": "個人與系統環境設定檔",
+  "competencyId": "U2",
+  "minutes": 20,
+  "params": {
+    "var": {
+      "choices": ["APP_ENV", "DEPLOY_STAGE", "RUN_MODE", "SITE_ROLE"],
+      "default": "APP_ENV"
+    },
+    "value": {
+      "choices": ["production", "staging", "training", "testing"],
+      "default": "production"
+    },
+    "script": {
+      "choices": ["company", "appenv", "site", "corp"],
+      "default": "company"
+    },
+    "email": {
+      "choices": ["ops@example.com", "helpdesk@example.com", "admin@example.org", "support@example.net"],
+      "default": "ops@example.com"
+    },
+    "skel": {
+      "choices": ["POLICY.txt", "README.txt", "WELCOME.txt", "RULES.txt"],
+      "default": "POLICY.txt"
+    },
+    "user": {
+      "choices": ["tom", "lisa", "mike", "nina", "oscar"],
+      "default": "tom"
+    }
+  },
+  "vms": [
+    {
+      "name": "node01",
+      "image": "24.04",
+      "cpus": 1,
+      "memory": "1G",
+      "disk": "5G",
+      "cloudInit": "cloud-init.yaml"
+    }
+  ],
+  "terminal": "node01",
+  "verifyOn": "node01",
+  "scenario": "公司要求每台伺服器上，所有人登入後都看得到環境變數 {{var}}={{value}}；系統層級還要設定客服信箱 SUPPORT_EMAIL={{email}}。另外，之後新開的每個帳號，家目錄裡都要自動出現一份 {{skel}}（使用規範）。設好後開一個新帳號 {{user}} 確認效果。",
+  "steps": [
+    {
+      "id": "profile",
+      "title": "所有使用者登入時都有 {{var}}={{value}}",
+      "detail": "建立 /etc/profile.d/{{script}}.sh，讓所有使用者登入時都自動設定（export）{{var}}={{value}}。",
+      "hints": [
+        "只改自己的 ~/.bashrc 只影響自己；要影響所有人，放在系統層級、每次登入都會讀的地方。/etc/profile 會讀取 /etc/profile.d/ 底下所有 .sh 檔。",
+        "在 /etc/profile.d/{{script}}.sh 寫一行 export。寫完用「登入式 shell」測試：sudo -iu ubuntu 或 bash -l，再 echo ${{var}}。",
+        "echo 'export {{var}}={{value}}' | sudo tee /etc/profile.d/{{script}}.sh && bash -lc 'echo ${{var}}'"
+      ]
+    },
+    {
+      "id": "environment",
+      "title": "系統層級設定 SUPPORT_EMAIL={{email}}",
+      "detail": "在 /etc/environment 加入 SUPPORT_EMAIL={{email}}（這個檔案不是 shell 腳本，不寫 export）。",
+      "hints": [
+        "/etc/environment 由登入流程（PAM）讀取，不只 bash，所有登入工作階段都會拿到；格式是一行一個「名稱=值」。",
+        "用編輯器或 tee -a 在檔尾加一行；注意不要寫 export，也不要把原本的 PATH 那行刪掉。重新登入後 printenv SUPPORT_EMAIL 檢查。",
+        "echo 'SUPPORT_EMAIL={{email}}' | sudo tee -a /etc/environment"
+      ]
+    },
+    {
+      "id": "skel",
+      "title": "新帳號自動拿到 {{skel}}",
+      "detail": "讓之後新建的帳號，家目錄裡自動有一份 {{skel}}，內容為：Read the IT policy before using this server.",
+      "hints": [
+        "useradd -m 建家目錄時，會把某個「範本目錄」裡的檔案整份複製過去（.bashrc、.profile 也是從那裡來的）。",
+        "範本目錄是 /etc/skel；在裡面放好檔案即可。已存在的帳號不會補發，只影響之後新建的帳號。",
+        "echo 'Read the IT policy before using this server.' | sudo tee /etc/skel/{{skel}}"
+      ]
+    },
+    {
+      "id": "newuser",
+      "title": "建立 {{user}} 並確認設定生效",
+      "detail": "建立使用者 {{user}}（要有家目錄）。確認他的家目錄裡有 {{skel}}，而且他登入後看得到 {{var}}。",
+      "hints": [
+        "上一步要先做好，再建帳號；順序反了，家目錄裡就不會有那個檔案。",
+        "useradd -m 建帳號；ls -a 看家目錄；用 sudo -iu {{user}} 以他的身分開登入式 shell 檢查變數。",
+        "sudo useradd -m -s /bin/bash {{user}} && sudo ls -a /home/{{user}} && sudo -iu {{user}} printenv {{var}}"
+      ]
+    }
+  ],
+  "task": {
+    "host": "node01",
+    "text": "On node01, perform the following:\n1. Create /etc/profile.d/{{script}}.sh so that every user gets the environment variable {{var}} set to {{value}} at login.\n2. Set the system-wide environment variable SUPPORT_EMAIL={{email}} in /etc/environment.\n3. Ensure every newly created user automatically gets a file named {{skel}} in their home directory containing the line: Read the IT policy before using this server.\n4. Create user {{user}} with a home directory and confirm that {{user}} gets both the file and the variable {{var}}."
+  }
+}

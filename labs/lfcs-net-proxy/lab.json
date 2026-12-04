@@ -1,0 +1,53 @@
+{
+  "title": "nginx 反向代理與輪詢負載平衡",
+  "exam": "LFCS",
+  "domain": "網路",
+  "competency": "反向代理與負載平衡",
+  "competencyId": "N8",
+  "minutes": 20,
+  "params": {
+    "site": { "choices": ["shop", "wiki", "booking"], "default": "shop" },
+    "p1": { "int": [8010, 8040], "step": 10, "default": 8010 },
+    "p2": { "int": [8050, 8090], "step": 10, "default": 8050 }
+  },
+  "vms": [
+    {
+      "name": "node01",
+      "image": "24.04",
+      "cpus": 1,
+      "memory": "1G",
+      "disk": "5G",
+      "cloudInit": "cloud-init.yaml"
+    }
+  ],
+  "terminal": "node01",
+  "verifyOn": "node01",
+  "scenario": "{{site}} 網站有兩個後端程式，已經在 node01 上跑著：127.0.0.1:{{p1}} 和 127.0.0.1:{{p2}}（服務名稱 {{site}}-a、{{site}}-b）。nginx 已經裝好，但目前 80 埠只顯示 nginx 預設頁。請讓 nginx 在 80 埠當反向代理，把請求輪流分給兩個後端。",
+  "steps": [
+    {
+      "id": "proxy",
+      "title": "80 埠轉給後端",
+      "detail": "設定 nginx，讓 http://127.0.0.1/（80 埠）的請求轉給後端，回應內容是後端的「{{site}} backend …」，不再是 nginx 預設頁。",
+      "hints": [
+        "反向代理用 proxy_pass 把請求轉出去；一組後端可以先在 http 區塊用 upstream 命名，再 proxy_pass 給這個名稱。預設站台 /etc/nginx/sites-enabled/default 也聽 80，要把它拿掉（或拿掉它的 default_server，否則兩個站台都宣告 default_server 時 nginx -t 會報錯）。",
+        "在 /etc/nginx/conf.d/{{site}}.conf 寫 upstream {{site}}_pool（兩行 server 127.0.0.1:{{p1}}; 與 server 127.0.0.1:{{p2}};），server 區塊 listen 80 default_server; location / { proxy_pass http://{{site}}_pool; }；刪掉 sites-enabled/default；sudo nginx -t 檢查後 sudo systemctl reload nginx。",
+        "printf 'upstream {{site}}_pool {\\n    server 127.0.0.1:{{p1}};\\n    server 127.0.0.1:{{p2}};\\n}\\nserver {\\n    listen 80 default_server;\\n    location / {\\n        proxy_pass http://{{site}}_pool;\\n    }\\n}\\n' | sudo tee /etc/nginx/conf.d/{{site}}.conf && sudo rm -f /etc/nginx/sites-enabled/default && sudo nginx -t && sudo systemctl reload nginx && curl -s http://127.0.0.1/"
+      ]
+    },
+    {
+      "id": "balance",
+      "title": "兩個後端輪流回應（重開機後仍有效）",
+      "detail": "連續請求 http://127.0.0.1/ 時，兩個後端都要輪到（a 和 b 都出現）。nginx 要開機自動啟動。驗證時會重開機後再檢查。",
+      "hints": [
+        "upstream 裡列了兩台 server，nginx 預設就是輪詢（round robin）；只寫一台、或 proxy_pass 直接寫某一個埠，就只會到那一台。",
+        "for i in 1 2 3 4; do curl -s http://127.0.0.1/; done 應該 a、b 交替出現；systemctl is-enabled nginx 要是 enabled。",
+        "sudo systemctl enable nginx && for i in 1 2 3 4; do curl -s http://127.0.0.1/; done"
+      ],
+      "afterReboot": true
+    }
+  ],
+  "task": {
+    "host": "node01",
+    "text": "On node01, two backend services for {{site}} listen on 127.0.0.1:{{p1}} and 127.0.0.1:{{p2}}.\nConfigure nginx as a reverse proxy on port 80 that distributes requests to both backends in round-robin fashion. The nginx default page must no longer be served on port 80, and the configuration must persist across reboots."
+  }
+}

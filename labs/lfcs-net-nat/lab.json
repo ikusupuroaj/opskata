@@ -1,0 +1,96 @@
+{
+  "title": "在閘道主機做埠轉址、NAT 與封包過濾",
+  "exam": "LFCS",
+  "domain": "網路",
+  "competency": "封包過濾、埠轉址、NAT",
+  "competencyId": "N5",
+  "minutes": 25,
+  "params": {
+    "port": {
+      "choices": ["8080", "8088", "8888", "9080"],
+      "default": "8080"
+    }
+  },
+  "vms": [
+    {
+      "name": "base",
+      "image": "24.04",
+      "cpus": 1,
+      "memory": "512M",
+      "disk": "5G",
+      "cloudInit": "cloud-init-base.yaml"
+    },
+    {
+      "name": "node01",
+      "image": "24.04",
+      "cpus": 1,
+      "memory": "1G",
+      "disk": "5G",
+      "cloudInit": "cloud-init-node01.yaml"
+    },
+    {
+      "name": "node02",
+      "image": "24.04",
+      "cpus": 1,
+      "memory": "512M",
+      "disk": "5G",
+      "cloudInit": "cloud-init-node02.yaml"
+    }
+  ],
+  "terminal": "base",
+  "checks": {
+    "base": "check-base.sh",
+    "node01": "check-node01.sh"
+  },
+  "solutions": {
+    "node01": "solution-node01.sh"
+  },
+  "scenario": "你在起點主機 base。node02 是內部網站主機（80 埠），外面的人要透過閘道 node01 的 {{port}} 埠連到它；node01 上還有一個內部管理服務（8000 埠），不能讓別台主機連到，但服務本身要繼續執行。請在 node01 上設定，而且重開機後都要有效。不要擋 22 埠，否則終端機與驗證都會失效。",
+  "steps": [
+    {
+      "id": "forward",
+      "title": "在 node01 開啟 IP 轉送",
+      "detail": "node01 要能轉送不是給自己的封包；重開機後也要維持開啟（第 4 步會檢查）。",
+      "hints": [
+        "核心參數 net.ipv4.ip_forward 決定主機會不會幫別人轉送封包，預設是 0。",
+        "sysctl -w 只在當下有效；要永久有效，寫一個檔案到 /etc/sysctl.d/，再用 sysctl -p <檔案> 或 sysctl --system 載入。",
+        "ssh node01\necho 'net.ipv4.ip_forward = 1' | sudo tee /etc/sysctl.d/60-ip-forward.conf\nsudo sysctl -p /etc/sysctl.d/60-ip-forward.conf"
+      ]
+    },
+    {
+      "id": "dnat",
+      "title": "把 node01 的 {{port}} 埠轉到 node02 的 80 埠",
+      "detail": "從 base 執行 curl http://node01:{{port}}/ 要拿到 node02 的網頁。要用核心的轉址規則（DNAT），不能在 node01 自己開服務聽這個埠。",
+      "hints": [
+        "先查 node02 的位址：getent hosts node02。轉址要兩條規則：進來時把目的地改成 node02:80（DNAT），出去時把來源改成 node01 自己（MASQUERADE），否則 node02 會直接回給 base，連線對不起來。",
+        "可以用 nftables（nft，Ubuntu 預設有裝）或 iptables：nat 表的 prerouting 做 dnat、postrouting 做 masquerade。man nft 搜尋 dnat；或 iptables -t nat -A PREROUTING -p tcp --dport {{port}} -j DNAT --to-destination <node02 位址>:80，再加 iptables -t nat -A POSTROUTING -p tcp -d <node02 位址> --dport 80 -j MASQUERADE。",
+        "在 node01 上（把 N2 換成 node02 的位址）：\nsudo nft add table ip nat\nsudo nft 'add chain ip nat prerouting { type nat hook prerouting priority dstnat; }'\nsudo nft 'add chain ip nat postrouting { type nat hook postrouting priority srcnat; }'\nsudo nft add rule ip nat prerouting tcp dport {{port}} dnat to N2:80\nsudo nft add rule ip nat postrouting ip daddr N2 tcp dport 80 masquerade\n回到 base 用 curl http://node01:{{port}}/ 測試。"
+      ]
+    },
+    {
+      "id": "block",
+      "title": "擋掉別台主機連 node01 的 8000 埠",
+      "detail": "從 base 連 node01:8000 要失敗；但 lab-admin 服務要繼續執行，ssh（22 埠）也要能連。",
+      "hints": [
+        "這一步是防火牆的工作：在 input（進到本機的封包）方向加一條規則丟掉 tcp 8000。不要停掉 lab-admin.service，也不要擋 22 埠。",
+        "nftables：建一個 filter 表與 input 鏈（type filter hook input），加 tcp dport 8000 drop；iptables：iptables -A INPUT -p tcp --dport 8000 -j DROP。",
+        "在 node01 上：\nsudo nft add table inet filter\nsudo nft 'add chain inet filter input { type filter hook input priority filter; policy accept; }'\nsudo nft add rule inet filter input tcp dport 8000 drop\n回到 base 用 curl --max-time 3 http://node01:8000/ 確認連不上。"
+      ]
+    },
+    {
+      "id": "persist",
+      "title": "重開機後轉址與阻擋規則仍有效",
+      "detail": "驗證時會重開所有主機，再從 base 檢查轉址與阻擋，並在 node01 檢查 IP 轉送。",
+      "hints": [
+        "nft／iptables 指令加的規則只存在記憶體裡，重開機就消失；要存進設定檔，並讓開機時自動載入。",
+        "nftables：sudo nft list ruleset 的內容存進 /etc/nftables.conf（檔案開頭保留 flush ruleset），再 sudo systemctl enable nftables（Ubuntu 預設沒有啟用）。用 iptables 的話可以裝 iptables-persistent。兩種擇一，不要混用（nftables.conf 開頭的 flush ruleset 會把 iptables 的規則一起清掉）。",
+        "在 node01 上：\n(echo 'flush ruleset'; sudo nft list ruleset) | sudo tee /etc/nftables.conf\nsudo systemctl enable --now nftables\n想自己確認可以 sudo reboot，連回來後 sudo nft list ruleset 與 sysctl net.ipv4.ip_forward。"
+      ],
+      "afterReboot": true
+    }
+  ],
+  "task": {
+    "host": "node01",
+    "text": "On node01, configure the following so that it persists across reboots: (1) enable IPv4 forwarding; (2) forward TCP port {{port}} on node01 to port 80 on node02, so that http://node01:{{port}}/ from base returns the web page of node02; (3) block incoming TCP connections to port 8000 on node01 without stopping the service listening on it. Do not block SSH."
+  }
+}

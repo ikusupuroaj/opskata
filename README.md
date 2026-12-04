@@ -1,0 +1,122 @@
+# opskata 維運修煉場
+
+**Real Systems. Real Skills.／真實系統，實戰驗證。**
+
+架在自己 Ubuntu 主機上的 Linux 系統管理實機練習平台。選一道題目，系統自動開出真的 Linux 虛擬機，題目需要的故障或情境已經預先埋好；在瀏覽器裡的終端機動手解題，按「驗證」自動批改，告訴你哪一步過了、哪一步還沒。
+
+> kata（型）：武術裡反覆練到變成直覺的一套動作。opskata 就是維運工程師的「型」。
+
+## 特色
+
+- **真的虛擬機，不是模擬器**：修壞掉的檔案系統、從開機選單救回 root 密碼、設定網路與防火牆、管理 LVM、建立 libvirt 虛擬機，全部在真實 Ubuntu／Fedora 上做。
+- **自動批改＋三層提示**：每一步分開判斷；卡住時依序看「方向 → 指令 → 完整做法」。需要重開機的題目會自動重開後再檢查。
+- **每次數字不同**：使用者名稱、路徑、IP、大小隨機抽，可以反覆練，不會只是背答案。
+- **題庫**：對應 Linux Foundation LFCS 認證的 34 項能力，每項至少一題（另有暖身題）。
+- **多人共用一台主機**：每人用自己的瀏覽器練習，練習機互不干擾；記憶體不夠時自動排隊。
+- **安全**：練習機只能連外網，碰不到主機與你的區域網路；閒置自動關機、離開頁面自動刪除。
+- **單一檔案安裝**：下載一個檔案、執行，全螢幕選單帶你完成安裝、更新、設定與移除。
+
+## 需要什麼
+
+| 項目 | 最低 | 建議 |
+|---|---|---|
+| 作業系統 | Ubuntu Server 24.04（x86-64） | 同左 |
+| 處理器 | 2 核，且有硬體虛擬化（虛擬機要開「巢狀虛擬化」） | 4 核以上 |
+| 記憶體 | 4 GB | 8 GB 以上（多台主機、巢狀虛擬機的題目） |
+| 硬碟可用空間 | 20 GB | 40 GB 以上 |
+| 網路 | 能連到 cloud-images.ubuntu.com | — |
+
+安裝程式的「環境評分」會逐項檢查並給分，不符合時告訴你怎麼處理。詳細規格與雲端主機設定見 [INSTALL.md](INSTALL.md)。
+
+## 快速開始
+
+在主機上（用一般帳號，需要能 sudo）：
+
+```bash
+# 1. 下載安裝程式與檢查碼（從 GitHub 的 Releases 頁面）
+curl -fLO https://github.com/ikusupuroaj/opskata/releases/latest/download/opskata
+curl -fLO https://github.com/ikusupuroaj/opskata/releases/latest/download/opskata.sha256
+sha256sum -c opskata.sha256
+
+# 2. 執行，進入全螢幕選單 → 選「安裝」
+chmod +x opskata
+sudo ./opskata
+```
+
+安裝約 3～5 分鐘。完成後畫面會顯示怎麼連線；之後隨時用 `sudo opskata` 回到選單。
+
+> 為什麼不做成 `curl … | bash` 一行指令？程式本體就附在這個檔案裡，要整個檔案下載完才能解開；先下載再執行，也讓你有機會先核對檢查碼、看過內容。
+
+不想用選單的話（例如一次部署多台）：
+
+```bash
+sudo ./opskata install --yes                                   # 全部用預設值：共用模式、連接埠 8790、只限本機
+sudo ./opskata install --port 8080 --expose 192.168.1.0/24 --yes
+./opskata --help
+```
+
+## 怎麼連進來
+
+- **只限本機（預設，建議）**：網站只讓主機自己連，學員在自己電腦上開 ssh 通道，再用瀏覽器打開 `http://localhost:8790/`：
+
+  ```bash
+  ssh -N -L 8790:127.0.0.1:8790 <帳號>@<主機位址>
+  ```
+
+- **對外開放**：在選單的「設定」改成對外開放，指定允許的來源網段（例如教室網段或 Tailscale 的 `100.64.0.0/10`），學員直接用瀏覽器開 `http://<主機位址>:<連接埠>/`。網站沒有 HTTPS 與帳號登入，只在信任的網路使用。
+
+## 管理選單
+
+`sudo opskata` 會先顯示版本、授權、製作人與專案位置，主選單有：
+
+| 選項 | 做什麼 |
+|---|---|
+| 安裝 | 環境評分 → 選安裝模式、連接埠、誰可以連進來 → 自動完成；偵測到舊版（lab-portal）會搬移設定與練習紀錄 |
+| 更新 | 用新下載的檔案更新程式，設定與練習紀錄保留；失敗自動換回原版本 |
+| 狀態 | 服務與網頁是否正常、開著哪些練習機、記憶體與硬碟、最近的錯誤 |
+| 環境評分 | 檢查這台主機適不適合（滿分 100），每項附說明 |
+| 設定 | 連接埠、對外開放（自動開關 ufw 的連接埠）、安裝模式（共用／個人） |
+| 使用方式 | 連線方式、常用指令、檔案位置 |
+| 移除 | 三種程度：只停用／再刪除所有練習機／全部清掉；本程式自動裝的軟體（Multipass、Node.js、nftables）會個別詢問 |
+
+## 檔案位置
+
+| 內容 | 位置 |
+|---|---|
+| 程式 | `/opt/opskata` |
+| 設定 | `/etc/opskata/config.env`（說明見 [docs/CONFIG.md](docs/CONFIG.md)） |
+| 練習紀錄 | `/var/lib/opskata` |
+| 執行紀錄 | `/var/log/opskata`（`server.log`、`install.log`） |
+| 背景服務 | `opskata.service`、`opskata-vm-guard.service` |
+| 管理指令 | `/usr/local/sbin/opskata` |
+
+## 文件
+
+- [INSTALL.md](INSTALL.md)：主機規格、雲端／虛擬化平台設定、安裝與常見問題
+- [OPERATIONS.md](OPERATIONS.md)：日常維運、出狀況怎麼處理
+- [docs/CONFIG.md](docs/CONFIG.md)：設定項目與自動規則（閒置關機、排隊、每人幾題、資安限制）
+- [docs/AUTHORING.md](docs/AUTHORING.md)：新增或修改題目、程式結構
+- [CHANGELOG.md](CHANGELOG.md)：更新紀錄
+
+## 開發
+
+零 npm 相依，Node.js 22 以上即可：
+
+```bash
+npm test                          # 單元測試＋題目格式檢查
+node server/server.js             # 本機啟動（需要 Multipass；資料寫在 state/）
+scripts/build-installer.sh        # 產生單一檔案安裝程式 dist/opskata
+node scripts/selftest-lab.js <題目 id> --rounds 3   # 在主機上用標準解答自動測試一題
+```
+
+## 授權
+
+[MIT](LICENSE) © 2026 ikusupuroaj。可以自由使用、修改、散布（包含商業用途），但要保留原作者與授權聲明。
+
+LFCS 是 The Linux Foundation 的商標；本專案與 The Linux Foundation 無關，題目為依公開的能力清單自行設計的練習。
+
+### 第三方元件
+
+- xterm.js 6.0.0、@xterm/addon-fit 0.11.0（MIT）
+- Inter 字型（OFL-1.1，Fontsource latin 子集）
+- Phosphor Icons regular（MIT）

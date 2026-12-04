@@ -1,0 +1,99 @@
+{
+  "title": "用 LVM 建立並擴充儲存空間",
+  "exam": "LFCS",
+  "domain": "儲存",
+  "competency": "LVM",
+  "competencyId": "S1",
+  "minutes": 20,
+  "params": {
+    "vg": {
+      "choices": ["vgdata", "vgapp", "vgstore", "vgbackup"],
+      "default": "vgdata"
+    },
+    "lv": {
+      "choices": ["lvdata", "lvweb", "lvlogs", "lvarchive"],
+      "default": "lvdata"
+    },
+    "size": {
+      "int": [600, 1000],
+      "step": 200,
+      "default": 800
+    },
+    "mount": {
+      "choices": ["/data", "/srv/app", "/mnt/storage", "/var/backup"],
+      "default": "/data"
+    }
+  },
+  "vms": [
+    {
+      "name": "node01",
+      "image": "24.04",
+      "cpus": 1,
+      "memory": "1G",
+      "disk": "5G",
+      "cloudInit": "cloud-init.yaml",
+      "disks": ["1G", "1G"]
+    }
+  ],
+  "terminal": "node01",
+  "verifyOn": "node01",
+  "scenario": "node01 新加了兩顆 1 GB 的磁碟（/dev/loop10、/dev/loop11）。請用 LVM 把它們合成一個儲存池，切出 {{size}}M 的空間掛到 {{mount}}，重開機後要自動掛上。之後空間不夠，再線上加大 200M。",
+  "steps": [
+    {
+      "id": "pv",
+      "title": "把兩顆磁碟初始化為 PV",
+      "detail": "把 /dev/loop10 與 /dev/loop11 都初始化為 LVM 實體卷（PV）。",
+      "hints": [
+        "LVM 有三層：實體卷（PV）→ 卷組（VG）→ 邏輯卷（LV）。第一步是讓磁碟變成 PV。",
+        "用 pvcreate，可以一次給兩顆磁碟；做完用 pvs 檢查。",
+        "sudo pvcreate /dev/loop10 /dev/loop11"
+      ]
+    },
+    {
+      "id": "vg",
+      "title": "建立卷組 {{vg}}",
+      "detail": "用這兩個 PV 建立名為 {{vg}} 的卷組（VG）。",
+      "hints": [
+        "VG 是把多顆 PV 合起來的儲存池，建立時要給名稱和成員。",
+        "用 vgcreate <名稱> <PV…>；做完用 vgs 看總容量。",
+        "sudo vgcreate {{vg}} /dev/loop10 /dev/loop11"
+      ]
+    },
+    {
+      "id": "lv",
+      "title": "建立 {{size}}M 的邏輯卷 {{lv}} 並格式化為 ext4",
+      "detail": "在 {{vg}} 裡建立 {{size}}M 的邏輯卷（LV）{{lv}}，並格式化為 ext4。",
+      "hints": [
+        "LV 用 lvcreate 建立，-L 指定大小、-n 指定名稱；建好後的裝置路徑是 /dev/{{vg}}/{{lv}}。",
+        "lvcreate -L {{size}}M -n {{lv}} {{vg}}，再用 mkfs.ext4 格式化。",
+        "sudo lvcreate -L {{size}}M -n {{lv}} {{vg}} && sudo mkfs.ext4 /dev/{{vg}}/{{lv}}"
+      ]
+    },
+    {
+      "id": "mount",
+      "title": "掛載到 {{mount}}，重開機後仍要掛著",
+      "detail": "建立 {{mount}} 並把 {{lv}} 掛上去；寫進 /etc/fstab，讓重開機後自動掛載。驗證時會重開機後再檢查。",
+      "hints": [
+        "只用 mount 指令掛上的，重開機就不見了；要寫進 /etc/fstab。fstab 寫錯可能讓機器開不了機，寫完先用 mount -a 測試。",
+        "fstab 一行六欄：裝置 掛載點 檔案系統 選項 dump pass。裝置可以寫 /dev/{{vg}}/{{lv}} 或 UUID（blkid 查）。改完 fstab 跑 systemctl daemon-reload，再 mount -a，用 findmnt {{mount}} 確認。",
+        "sudo mkdir -p {{mount}} && echo '/dev/{{vg}}/{{lv}} {{mount}} ext4 defaults 0 2' | sudo tee -a /etc/fstab && sudo systemctl daemon-reload && sudo mount -a"
+      ],
+      "afterReboot": true
+    },
+    {
+      "id": "extend",
+      "title": "不卸載，把 {{lv}} 加大 200M（含檔案系統）",
+      "detail": "在掛載中的狀態下把 {{lv}} 加大 200M，檔案系統也要跟著變大（用 df -h {{mount}} 確認）。驗證時會重開機後再檢查。",
+      "hints": [
+        "只加大 LV 還不夠，檔案系統不會自己變大，df 看到的容量會沒變。ext4 可以在掛載中線上擴充。",
+        "lvextend -L +200M 加大 LV；加上 -r 會順便擴充檔案系統（或之後自己跑 resize2fs）。",
+        "sudo lvextend -r -L +200M {{vg}}/{{lv}} && df -h {{mount}}"
+      ],
+      "afterReboot": true
+    }
+  ],
+  "task": {
+    "host": "node01",
+    "text": "On node01, two spare disks are attached as /dev/loop10 and /dev/loop11.\n1. Initialize both disks as LVM physical volumes.\n2. Create a volume group named {{vg}} using both disks.\n3. Create a logical volume named {{lv}} of {{size}}M in {{vg}} and format it with ext4.\n4. Mount it at {{mount}} and make the mount persistent across reboots.\n5. Extend {{lv}} by 200M, including the filesystem, without unmounting it."
+  }
+}

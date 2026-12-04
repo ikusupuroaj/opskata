@@ -1,0 +1,30 @@
+#cloud-config
+# LFCS 維運部署 › SELinux — 練習環境初始設定（Fedora；網站目錄在非預設位置、SELinux 先改成 permissive）
+hostname: node01
+package_update: false
+package_upgrade: false
+packages: [httpd, policycoreutils-python-utils]
+write_files:
+  - path: '{{dir}}/index.html'
+    permissions: "0644"
+    content: |
+      LAB-O8 site on node01
+  - path: /etc/httpd/conf.d/lab-site.conf
+    permissions: "0644"
+    content: |
+      DocumentRoot "{{dir}}"
+      <Directory "{{dir}}">
+          Require all granted
+      </Directory>
+  - path: /etc/motd
+    permissions: "0644"
+    content: |
+
+      == LFCS 練習：SELinux（node01，Fedora）==
+      網站伺服器 httpd 已啟動，網站目錄是 {{dir}}。
+      先試著只看網頁上的「實考題型」完成；卡住再看步驟與提示。
+      做完按「驗證」：會先檢查一次、重開機，再檢查設定是否還在。
+runcmd:
+  - [sed, -i, 's/^SELINUX=.*/SELINUX=permissive/', /etc/selinux/config]
+  - setenforce 0
+  - [systemctl, enable, --now, httpd]

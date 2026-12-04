@@ -1,0 +1,81 @@
+{
+  "title": "用 limits.conf 限制群組的程序數與開檔數",
+  "exam": "LFCS",
+  "domain": "使用者與群組",
+  "competency": "使用者資源限制",
+  "competencyId": "U3",
+  "minutes": 20,
+  "params": {
+    "group": {
+      "choices": ["devteam", "interns", "batch", "students"],
+      "default": "devteam"
+    },
+    "user1": {
+      "choices": ["alice", "carol", "emma", "grace"],
+      "default": "alice"
+    },
+    "user2": {
+      "choices": ["bob", "david", "frank", "henry"],
+      "default": "bob"
+    },
+    "nproc": {
+      "int": [40, 90],
+      "step": 10,
+      "default": 50
+    },
+    "nofile": {
+      "int": [2048, 8192],
+      "step": 2048,
+      "default": 2048
+    }
+  },
+  "vms": [
+    {
+      "name": "node01",
+      "image": "24.04",
+      "cpus": 1,
+      "memory": "1G",
+      "disk": "5G",
+      "cloudInit": "cloud-init.yaml"
+    }
+  ],
+  "terminal": "node01",
+  "verifyOn": "node01",
+  "scenario": "{{group}} 群組的成員（{{user1}}、{{user2}}）常常寫出失控的程式，把整台機器的程序與檔案代號用光。請替整個 {{group}} 群組設上限：最多 {{nproc}} 個程序、最多同時開 {{nofile}} 個檔案；其他使用者不受影響。",
+  "steps": [
+    {
+      "id": "nproc",
+      "title": "{{group}} 群組最多 {{nproc}} 個程序（硬上限）",
+      "detail": "設定 {{group}} 群組的程序數硬上限（hard nproc）為 {{nproc}}，{{user1}} 登入後用 ulimit -Hu 應看到 {{nproc}}。",
+      "hints": [
+        "登入時的資源上限由 PAM 的 pam_limits 讀 /etc/security/limits.conf（或 /etc/security/limits.d/*.conf）來設定；對群組設定時，名稱前面加 @。",
+        "一行四欄：對象 類型（soft／hard）項目 值。程序數的項目叫 nproc。設定只在「新登入」時套用，已經開著的 shell 不會變；用 sudo -iu {{user1}} 開新的登入再 ulimit -Hu 檢查。",
+        "echo '@{{group}} hard nproc {{nproc}}' | sudo tee -a /etc/security/limits.d/{{group}}.conf"
+      ]
+    },
+    {
+      "id": "nofile",
+      "title": "{{group}} 群組最多同時開 {{nofile}} 個檔案（soft 與 hard）",
+      "detail": "設定 {{group}} 群組的開檔數上限（nofile），軟上限與硬上限都是 {{nofile}}。用 ulimit -Sn、ulimit -Hn 檢查。",
+      "hints": [
+        "soft 是預設生效的值，使用者可以自己往上調到 hard 為止；hard 是天花板，一般使用者只能調低不能調高。題目要求兩個都設。",
+        "同一個檔案再加兩行（soft、hard），或用減號 - 代表兩者都設：@{{group}} - nofile {{nofile}}。",
+        "echo '@{{group}} - nofile {{nofile}}' | sudo tee -a /etc/security/limits.d/{{group}}.conf && sudo -iu {{user1}} bash -c 'ulimit -Sn; ulimit -Hn'"
+      ]
+    },
+    {
+      "id": "scope",
+      "title": "整個群組都套用，其他人不受影響",
+      "detail": "確認 {{user2}}（同樣是 {{group}} 成員）也拿到相同的上限，而不在群組裡的 ubuntu 沒有被限制。",
+      "hints": [
+        "如果前面寫的是使用者名稱（{{user1}}）而不是 @{{group}}，就只有他一個人被限制。",
+        "用 id {{user2}} 確認他在群組裡；分別以 {{user2}} 和 ubuntu 的身分查 ulimit -Hu、ulimit -Hn 比較。",
+        "for u in {{user2}} ubuntu; do echo \"== $u\"; sudo -iu $u bash -c 'ulimit -Hu; ulimit -Hn'; done"
+      ]
+    }
+  ],
+  "task": {
+    "host": "node01",
+    "text": "On node01, users {{user1}} and {{user2}} are members of the group {{group}}.\n1. Limit all members of {{group}} to a maximum of {{nproc}} processes (hard limit).\n2. Limit all members of {{group}} to {{nofile}} open files (both soft and hard limits).\n3. The limits must apply to every member of {{group}} at login and must not affect other users."
+  }
+}

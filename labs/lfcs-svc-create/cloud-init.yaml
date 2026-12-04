@@ -1,0 +1,45 @@
+#cloud-config
+# LFCS 基本指令 › 建立、設定與排錯服務 — 練習環境初始設定
+# 預埋：① 現成的常駐程式與執行帳號 ② 壞掉的服務：ExecStart 用不存在的 /usr/bin/python（Ubuntu 24.04 只有 python3）
+hostname: node01
+package_update: false
+package_upgrade: false
+write_files:
+  - path: /etc/motd
+    permissions: "0644"
+    content: |
+
+      == LFCS 練習：建立與排錯服務（node01）==
+      先試著只看網頁上的「實考題型」完成；卡住再看步驟與提示。
+      做完按「驗證」：會先檢查一次、重開機，再檢查服務是否自動啟動。
+  - path: '/usr/local/bin/{{app}}'
+    permissions: "0755"
+    content: |
+      #!/usr/bin/python3
+      # {{app}}：每 30 秒在服務紀錄留下一行心跳
+      import os, time
+      while True:
+          print("{{app}} alive, uid=%d" % os.getuid(), flush=True)
+          time.sleep(30)
+  - path: '/srv/{{broken}}/index.html'
+    permissions: "0644"
+    content: |
+      {{broken}} OK
+  - path: '/etc/systemd/system/{{broken}}.service'
+    permissions: "0644"
+    content: |
+      [Unit]
+      Description={{broken}} documentation site
+      After=network.target
+
+      [Service]
+      ExecStart=/usr/bin/python -m http.server {{bport}} --bind 127.0.0.1 --directory /srv/{{broken}}
+
+      [Install]
+      WantedBy=multi-user.target
+
+runcmd:
+  - [useradd, -r, -s, /usr/sbin/nologin, '{{user}}']
+  - systemctl daemon-reload
+  - systemctl enable '{{broken}}'
+  - systemctl start '{{broken}}' || true

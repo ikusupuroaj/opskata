@@ -1,0 +1,85 @@
+{
+  "title": "用 ACL 給特定使用者權限，不動擁有者",
+  "exam": "LFCS",
+  "domain": "使用者與群組",
+  "competency": "ACL",
+  "competencyId": "U4",
+  "minutes": 20,
+  "params": {
+    "dir": {
+      "choices": ["/srv/reports", "/srv/finance", "/opt/records", "/srv/archive"],
+      "default": "/srv/reports"
+    },
+    "user": {
+      "choices": ["jack", "lucy", "ryan", "sara"],
+      "default": "jack"
+    },
+    "auditors": {
+      "choices": ["auditors", "reviewers", "managers", "legal"],
+      "default": "auditors"
+    },
+    "file": {
+      "choices": ["salary.csv", "budget.csv", "payroll.csv", "contracts.csv"],
+      "default": "salary.csv"
+    }
+  },
+  "vms": [
+    {
+      "name": "node01",
+      "image": "24.04",
+      "cpus": 1,
+      "memory": "1G",
+      "disk": "5G",
+      "cloudInit": "cloud-init.yaml"
+    }
+  ],
+  "terminal": "node01",
+  "verifyOn": "node01",
+  "scenario": "{{dir}} 是 root 的資料夾（權限 750，一般人進不去）。現在 {{user}} 要能讀寫裡面的檔案、{{auditors}} 群組要能讀，但規定不能改這個資料夾的擁有者、群組與基本權限。之後新增的檔案也要自動讓 {{user}} 能用。另外，{{dir}}/{{file}} 要讓 {{user}} 只能讀。",
+  "steps": [
+    {
+      "id": "user",
+      "title": "{{user}} 對 {{dir}} 有讀寫與進入權限",
+      "detail": "用 ACL 讓 {{user}} 對 {{dir}} 有 rwx 權限；擁有者（root）、群組（root）與基本權限 750 保持不變。",
+      "hints": [
+        "一般權限只有擁有者／群組／其他人三格；要多給「某一個人」權限又不改擁有者，就用 ACL（存取控制清單）。",
+        "setfacl -m 新增 ACL 項目，格式是 u:<使用者>:<權限>；用 getfacl 查看結果。ls -l 權限欄最後多一個 + 代表有 ACL。",
+        "sudo setfacl -m u:{{user}}:rwx {{dir}} && getfacl {{dir}}"
+      ]
+    },
+    {
+      "id": "group",
+      "title": "{{auditors}} 群組可以讀取 {{dir}}",
+      "detail": "用 ACL 讓 {{auditors}} 群組對 {{dir}} 有 r-x（可列出、可進入，不能寫）。",
+      "hints": [
+        "群組的 ACL 項目寫法和使用者類似，開頭換成 g。目錄要能「進入」需要 x 權限。",
+        "setfacl -m g:<群組>:r-x。",
+        "sudo setfacl -m g:{{auditors}}:r-x {{dir}}"
+      ]
+    },
+    {
+      "id": "default",
+      "title": "新檔案自動帶 {{user}} 的 ACL（預設 ACL）",
+      "detail": "在 {{dir}} 設定預設 ACL（default ACL），讓之後在裡面新增的檔案與子目錄，{{user}} 自動有 rwx。",
+      "hints": [
+        "一般的 ACL 只管目錄本身；要讓「之後新建的東西」自動繼承，要另外設預設 ACL，只能設在目錄上。",
+        "setfacl 加上 -d（或把項目寫成 d:u:...）就是設預設 ACL；getfacl 的輸出會多出 default: 開頭的行。",
+        "sudo setfacl -d -m u:{{user}}:rwx {{dir}} && getfacl {{dir}}"
+      ]
+    },
+    {
+      "id": "mask",
+      "title": "用遮罩讓 {{user}} 對 {{file}} 只能讀",
+      "detail": "先用 ACL 給 {{user}} 對 {{dir}}/{{file}} 有 rw-，再把這個檔案的 ACL 遮罩（mask）設成 r--，讓 {{user}} 的「實際有效權限」只剩讀取。",
+      "hints": [
+        "ACL 的遮罩（mask）是「具名使用者、具名群組」權限的天花板：項目寫 rw-，但遮罩是 r--，實際就只有 r--。getfacl 會在旁邊標 #effective。",
+        "先 setfacl -m u:{{user}}:rw-，再 setfacl -m m::r--（m 是 mask）。注意：之後再用 setfacl -m 加項目或 chmod 改群組權限，遮罩會被重算。",
+        "sudo setfacl -m u:{{user}}:rw- {{dir}}/{{file}} && sudo setfacl -m m::r-- {{dir}}/{{file}} && getfacl {{dir}}/{{file}}"
+      ]
+    }
+  ],
+  "task": {
+    "host": "node01",
+    "text": "On node01, the directory {{dir}} is owned by root:root with mode 750. Do not change its owner, group or mode.\n1. Using ACLs, grant user {{user}} read, write and execute permissions on {{dir}}.\n2. Grant group {{auditors}} read and execute permissions on {{dir}}.\n3. Ensure that new files and directories created in {{dir}} automatically grant {{user}} read, write and execute permissions.\n4. Grant {{user}} read and write permissions on {{dir}}/{{file}} via ACL, then set the ACL mask of that file so that {{user}}'s effective permission is read only."
+  }
+}

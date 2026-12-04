@@ -1,0 +1,89 @@
+{
+  "title": "掛載 NFS 分享目錄並永久生效、連上網路區塊裝置（NBD）",
+  "exam": "LFCS",
+  "domain": "儲存",
+  "competency": "遠端檔案系統與網路區塊裝置",
+  "competencyId": "S4",
+  "minutes": 20,
+  "params": {
+    "share": {
+      "choices": ["projects", "reports", "media"],
+      "default": "projects"
+    },
+    "mnt": {
+      "choices": ["/mnt/nfs", "/srv/remote", "/data/shared"],
+      "default": "/mnt/nfs"
+    },
+    "exp": {
+      "choices": ["backup", "images", "archive"],
+      "default": "backup"
+    },
+    "nbdmnt": {
+      "choices": ["/mnt/nbd", "/mnt/block"],
+      "default": "/mnt/nbd"
+    }
+  },
+  "vms": [
+    {
+      "name": "node01",
+      "image": "24.04",
+      "cpus": 1,
+      "memory": "1G",
+      "disk": "5G",
+      "cloudInit": "cloud-init-node01.yaml"
+    },
+    {
+      "name": "node02",
+      "image": "24.04",
+      "cpus": 1,
+      "memory": "1G",
+      "disk": "5G",
+      "cloudInit": "cloud-init-node02.yaml"
+    }
+  ],
+  "terminal": "node01",
+  "checks": {
+    "node01": "check-node01.sh"
+  },
+  "solutions": {
+    "node01": "solution-node01.sh"
+  },
+  "scenario": "node02 是檔案伺服器：用 NFS 分享 /srv/nfs/{{share}}，也用 NBD（網路區塊裝置）提供一個名為 {{exp}} 的磁碟映像。請在 node01 把 NFS 目錄掛到 {{mnt}}，重開機後要自動掛上；再把 NBD 的 {{exp}} 接成 /dev/nbd0，以唯讀方式掛到 {{nbdmnt}}（那是備份映像，不要改動）。node01 需要的用戶端套件請自己安裝。",
+  "steps": [
+    {
+      "id": "nfs",
+      "title": "把 node02:/srv/nfs/{{share}} 掛到 {{mnt}}",
+      "detail": "在 node01 安裝 NFS 用戶端，把 node02 分享的 /srv/nfs/{{share}} 掛到 {{mnt}}，可以讀到裡面的 README.txt。",
+      "hints": [
+        "NFS 用戶端工具在 nfs-common 套件。先用 showmount -e node02 看 node02 分享了哪些目錄。",
+        "sudo apt update && sudo apt install -y nfs-common；建立掛載點後 mount -t nfs node02:/srv/nfs/{{share}} {{mnt}}，cat {{mnt}}/README.txt 確認。",
+        "sudo apt update && sudo apt install -y nfs-common && sudo mkdir -p {{mnt}} && sudo mount -t nfs node02:/srv/nfs/{{share}} {{mnt}} && cat {{mnt}}/README.txt"
+      ]
+    },
+    {
+      "id": "nfsboot",
+      "title": "重開機後 {{mnt}} 自動掛上",
+      "detail": "寫進 /etc/fstab，讓重開機後 {{mnt}} 自動掛上 node02 的 NFS。驗證時會重開機後再檢查。",
+      "hints": [
+        "fstab 的 NFS 寫法：裝置欄寫「主機:路徑」，類型寫 nfs。網路檔案系統建議加 _netdev，讓系統等網路好了再掛。",
+        "加一行 node02:/srv/nfs/{{share}} {{mnt}} nfs defaults,_netdev 0 0；systemctl daemon-reload 後用 sudo umount {{mnt}} && sudo mount -a 測試。",
+        "echo 'node02:/srv/nfs/{{share}} {{mnt}} nfs defaults,_netdev 0 0' | sudo tee -a /etc/fstab && sudo systemctl daemon-reload && sudo umount {{mnt}}; sudo mount -a && findmnt {{mnt}}"
+      ],
+      "afterReboot": true
+    },
+    {
+      "id": "nbd",
+      "title": "接上 NBD 的 {{exp}} 並唯讀掛到 {{nbdmnt}}",
+      "detail": "安裝 NBD 用戶端，把 node02 的 {{exp}} 接成 /dev/nbd0，以唯讀（ro）掛到 {{nbdmnt}}，可以讀到裡面的 README.txt。這一步不必撐過重開機。",
+      "hints": [
+        "NBD 用戶端在 nbd-client 套件，核心模組是 nbd（modprobe nbd 後才有 /dev/nbd0）。nbd-client -l node02 可以列出伺服器提供的映像名稱。",
+        "nbd-client -N <名稱> <主機> /dev/nbd0 接上後，它就像一顆普通磁碟；用 mount -o ro 掛載。剛 modprobe 完立刻連線可能出現「Failed to setup device」（dmesg 會看到 already in use），先 udevadm settle 或等一兩秒再連。",
+        "sudo apt install -y nbd-client && sudo modprobe nbd && sudo udevadm settle && sudo nbd-client -N {{exp}} node02 /dev/nbd0 && sudo mkdir -p {{nbdmnt}} && sudo mount -o ro /dev/nbd0 {{nbdmnt}} && cat {{nbdmnt}}/README.txt"
+      ]
+    }
+  ],
+  "task": {
+    "host": "node01",
+    "text": "node02 exports /srv/nfs/{{share}} via NFS and provides an NBD export named {{exp}}.\n1. On node01, mount node02:/srv/nfs/{{share}} at {{mnt}}.\n2. Make the NFS mount persistent across reboots.\n3. Connect the NBD export {{exp}} from node02 as /dev/nbd0 and mount it read-only at {{nbdmnt}}."
+  }
+}
