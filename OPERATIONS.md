@@ -77,7 +77,10 @@
 | 「建立練習機失敗」 | 下載映像失敗、Multipass 出錯 | 看 server.log 的「建立失敗」那一行；`multipass list` 看有沒有卡住的機器；網路正常後請學員重新建立 |
 | 一直顯示「處理中」 | 正常不會發生（出錯時一定會解除）。若發生，多半是 Multipass 本身卡住 | `multipass list` 有沒有回應；沒回應就 `sudo snap restart multipass`，再 `sudo systemctl restart opskata` |
 | 紀錄出現「狀態檔損壞」 | `sessions.json` 被寫壞（例如硬碟滿了） | 後端已把壞檔改名保存，**這次執行期間不會自動刪任何沒有紀錄的練習機**（避免誤刪）。處理：`multipass list` 列出 `lpvm-` 機器 → 確認沒人在用後手動 `multipass delete --purge <名稱>` → 重啟後端 → 刪掉 `sessions.json.corrupt-*` |
+| `multipass list` 沒回應，`journalctl -u snap.multipass.multipassd` 有「dnsmasq died … port 53」 | Multipass 背景服務崩潰（上游問題 canonical/multipass#5476），上次開的 dnsmasq 留下來佔住 53 埠 | 安裝時已裝好自動恢復（`/opt/opskata/scripts/mp-guard.sh`）：systemd 永不放棄重啟，每次啟動前先結束殘留的 Multipass dnsmasq 與 qemu（只動 `/snap/multipass/` 底下的，不動 libvirt、LXD 的）。qemu 鎖著映像檔會讓新的背景服務一啟動就結束，所以必須結束；原本開著的練習機會被重新開機，硬碟資料保留，opskata 恢復後會自動重新接上。`sudo opskata status` 看「Multipass 自動恢復」是否生效；沒生效就 `sudo /opt/opskata/scripts/mp-guard.sh install`，再 `sudo systemctl restart snap.multipass.multipassd` |
 | 主機上有 `lpvm-` 機器但網頁上看不到 | 沒有紀錄的機器（孤兒） | 後端每 30 秒盤點一次，會自動刪除；狀態檔損壞期間除外（見上一列） |
+
+**記憶體不足時誰先被結束**：網站後端設成最後才結束（`OOMScoreAdjust=-500`）；練習機（`lpvm-` 開頭）的 qemu 由計時器 `opskata-mp-guard.timer` 每 30 秒設成優先結束（`oom_score_adj` 500），其他 Multipass 機器不動。查看：`systemctl list-timers opskata-mp-guard.timer`、`sudo journalctl -u opskata-mp-guard -n 20`。
 
 **練習機的自動規則**（閒置 30 分鐘關機、連續開機 2 小時關機、關機 8 小時刪除、離開頁面 2 分鐘刪除、每 30 秒盤點一次）：完整表與調整方式見 [docs/CONFIG.md](docs/CONFIG.md)。
 

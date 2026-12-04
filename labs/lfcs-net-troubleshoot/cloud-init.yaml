@@ -3,6 +3,10 @@
 # 預埋三個故障：① /etc/hosts 把網站名稱對到文件範例位址 192.0.2.10（不存在的主機）
 # ② 網站服務的埠設錯（EnvironmentFile）③ iptables 丟掉往正確埠的封包
 hostname: node01
+# 學員要改 /etc/hosts：不讓 cloud-init 每次開機用範本重寫它（否則練習機一重開，學員改好的名稱解析就被蓋掉；
+# 2026-12-05 模擬考實測：Multipass 崩潰恢復時練習機被重開，這一題從滿分變 1/3）。
+# 照 lfcs-net-addressing 的做法自己補上本機名稱，sudo 才不會去問 DNS。
+manage_etc_hosts: false
 package_update: false
 package_upgrade: false
 write_files:
@@ -38,6 +42,7 @@ write_files:
       WantedBy=multi-user.target
 
 runcmd:
+  - echo '127.0.1.1 node01' >> /etc/hosts
   - echo '192.0.2.10 {{site}}.lab.internal' >> /etc/hosts
   - systemctl daemon-reload
   - systemctl enable --now '{{site}}-web'

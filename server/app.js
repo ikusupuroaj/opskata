@@ -6,7 +6,7 @@ import { createReadStream } from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { acceptUpgrade } from "./ws.js";
-import { LabManager, POLICY } from "./lifecycle.js";
+import { LabManager, POLICY, HELP } from "./lifecycle.js";
 import { drawParams } from "./params.js";
 import { verifyLab } from "./labenv.js";
 import { ExamManager } from "./exam.js";
@@ -423,7 +423,7 @@ export function createApp({ root, driver, stateFile = path.join(root, "state", "
       await route(req, res);
     } catch (err) {
       console.error(`[${stamp()}] ${req.method} ${req.url}: ${err.stack || err.message}`);
-      if (!res.headersSent) json(res, 500, { error: "伺服器發生錯誤，請稍後再試。若一直發生，請聯絡講師。" });
+      if (!res.headersSent) json(res, 500, { error: `伺服器發生錯誤，請稍後再試。${HELP.retry.replace("失敗", "發生")}` });
       else res.destroy();
     }
   });
@@ -460,7 +460,8 @@ export function createApp({ root, driver, stateFile = path.join(root, "state", "
     terminals.add(socket);
     socket.on("close", () => terminals.delete(socket));
     if (m[1] === "exam") exams.trackTerminal(who.owner, socket); // 交卷、放棄時切斷
-    const proc = driver.shell(vm.vmName, Number(url.searchParams.get("cols")) || 100, Number(url.searchParams.get("rows")) || 30);
+    const proc = await driver.shell(vm.vmName, Number(url.searchParams.get("cols")) || 100, Number(url.searchParams.get("rows")) || 30);
+    if (socket.destroyed) return proc.kill(); // 準備連線時對方已離開
     const end = (msg) => {
       ws.send(msg);
       ws.close();

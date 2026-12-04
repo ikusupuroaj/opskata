@@ -5,6 +5,7 @@
 //   --exam：模擬考模式。建好後把各台主機改成考試名稱（q07-node01 這種，和模擬考同一支程式），
 //           標準解答裡的主機名稱也換成考試名稱再執行，確認題目在模擬考裡照樣做得出來、批改照樣對（含重開機後）。
 //   --keep：不通過時保留測試機（除錯用，用完要手動刪除）
+//   --reboot：做完標準解答後一律先重開機再驗收（確認作答撐得過意外重開機，例如 Multipass 崩潰恢復時練習機被重開）
 //
 // 每一輪：開全新的測試機（含練習磁碟、額外網卡、多台主機互連，和網站同一套程式 server/labenv.js）
 //        → 驗收一次（應該全部不通過，否則驗收太寬鬆）
@@ -30,17 +31,20 @@ const SLOW_S = 40; // 超過就警告
 // 計時用：驗收時把每支腳本花的秒數記到 checkTimes（label 為 null 時不記，例如重開機後等待開機完成的指令）
 let checkLabel = null;
 let checkTimes = [];
+const viaCount = {}; // 驗收走哪條路：ssh＝直接連，multipass＝退路
 const timedDriver = {
   ...driver,
   async execScript(name, script, opts) {
     const t0 = Date.now();
     const r = await driver.execScript(name, script, opts);
+    viaCount[r.via || "?"] = (viaCount[r.via || "?"] || 0) + 1;
     if (checkLabel) checkTimes.push({ label: checkLabel, vm: name, s: (Date.now() - t0) / 1000 });
     return r;
   },
 };
 const slowWarnings = [];
 driver.useNamePattern(/^lptest-[a-z0-9-]{1,50}$/); // 本程序只操作 lptest- 測試機
+driver.init(); // 和網站一樣用 opskata 自己的金鑰直接 ssh 進測試機（資料夾同網站：OPSKATA_DATA 或 state/）
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const args = process.argv.slice(2);
@@ -50,6 +54,7 @@ const labsRoot = path.resolve(opt("--labs-root") || path.join(ROOT, "labs"));
 const target = args.find((a, i) => !a.startsWith("--") && !["--rounds", "--labs-root"].includes(args[i - 1]));
 const examMode = args.includes("--exam");
 const keepOnFail = args.includes("--keep"); // 失敗時不刪測試機（除錯用）
+const forceReboot = args.includes("--reboot"); // 解答後一律重開機再驗收
 const EXAM_INDEX = 6; // 模擬考模式用第 7 題的名稱（q07-…）
 if ((!target && !args.includes("--all")) || !(rounds >= 1)) {
   console.log("用法：node scripts/selftest-lab.js <題目 id>|--all [--rounds N] [--labs-root <資料夾>] [--exam]");
@@ -137,6 +142,10 @@ async function oneRound(lab0, dir, round) {
 
     problems.push(...(await runSolutions(solDriver, lab, params, LONG)));
 
+    if (forceReboot) {
+      say("  解答完成，先重開機（--reboot）…");
+      await rebootAll(timedDriver, lab);
+    }
     checkLabel = "作答後";
     const after = await verifyLab(timedDriver, lab, params, {
       execOpts: LONG,
@@ -214,4 +223,5 @@ if (slowWarnings.length) {
   for (const w of slowWarnings) console.log(`    - ${w}`);
 }
 console.log(`\n共 ${ids.length} 題，${ids.length - failed} 題通過${failed ? `，${failed} 題要修正` : ""}。`);
+console.log(`驗收連線方式：${Object.entries(viaCount).map(([k, v]) => `${k} ${v} 次`).join("、") || "（沒有）"}`);
 process.exit(failed ? 1 : 0);

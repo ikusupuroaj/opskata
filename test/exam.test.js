@@ -9,7 +9,8 @@ import fs from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { createApp, ownerOfToken, SECURITY } from "../server/app.js";
-import { drawQuestions, summarize, DOMAIN_WEIGHTS } from "../server/exam.js";
+import { drawQuestions, summarize, DOMAIN_WEIGHTS, _timing } from "../server/exam.js";
+_timing({ TICK_MS: 50, RETRY_MS: 50, GRADE_WAIT_MS: 20, GRADE_RETRY_MS: 200 }); // 待批改、暫停的重試縮短
 import { makeFakeDriver } from "./fake-driver.js";
 import { waitFor } from "./helpers.js";
 
@@ -224,7 +225,7 @@ test("時間到自動交卷；後端重啟後接著計時", async () => {
     assert.equal(env.ex().endsAt, endsAt, "重啟後時間照原本的算，不重新計時");
     await waitFor(() => env.ex()?.state === "finished", { timeoutMs: 5000 });
     assert.equal(env.ex().reason, "時間到");
-    assert.match(env.ex().questions[0].result.note, /已不存在|批改失敗/);
+    assert.match(env.ex().questions[0].result.note, /已不存在|批改一直失敗/);
   } finally {
     await env.app.close();
     await fs.rm(tmp, { recursive: true, force: true });

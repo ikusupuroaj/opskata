@@ -29,9 +29,19 @@ export const POLICY = {
   memReserveMb: num("LAB_MEM_RESERVE_MB", 3072),
   sweepSec: num("LAB_SWEEP_SEC", 30),
   restartGraceSec: num("LAB_RESTART_GRACE_SEC", 600),
-  diskReserveMb: num("LAB_DISK_RESERVE_MB", 2048),
+  diskReserveMb: num("LAB_DISK_RESERVE_MB", 5120), // Multipass 在硬碟滿的時候寫設定檔可能崩潰，留寬一點
+  watchSec: num("LAB_WATCH_SEC", 15), // 多久看一次主機記憶體壓力
 };
-const LIST_TTL_MS = 2000; // 查 Multipass 清單的短暫快取：頁面輪詢、終端機、驗收同時來時只問一次
+const LIST_TTL_MS = 5000; // 查 Multipass 清單的短暫快取：頁面輪詢、終端機、驗收同時來時只問一次（少問，Multipass 比較不會當）
+// 出問題時給使用者的處理方式：共用模式找講師；個人模式（自己就是管理員）直接給指令
+const SHARED = process.env.OPSKATA_MODE === "shared";
+export const HELP = {
+  retry: SHARED ? "若一直失敗，請聯絡講師。" : "若一直失敗，請在主機執行 sudo opskata status 看看哪裡有問題。",
+  service: SHARED
+    ? "練習機服務（Multipass）沒有回應，系統正在自動恢復；超過 3 分鐘仍沒恢復，請聯絡講師。"
+    : "練習機服務（Multipass）沒有回應，系統正在自動恢復；超過 3 分鐘仍沒恢復，請在主機執行：sudo snap restart multipass",
+  config: SHARED ? "請聯絡講師" : "請回報這一題的名稱",
+};
 
 const MIN = 60 * 1000;
 export { sizeMb };
@@ -81,6 +91,88 @@ export class LabManager {
     // reason："memory"＝等記憶體（排頭等不到，後面的人也一起等）；"bridge"＝等練習網段（見 bridgeHeld）
     this._pumping = false;
     this.keep = () => false; // 回傳 true 的練習不套用「離開頁面自動刪除」（模擬考的練習機，見 exam.js）
+    this.pressure = "ok"; // 主機記憶體：ok｜tight（停止預建）｜critical（關閒置練習機）
+    this.memInfo = null; // 最近一次看到的主機記憶體概況
+    this.recoverHooks = new Set(); // Multipass 從中斷恢復後要做的事（exam.js 也會掛）
+    this._unRecover = driver.onRecover?.(() => this.#onRecover());
+  }
+
+  /** Multipass 服務狀態（驅動沒提供時當成正常） */
+  service() {
+    const h = this.driver.serviceHealth?.() ?? { down: false, since: null };
+    return { down: !!h.down, since: h.since ?? null };
+  }
+
+  // Multipass 恢復：清掉快取、把原本開著卻停掉的練習機開回來（崩潰時 qemu 可能被連帶結束）
+  async #onRecover(tries = 0) {
+    this.invalidateList();
+    const list = await this.listVms({ fresh: true }).catch(() => null);
+    const again = () => {
+      if (tries >= 40) return; // 最多約 10 分鐘
+      const t = setTimeout(() => this.#onRecover(tries + 1).catch(() => {}), (this.policy.recoverRetrySec ?? 15) * 1000);
+      t.unref?.();
+    };
+    // 還有指令在跑或機器在開機：拿到的是記住的狀態，看不出哪台停了，稍後再看
+    if (!list || list.stale) {
+      again();
+      if (tries > 0) return;
+    }
+    let unsettled = false;
+    for (const [id, s] of Object.entries(this.sessions)) {
+      if (this.busy.has(id)) continue;
+      const states = s.vms.map((n) => list?.find((v) => v.name === n)?.state);
+      if (list && !list.stale && s.stoppedAt === null && !s.incomplete && states.some((x) => x === "Stopped" || x === "Suspended")) {
+        console.log(`[${stamp()}] ${id}: Multipass 恢復後發現練習機停了，自動開機`);
+        this.log(id, "練習機服務恢復，重新開機中…");
+        this.background(this.start(id), id);
+      } else {
+        // Multipass 自己正在把機器開回來（Starting 等）：這一刻的狀態是「處理中」，之後要再看一次，否則頁面一直停在處理中
+        if (list && !list.stale && s.stoppedAt === null && states.some((x) => x !== "Running")) unsettled = true;
+        this.background(this.safeRefresh(id), null);
+      }
+    }
+    if (unsettled && list && !list.stale) again();
+    for (const cb of this.recoverHooks) this.background(Promise.resolve().then(cb), null);
+    this.pumpQueue();
+  }
+
+  // ---------- 主機記憶體壓力 ----------
+  // 可用量要扣掉「練習機分配了但還沒用到」的部分（committedMb）：練習機跑久了會長到分配的大小。
+  async memHeadroom() {
+    const m = this.driver.hostMem ? await this.driver.hostMem() : null;
+    if (m) {
+      this.memInfo = m;
+      return m.availMb === null ? null : m.availMb - (m.committedMb || 0);
+    }
+    return this.driver.hostMemAvailableMb();
+  }
+  // 建立中的練習預留的記憶體。已經開出來的機器，它的分配量已算在「可用量」與「還會再長」裡，不要重複扣
+  heldMemMb() {
+    const started = new Map((this.driver.vmMemory?.() || []).map((v) => [v.name, v.allocMb || 0]));
+    let held = 0;
+    for (const r of this.reserved.values()) held += Math.max(0, r.memMb - (r.vms || []).reduce((a, n) => a + (started.get(n) || 0), 0));
+    return held;
+  }
+  async watchResources() {
+    if (!this.driver.hostMem) return;
+    const m = await this.driver.hostMem().catch(() => null);
+    if (!m || m.availMb === null) return;
+    this.memInfo = m;
+    const P = this.policy;
+    const head = m.availMb - (m.committedMb || 0);
+    let level = "ok";
+    if ((m.psiSome ?? 0) >= 10 || head < P.memReserveMb) level = "tight";
+    if ((m.psiFull ?? 0) >= 10 || m.availMb < P.memReserveMb / 3) level = "critical";
+    if (level !== this.pressure) {
+      console.log(`[${stamp()}] 主機記憶體：${{ ok: "正常", tight: "吃緊（暫停預先建立）", critical: "嚴重不足（關閉閒置練習機）" }[level]}；可用 ${m.availMb} MB、練習機還會再長 ${m.committedMb || 0} MB、壓力 ${m.psiSome ?? "-"}%/${m.psiFull ?? "-"}%`);
+      this.pressure = level;
+    }
+    if (level !== "critical") return;
+    // 一次關一個：閒置最久、不是模擬考、沒在處理中的練習機
+    const victim = Object.entries(this.sessions)
+      .filter(([id, s]) => s.stoppedAt === null && !this.busy.has(id) && !this.keep(id))
+      .sort(([, a], [, b]) => a.lastActivity - b.lastActivity)[0];
+    if (victim) await this.halt(victim[0], "主機記憶體嚴重不足，已自動關機（資料保留，可以再開機繼續）").catch(() => {});
   }
 
   // ---------- 查 Multipass 清單（短暫快取，同時多個請求只問一次） ----------
@@ -173,6 +265,8 @@ export class LabManager {
       random: l.pending ? l.pending.random : (s?.random ?? false),
       policy: this.policy,
       queue: this.queueInfo(id),
+      service: this.service(), // Multipass 中斷時頁面顯示「恢復中」
+      help: HELP.service,
       times: s ? { createdAt: s.createdAt, runningSince: s.runningSince, lastActivity: s.lastActivity, stoppedAt: s.stoppedAt } : null,
       now: Date.now(),
     };
@@ -246,7 +340,7 @@ export class LabManager {
   background(promise, id) {
     return Promise.resolve(promise).catch((err) => {
       console.error(`[${stamp()}] ${id ?? "-"}: ${err.stack || err.message}`);
-      if (id) this.publish(id, { state: "error", error: "練習環境操作失敗，請按「重新建立」再試一次" });
+      if (id) this.publish(id, { state: "error", error: this.service().down ? HELP.service : "練習環境操作失敗，請按「重新建立」再試一次" });
     });
   }
 
@@ -261,9 +355,17 @@ export class LabManager {
       return this.liveOf(id).state;
     }
     const list = await this.listVms();
-    if (!list) return l.state; // 讀不到，維持原狀
+    if (!list) {
+      this.publish(id); // 讀不到，維持原狀（Multipass 中斷時頁面會顯示恢復中）
+      return l.state;
+    }
     const states = s.vms.map((n) => list.find((v) => v.name === n)?.state);
     let state;
+    // 建立沒跑完（中途失敗）：機器可能開著，但初始設定、練習磁碟不完整，不能當成可用
+    if (s.incomplete) {
+      this.publish(id, { state: "error", error: l.error || `建立沒有完成，請按「重新建立」。${HELP.retry}` });
+      return "error";
+    }
     if (states.every((x) => x === "Running")) state = "ready";
     else if (states.every((x) => x === "Stopped" || x === "Suspended")) state = "stopped";
     else if (states.some((x) => x === undefined)) state = "error";
@@ -285,7 +387,7 @@ export class LabManager {
       params = drawParams(lab.params, { random });
       needMb = lab.vms.reduce((a, v) => a + sizeMb(v.memory), 0);
       needDiskMb = lab.vms.reduce((a, v) => a + (v.disk ? launchDiskMb(v) : 0), 0); // 含練習磁碟
-      availMb = await this.driver.hostMemAvailableMb();
+      availMb = await this.memHeadroom();
       diskMb = this.driver.hostDiskAvailableMb ? await this.driver.hostDiskAvailableMb() : null;
     } catch (err) {
       this.busy.delete(id);
@@ -293,7 +395,7 @@ export class LabManager {
       // 讀不到主機記憶體這類暫時性錯誤則留著，下次再試
       if (fromQueue && params === undefined) {
         this.dequeue(id, { pump: false });
-        this.publish(id, { state: "none", error: "這一題的設定有問題，無法建立，請聯絡講師" });
+        this.publish(id, { state: "none", error: `這一題的設定有問題，無法建立，${HELP.config}` });
         return { ok: false, code: 500, error: err.message };
       }
       throw err;
@@ -304,11 +406,8 @@ export class LabManager {
       return { ok: false, code: 409, error: "已取消排隊" };
     }
     // 其他題目正在建立、還沒真的佔用的量，先扣掉
-    let heldMem = 0, heldDisk = 0;
-    for (const r of this.reserved.values()) {
-      heldMem += r.memMb;
-      heldDisk += r.diskMb;
-    }
+    let heldMem = this.heldMemMb(), heldDisk = 0;
+    for (const r of this.reserved.values()) heldDisk += r.diskMb;
     // 重建時舊 VM 會先刪掉，它佔的記憶體與硬碟可以算回來
     const rebuilding = !!this.sessions[id];
     const refuse = (msg) => {
@@ -342,14 +441,14 @@ export class LabManager {
     if (!fromQueue && canWait && this.queue.some((q) => q.reason !== "bridge" || bridge)) return wait(bridge && !this.queue.some((q) => q.reason !== "bridge") ? "bridge" : "memory");
     if (availMb !== null && availMb - heldMem + (rebuilding ? needMb : 0) - needMb < this.policy.memReserveMb) {
       if (canWait) return wait();
-      return refuse(`主機記憶體不足：這一題需要 ${needMb} MB，主機可用 ${availMb - heldMem} MB，必須保留 ${this.policy.memReserveMb} MB 給主機本身。請先刪除其他練習或關閉不用的程式。`);
+      return refuse(`主機記憶體不足：這一題需要 ${needMb} MB，主機可用 ${availMb - heldMem} MB（已扣掉開著的練習機還會再用到的量），必須保留 ${this.policy.memReserveMb} MB 給主機本身。請先刪除其他練習或關閉不用的程式。`);
     }
     const diskReserve = this.policy.diskReserveMb ?? 0;
     // 硬碟不把舊機器算回來：映像檔是寫入才長大，舊機器實際佔的通常比設定量少，算回來會高估
     if (diskMb !== null && diskMb - heldDisk - needDiskMb < diskReserve) {
       return refuse(`主機硬碟空間不足：這一題最多需要 ${needDiskMb} MB，可用 ${diskMb - heldDisk} MB，必須保留 ${diskReserve} MB。請先刪除其他練習，或請管理員清出硬碟空間。`);
     }
-    this.reserved.set(id, { memMb: needMb, diskMb: needDiskMb, owner: lab.owner ?? null, ip: lab.ip ?? null, labId: lab.id, bridge });
+    this.reserved.set(id, { memMb: needMb, diskMb: needDiskMb, vms: lab.vms.map((v) => v.vmName), owner: lab.owner ?? null, ip: lab.ip ?? null, labId: lab.id, bridge });
     if (fromQueue) {
       this.dequeue(id, { pump: false });
       console.log(`[${stamp()}] ${id}: 輪到了，開始建立`);
@@ -368,9 +467,38 @@ export class LabManager {
     return finalizeCloudInit(renderText(src, params));
   }
 
+  // 建立；中途遇到 Multipass 中斷（崩潰）就等它恢復、從頭再建一次（最多 2 次），不讓使用者看到失敗
   async #build(lab, params = {}, random = false) {
     const id = lab.key ?? lab.id;
-    try {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        await this.#buildOnce(lab, params, random);
+        return;
+      } catch (err) {
+        for (const v of lab.vms) this.driver.settle?.(v.vmName); // 放棄這一輪：解除「開機中」，盤點不要停擺
+        const down = this.service().down || /multipass socket/i.test(err.message);
+        if (down && attempt <= 2) {
+          console.error(`[${stamp()}] ${id}: 建立途中 Multipass 中斷（${err.message}），等待恢復後重建（第 ${attempt} 次）`);
+          this.log(id, "練習機服務（Multipass）暫時中斷，等它恢復後自動重新建立…");
+          this.publish(id, { state: "creating", error: null });
+          if (await (this.driver.waitService?.(5 * 60 * 1000) ?? Promise.resolve(true))) continue;
+        }
+        this.reserved.delete(id);
+        this.invalidateList();
+        this.busy.delete(id);
+        this.liveOf(id).pending = null;
+        console.error(`[${stamp()}] ${id}: 建立失敗：${err.message}`);
+        this.log(id, "錯誤：" + err.message);
+        this.publish(id, { state: "error", error: this.service().down ? HELP.service : `建立練習機失敗，請按「重新建立」再試一次。${HELP.retry}` });
+        this.pumpQueue(); // 預留的記憶體放出來了
+        return;
+      }
+    }
+  }
+
+  async #buildOnce(lab, params, random) {
+    const id = lab.key ?? lab.id;
+    {
       if (this.sessions[id]) {
         this.log(id, "刪除舊的練習機…");
         for (const n of this.sessions[id].vms) await this.driver.remove(n);
@@ -383,7 +511,7 @@ export class LabManager {
       if (clash.length && !this.stateTrusted) throw new Error(`主機上已有同名練習機（${clash.map((v) => v.name).join("、")}），狀態檔曾損壞，請管理員確認後手動刪除`);
       for (const v of clash) await this.driver.remove(v.name);
       const now = Date.now();
-      this.sessions[id] = { vms: lab.vms.map((v) => v.vmName), createdAt: now, runningSince: now, lastActivity: now, stoppedAt: null, note: null, params, random, owner: lab.owner ?? null, ip: lab.ip ?? null, labId: lab.id, bridge: lab.vms.some((v) => v.nics) };
+      this.sessions[id] = { vms: lab.vms.map((v) => v.vmName), createdAt: now, runningSince: now, lastActivity: now, stoppedAt: null, note: null, params, random, owner: lab.owner ?? null, ip: lab.ip ?? null, labId: lab.id, bridge: lab.vms.some((v) => v.nics), incomplete: true };
       this.liveOf(id).pending = null;
       await this.save();
       for (const v of lab.vms) {
@@ -399,6 +527,7 @@ export class LabManager {
       }
       await provision(this.driver, lab, (line) => this.log(id, line));
       this.sessions[id].runningSince = this.sessions[id].lastActivity = Date.now();
+      delete this.sessions[id].incomplete;
       await this.save();
       this.log(id, "練習環境就緒");
       this.reserved.delete(id);
@@ -406,15 +535,6 @@ export class LabManager {
       this.busy.delete(id);
       this.publish(id, { state: "ready" });
       if (this.liveOf(id).listeners.size === 0) this.scheduleLeave(id);
-    } catch (err) {
-      this.reserved.delete(id);
-      this.invalidateList();
-      this.busy.delete(id);
-      this.liveOf(id).pending = null;
-      console.error(`[${stamp()}] ${id}: 建立失敗：${err.message}`);
-      this.log(id, "錯誤：" + err.message);
-      this.publish(id, { state: "error", error: "建立練習機失敗，請按「重新建立」再試一次。若一直失敗，請聯絡講師。" });
-      this.pumpQueue(); // 預留的記憶體放出來了
     }
   }
 
@@ -615,6 +735,8 @@ export class LabManager {
   async #sweepOnce() {
     const list = await this.listVms({ fresh: true });
     if (!list) return; // 讀不到 multipass 時不做任何刪除
+    // 有機器在開機時驅動給的是「記住的狀態」，不是 Multipass 當下的實況：不據此刪除或判斷被手動關機，只做排隊
+    if (list.stale) return this.pumpQueue();
     const now = Date.now();
 
     // 孤兒：有 VM 但沒有紀錄。狀態檔可信時才刪；不可信時只警告。
@@ -677,11 +799,23 @@ export class LabManager {
     const tick = () => this.sweep().catch((e) => console.error(`[${stamp()}] sweep:`, e));
     tick();
     this._sweepTimer = setInterval(tick, this.policy.sweepSec * 1000);
+    if (this.driver.hostMem) {
+      let watching = false;
+      this._watchTimer = setInterval(() => {
+        if (watching) return;
+        watching = true;
+        this.watchResources()
+          .catch((e) => console.error(`[${stamp()}] 記憶體監測：${e.message}`))
+          .finally(() => (watching = false));
+      }, (this.policy.watchSec ?? 15) * 1000);
+    }
   }
 
   // 測試與關閉程序用：停掉所有計時器
   stop() {
     clearInterval(this._sweepTimer);
+    clearInterval(this._watchTimer);
+    this._unRecover?.();
     clearTimeout(this._saveTimer);
     for (const t of this._timers) clearTimeout(t);
     this._timers.clear();

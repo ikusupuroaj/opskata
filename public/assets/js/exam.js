@@ -100,13 +100,14 @@ function pad(n) {
 function tick() {
   const ex = data?.exam;
   if (!ex || ex.state !== "active") return;
-  const left = Math.max(0, ex.endsAt - (Date.now() + clockSkew));
+  // 暫停中（不是考生造成的中斷）：剩餘時間停在後端算好的值，不往下倒數
+  const left = Math.max(0, ex.paused ? ex.endsAt - data.now : ex.endsAt - (Date.now() + clockSkew));
   const s = Math.floor(left / 1000);
   const c = $("clock");
   c.hidden = false;
-  c.textContent = `剩 ${pad(Math.floor(s / 3600))}:${pad(Math.floor((s % 3600) / 60))}:${pad(s % 60)}`;
+  c.textContent = `${ex.paused ? "計時暫停：" : ""}剩 ${pad(Math.floor(s / 3600))}:${pad(Math.floor((s % 3600) / 60))}:${pad(s % 60)}`;
   c.classList.toggle("exam__clock--low", left < 10 * 60000);
-  if (left === 0) poll(); // 時間到：讓後端交卷，畫面換成批改中
+  if (left === 0 && !ex.paused) poll(); // 時間到：讓後端交卷，畫面換成批改中
 }
 
 function renderExam(ex) {
@@ -130,7 +131,7 @@ function renderExam(ex) {
     b.classList.toggle("exam__q--current", i === ex.current);
     b.classList.toggle("exam__q--seen", q.visited && !q.final);
     b.classList.toggle("exam__q--final", q.final);
-    b.title = q.final ? "已批改定案" : q.visited ? "看過" : "還沒看";
+    b.title = q.final ? "已批改定案" : q.pending ? "待批改（進不去練習機，稍後自動重批，不會判 0 分）" : q.visited ? "看過" : "還沒看";
   });
   // 題目
   $("q-title").textContent = `第 ${ex.current + 1} 題／共 ${ex.questions.length} 題`;
@@ -149,7 +150,9 @@ function renderExam(ex) {
   else if (st?.state === "ready") label = b.ready ? `已就緒，可以 ssh ${cur.host}` : "已就緒（等 base 開好）";
   $("env-label").textContent = `這一題的主機：${label}`;
   $("env-light").className = `envcard__light${light ? ` envcard__light--${light}` : ""}`;
-  const err = b.problem || b.error || cur.problem || (st && st.error) || "";
+  // 計時暫停的原因最優先（例如練習機服務中斷），再來是補回機器的提醒
+  const paused = ex.paused ? `計時已暫停：${ex.paused.reason}。恢復後自動繼續，不用重新整理。` : "";
+  const err = [paused, cur.notice || "", b.problem || b.error || cur.problem || (st && st.error) || ""].filter(Boolean).join("\n");
   $("env-error").textContent = err;
   $("env-error").hidden = !err;
   const busySt = [b, st].find((x) => x && STATE[x.state]?.[1] === "busy" && x.log?.length);

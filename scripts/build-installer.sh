@@ -9,13 +9,16 @@ VERSION="$(tr -d '[:space:]' < VERSION)"
 [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "VERSION 格式不對：$VERSION"; exit 1; }
 node scripts/check-labs.js >/dev/null || { echo "題目格式檢查沒過，先執行 node scripts/check-labs.js"; exit 1; }
 FILES=(server public labs package.json VERSION LICENSE README.md CHANGELOG.md INSTALL.md OPERATIONS.md
-       scripts/vm-guard.sh scripts/vm-guard.nft scripts/vm-guard-check.sh scripts/log-rotate.sh scripts/check-labs.js scripts/selftest-lab.js)
+       scripts/vm-guard.sh scripts/vm-guard.nft scripts/vm-guard-check.sh scripts/mp-guard.sh scripts/log-rotate.sh scripts/check-labs.js scripts/selftest-lab.js)
 for f in "${FILES[@]}"; do [[ -e "$f" ]] || { echo "缺少 $f"; exit 1; }; done
 mkdir -p dist
 out="dist/opskata"
 tmp="$(mktemp)"
 # COPYFILE_DISABLE：macOS 的 tar 不要夾帶 ._ 開頭的屬性檔
-COPYFILE_DISABLE=1 tar czf "$tmp" --exclude '.DS_Store' --exclude '._*' "${FILES[@]}"
+# 檔案擁有者一律寫成 root（0）：不把打包者電腦的帳號名稱留在公開的安裝檔裡
+if tar --version 2>/dev/null | grep -q bsdtar; then OWNER_OPTS=(--uid 0 --gid 0 --uname root --gname root)
+else OWNER_OPTS=(--owner=0 --group=0 --numeric-owner); fi
+COPYFILE_DISABLE=1 tar czf "$tmp" "${OWNER_OPTS[@]}" --exclude '.DS_Store' --exclude '._*' "${FILES[@]}"
 sed "s/__OPSKATA_VERSION__/$VERSION/" installer/opskata.sh > "$out"
 grep -q '^__OPSKATA_PAYLOAD_BELOW__$' "$out" && { echo "installer/opskata.sh 裡不該有本體標記行"; exit 1; }
 printf '%s\n' "__OPSKATA_PAYLOAD_BELOW__" >> "$out"

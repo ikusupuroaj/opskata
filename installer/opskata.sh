@@ -228,7 +228,7 @@ score_env() { # $1＝要檢查的連接埠
   local target=/var/snap; [[ -d $target ]] || target=/
   local free_gb; free_gb="$(df -Pk "$target" 2>/dev/null | awk 'NR==2{print int($4/1024/1024)}')"
   if [[ -z "$free_gb" ]]; then item unknown "磁碟可用空間：讀不到"
-  elif (( free_gb < 20 )); then item fail "磁碟可用空間：${free_gb} GB（至少 20 GB）"
+  elif (( free_gb < 20 )); then item fail "磁碟可用空間：${free_gb} GB（至少 20 GB；網站固定保留 5 GB 不給練習機用）"
   elif (( free_gb < 40 )); then item warn "磁碟可用空間：${free_gb} GB（可用；建議 40 GB 以上）"
   else item ok "磁碟可用空間：${free_gb} GB"; fi
   # 6. 硬體虛擬化
@@ -370,6 +370,8 @@ Environment=PATH=/snap/bin:/usr/local/bin:/usr/bin:/bin
 ExecStart=$node server/server.js
 Restart=always
 RestartSec=3
+# 記憶體不足時不要先結束網站（練習機另外設成優先結束，見 scripts/mp-guard.sh）
+OOMScoreAdjust=-500
 StandardOutput=append:$LOGDIR/server.log
 StandardError=append:$LOGDIR/server.log
 
@@ -382,6 +384,7 @@ step_guard() {
   command -v nft >/dev/null 2>&1 || DEP_NFT=1
   "$PREFIX/scripts/vm-guard.sh" install
 }
+step_mpguard() { "$PREFIX/scripts/mp-guard.sh" install || echo "（Multipass 自動恢復沒設定成功，不影響使用）"; return 0; }
 step_logrotate() { "$PREFIX/scripts/log-rotate.sh" install "$LOGDIR" || echo "（紀錄檔自動分割沒設定成功，不影響使用）"; return 0; }
 step_firewall() { fw_close; fw_open; }
 step_start() {
@@ -524,7 +527,7 @@ $( (( MIGRATE )) && echo "舊版：停用並搬移設定與練習紀錄")
 大約 3～5 分鐘。" || return 0
   local steps=("安裝 Multipass（缺才裝）|step_multipass" "安裝 Node.js（缺才裝）|step_node" "建立資料夾|step_dirs")
   (( MIGRATE )) && steps+=("停用舊版並搬移設定與紀錄|step_migrate")
-  steps+=("放入程式|step_files" "寫入設定|step_config" "註冊背景服務|step_service" "練習機防火牆（只能連外網）|step_guard" "紀錄檔自動分割|step_logrotate" "開啟連接埠|step_firewall" "啟動並確認網頁有回應|step_start" "安裝管理指令 opskata|step_command" "寫入安裝紀錄|step_record")
+  steps+=("放入程式|step_files" "寫入設定|step_config" "註冊背景服務|step_service" "練習機防火牆（只能連外網）|step_guard" "Multipass 崩潰自動恢復|step_mpguard" "紀錄檔自動分割|step_logrotate" "開啟連接埠|step_firewall" "啟動並確認網頁有回應|step_start" "安裝管理指令 opskata|step_command" "寫入安裝紀錄|step_record")
   run_steps "安裝 $TITLE" "${steps[@]}" || return 1
   rm -rf "$PREFIX.old"
   ui_msg "安裝完成" "$(usage_text)"
@@ -546,7 +549,7 @@ do_update() {
 設定、練習紀錄都會保留；更新時網站會重啟幾秒，開著的練習機不受影響。" || return 0
   RUN_USER="$(rec RUN_USER)"; FW_USED="$(rec FIREWALL)"
   rm -rf "$PREFIX.old" # 上次失敗留下的舊備份：先清掉，失敗時才不會換回更舊的版本
-  if ! run_steps "更新到 $VERSION" "放入新版程式|step_files" "更新背景服務|step_service" "更新練習機防火牆|step_guard" "紀錄檔自動分割|step_logrotate" "重啟並確認網頁有回應|step_start" "更新管理指令|step_command" "寫入安裝紀錄|step_record"; then
+  if ! run_steps "更新到 $VERSION" "放入新版程式|step_files" "更新背景服務|step_service" "更新練習機防火牆|step_guard" "更新 Multipass 崩潰自動恢復|step_mpguard" "紀錄檔自動分割|step_logrotate" "重啟並確認網頁有回應|step_start" "更新管理指令|step_command" "寫入安裝紀錄|step_record"; then
     if [[ -d "$PREFIX.old" ]]; then
       rm -rf "$PREFIX.failed"; mv "$PREFIX" "$PREFIX.failed"; mv "$PREFIX.old" "$PREFIX"; systemctl restart opskata
       ui_msg "已還原" "更新失敗，已換回原本的版本（$cur）並重啟。失敗的版本留在 $PREFIX.failed 供檢查。"
@@ -604,6 +607,7 @@ do_uninstall() {
   list="會做的事：
 - 停止並移除背景服務 opskata.service
 - 移除練習機防火牆（opskata-vm-guard）、紀錄檔分割設定
+- 移除 Multipass 崩潰自動恢復設定（opskata-mp-guard；不會重啟 Multipass）
 - 關掉本程式開的連接埠防火牆規則（帶 opskata 註記的）"
   (( level >= 2 )) && list+=$'\n'"- 刪除練習機（$(echo "$vms" | grep -c . ) 台）：$(echo "$vms" | paste -sd, - | clip 200)"
   (( level >= 3 )) && list+=$'\n'"- 刪除 $PREFIX、$ETC、$DATA、$LOGDIR、$BIN（無法復原）"
@@ -613,6 +617,7 @@ do_uninstall() {
   {
     systemctl disable --now opskata 2>/dev/null; rm -f "$UNIT"; systemctl daemon-reload
     [[ -x "$PREFIX/scripts/vm-guard.sh" ]] && "$PREFIX/scripts/vm-guard.sh" remove
+    [[ -x "$PREFIX/scripts/mp-guard.sh" ]] && "$PREFIX/scripts/mp-guard.sh" remove
     [[ -x "$PREFIX/scripts/log-rotate.sh" ]] && "$PREFIX/scripts/log-rotate.sh" remove
     fw_close
     if (( level >= 2 )); then local v; for v in $vms; do mp delete --purge "$v"; done; fi
@@ -697,6 +702,7 @@ status_text() {
 版本：$(rec VERSION)（這個安裝檔：$VERSION）
 背景服務：$active｜網頁：$web｜連接埠 $port
 練習機網路限制：$(if ! is_root; then systemctl is-active --quiet opskata-vm-guard 2>/dev/null && echo "服務執行中（規則內容要用 sudo opskata status 才看得到）" || echo "服務沒有執行（sudo systemctl restart opskata-vm-guard）"; elif systemctl is-active --quiet opskata-vm-guard 2>/dev/null && nft list table inet opskata_vmguard >/dev/null 2>&1; then echo 生效中; else echo "沒有生效（sudo systemctl restart opskata-vm-guard）"; fi)
+Multipass 自動恢復：$(if "$PREFIX/scripts/mp-guard.sh" status >/dev/null 2>&1; then echo "生效中（崩潰後自動清掉殘留程序並重啟）"; else echo "沒有生效（sudo $PREFIX/scripts/mp-guard.sh install）"; fi)
 安裝模式：$(mode_text "$(cfg OPSKATA_MODE)")｜$(expose_text "$( [[ "$(cfg OPSKATA_EXPOSE)" == open ]] && { a="$(cfg OPSKATA_ALLOW)"; echo "${a:-all}"; } || echo local)")
 執行帳號：$(rec RUN_USER)｜安裝時間：$(rec INSTALLED_AT)
 記憶體：$mem

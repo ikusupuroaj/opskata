@@ -15,6 +15,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { renderText } from "./params.js";
+import { sizeMb } from "./labenv.js";
 import { examAlias, vmHostnames, renameHosts, examRenameScript, examBaseHostsScript, EXAM_BASE_KEYGEN } from "./labenv.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -24,6 +25,16 @@ export const KINDS = {
   short: { label: "短版", minutes: 40, count: () => 6 },
 };
 export const PASS_PERCENT = 67;
+const BASE_MB = 512; // base 的記憶體（見 baseLab）
+let TICK_MS = 5000; // 多久檢查一次要不要暫停計時
+let RETRY_MS = 15000; // 等記憶體、補機器時多久重試一次
+let GRADE_WAIT_MS = 20000; // 待批改多久重試一次
+let GRADE_RETRY_MS = 15 * 60000; // 待批改最多等多久
+let HEARTBEAT_MS = 30000; // 考試進行中多久存一次檔（留下後端還活著的時間）
+/** 測試用：縮短各種等待 */
+export function _timing(t) {
+  ({ TICK_MS = TICK_MS, RETRY_MS = RETRY_MS, GRADE_WAIT_MS = GRADE_WAIT_MS, GRADE_RETRY_MS = GRADE_RETRY_MS, HEARTBEAT_MS = HEARTBEAT_MS } = t);
+}
 const stamp = () => new Date().toISOString();
 const shuffle = (a, rng = Math.random) => {
   for (let i = a.length - 1; i > 0; i--) {
@@ -87,6 +98,76 @@ export class ExamManager {
     this._saveChain = Promise.resolve();
     // 考試中的練習機不套用「離開頁面自動刪除」等自動規則（見 lifecycle.js 的 keep）
     mgr.keep = (key) => this.pinned(key);
+    // Multipass 恢復後：每場進行中的考試重新同步（開回機器、重接 base）
+    mgr.recoverHooks?.add(() => {
+      for (const ex of this.exams.values()) if (this.#alive(ex)) this.#sync(ex);
+    });
+    this._ticker = setInterval(() => {
+      let live = false;
+      for (const ex of this.exams.values())
+        if (this.#alive(ex)) {
+          live = true;
+          this.#tick(ex);
+        }
+      // 定期存檔留下「後端還活著」的時間：後端當掉重啟時，停擺那段不算考生的時間（見 load）
+      if (live && Date.now() - (this._lastBeat || 0) >= HEARTBEAT_MS) {
+        this._lastBeat = Date.now();
+        this.save().catch(() => {});
+      }
+    }, TICK_MS);
+    this._ticker.unref?.();
+  }
+
+  // ---------- 計時暫停 ----------
+  // 不是考生造成的中斷（練習機服務中斷、主機記憶體不夠開不了目前這題、機器意外消失正在補回、base 不能用）
+  // 期間暫停計時，恢復後接著算。截止時間＝開考時的截止時間＋累計暫停時間。
+  deadline(ex) {
+    return ex.endsAt + (ex.pausedMs || 0) + (ex.pausedSince ? Date.now() - ex.pausedSince : 0);
+  }
+  #pauseReason(ex) {
+    if (this.mgr.service?.().down) return "練習機服務（Multipass）暫時中斷，系統正在自動恢復";
+    const cq = ex.questions[ex.current];
+    if (ex.baseLost) return "base 意外消失，正在自動補回";
+    if (!cq.final && cq.lost) return "這一題的練習機意外消失，正在自動補回";
+    if (!cq.final && cq.waitRoom) return "主機記憶體不夠，等其他程式釋出記憶體後自動開這一題";
+    return null;
+  }
+  #tick(ex) {
+    const reason = this.#pauseReason(ex);
+    const now = Date.now();
+    if (reason && !ex.pausedSince) {
+      ex.pausedSince = now;
+      ex.pauseReason = reason;
+      console.log(`[${stamp()}] ${ex.owner}: 模擬考計時暫停（${reason}）`);
+      clearTimeout(this.timers.get(ex.owner));
+      this.timers.delete(ex.owner);
+      this.save().catch(() => {});
+    } else if (reason && ex.pauseReason !== reason) {
+      ex.pauseReason = reason;
+    } else if (!reason && ex.pausedSince) {
+      ex.pausedMs = (ex.pausedMs || 0) + (now - ex.pausedSince);
+      console.log(`[${stamp()}] ${ex.owner}: 模擬考計時繼續（暫停 ${Math.round((now - ex.pausedSince) / 1000)} 秒）`);
+      ex.pausedSince = null;
+      ex.pauseReason = null;
+      this.save().catch(() => {});
+      this.#arm(ex);
+    }
+    // 等記憶體、機器消失時定期重試；有題目待批改時重試批改
+    const cq = ex.questions[ex.current];
+    // 機器不見了（沒有紀錄、也不在建立中）：不用等頁面輪詢，自己補
+    const gone = (!cq.final && cq.built && !this.#held(cq.key)) || (ex.basePub && !this.#held(ex.baseKey));
+    // 建立途中失敗、留下不完整的機器：自己重建，不等考生按
+    const broken = (k) => this.mgr.sessions[k]?.incomplete && !this.mgr.busy.has(k) && !this.mgr.reserved.has(k);
+    const half = (!cq.final && broken(cq.key) && (cq.autoRebuilds || 0) < 2) || (broken(ex.baseKey) && (ex.baseAutoRebuilds || 0) < 2);
+    // 機器在、但目前這題沒接上 base（例如崩潰恢復時機器還在開機，那一次同步沒接成）：定期再接，不等考生切題
+    const idle = (k) => this.#held(k) && !this.mgr.busy.has(k) && !this.mgr.reserved.has(k);
+    const detached = (!cq.final && cq.built && !cq.attached && idle(cq.key)) || (!ex.basePub && idle(ex.baseKey));
+    if (!this.mgr.service?.().down && ((!cq.final && (cq.waitRoom || cq.lost)) || ex.baseLost || gone || half || detached)) {
+      if (now - (ex.lastRetry || 0) >= RETRY_MS) {
+        ex.lastRetry = now;
+        this.#sync(ex);
+      }
+    }
   }
 
   // ---------- 存檔 ----------
@@ -98,8 +179,18 @@ export class ExamManager {
       if (err.code !== "ENOENT") console.error(`[${stamp()}] 讀不懂模擬考紀錄（${err.message}），當作沒有進行中的考試`);
     }
     for (const [owner, ex] of Object.entries(data || {})) {
+      if (owner === "__savedAt") continue;
       if (!ex || !Array.isArray(ex.questions) || !ex.baseKey) continue; // 沒有 baseKey 的是舊格式（改版前的考試），不接著考
       this.exams.set(owner, ex);
+      // 後端停擺（當機、主機重開）期間考生用不了練習機：那段時間補回考試時間
+      const gap = data.__savedAt ? Date.now() - data.__savedAt : 0;
+      if (ex.state === "active" && gap > 2 * HEARTBEAT_MS) {
+        if (ex.pausedSince) ex.pausedMs = (ex.pausedMs || 0) + (data.__savedAt - ex.pausedSince);
+        ex.pausedMs = (ex.pausedMs || 0) + gap;
+        ex.pausedSince = null;
+        ex.pauseReason = null;
+        console.log(`[${stamp()}] ${owner}: 後端停擺 ${Math.round(gap / 1000)} 秒，補回模擬考時間`);
+      }
       if (ex.state === "active") this.#arm(ex);
       else if (ex.state === "grading") this.#job(ex, () => this.#finish(ex, ex.reason || "交卷")); // 批改到一半後端重啟：接著改
     }
@@ -108,7 +199,7 @@ export class ExamManager {
     const run = async () => {
       await fs.mkdir(path.dirname(this.file), { recursive: true });
       const tmp = `${this.file}.tmp-${process.pid}`;
-      await fs.writeFile(tmp, JSON.stringify(Object.fromEntries(this.exams), null, 2));
+      await fs.writeFile(tmp, JSON.stringify({ ...Object.fromEntries(this.exams), __savedAt: Date.now() }, null, 2));
       await fs.rename(tmp, this.file);
     };
     const p = this._saveChain.then(run, run);
@@ -116,6 +207,7 @@ export class ExamManager {
     return p;
   }
   stop() {
+    clearInterval(this._ticker);
     for (const t of this.timers.values()) clearTimeout(t);
     this.timers.clear();
   }
@@ -180,7 +272,7 @@ export class ExamManager {
     const ex = this.exams.get(owner);
     const base = { enabled: this.enabled, now: Date.now(), kinds: Object.fromEntries(Object.entries(KINDS).map(([k, v]) => [k, { label: v.label, minutes: this.minutes[k] ?? v.minutes }])), passPercent: PASS_PERCENT };
     if (!ex) return { ...base, exam: null };
-    if (ex.state === "active" && Date.now() >= ex.endsAt) this.submit(owner, "時間到"); // 計時器沒觸發（例如電腦睡眠）時補上
+    if (ex.state === "active" && !ex.pausedSince && Date.now() >= this.deadline(ex)) this.submit(owner, "時間到"); // 計時器沒觸發（例如電腦睡眠）時補上
     if (ex.state === "active") {
       // base 或正在做的這一題被閒置關機了：開回來（頁面每 2 秒查一次，會一直觸發到開好為止）
       const stopped = (k) => this.mgr.sessions[k] && this.mgr.sessions[k].stoppedAt !== null && !this.mgr.busy.has(k);
@@ -188,7 +280,11 @@ export class ExamManager {
       const up = (k) => this.mgr.sessions[k]?.stoppedAt === null && !this.mgr.busy.has(k) && !this.mgr.reserved.has(k);
       const cq = ex.questions[ex.current];
       const unattached = (up(ex.baseKey) && !ex.basePub) || (!cq.final && up(cq.key) && !cq.attached);
-      if (stopped(ex.baseKey) || stopped(cq.key) || unattached) this.#sync(ex);
+      const gone = (k) => !this.#held(k); // 機器不見了（例如被系統強制結束後清掉）：補回
+      let missing = gone(ex.baseKey) || (!cq.final && gone(cq.key));
+      if (missing && Date.now() - (ex.lastRetry || 0) >= RETRY_MS) ex.lastRetry = Date.now(); // 每 RETRY_MS 最多補一次
+      else missing = false;
+      if (stopped(ex.baseKey) || stopped(cq.key) || unattached || missing) this.#sync(ex);
     }
     const done = ex.state === "finished";
     const questions = ex.questions.map((q, i) => {
@@ -205,6 +301,8 @@ export class ExamManager {
         final: !!q.final,
         env: q.final ? null : { ...this.#envOf(q.key), attached: !!q.attached, queue: this.mgr.queueInfo(q.key) },
         problem: q.problem || null,
+        notice: q.notice || null, // 例如「練習機意外消失，已補回，請重做」
+        pending: ex.state === "grading" && !!q.pendingGrade, // 批改時進不去練習機：稍後自動重批，不判 0 分
       };
       if (done) Object.assign(out, { labId: q.labId, title: q.title, domain: q.domain, competency: q.competency, result: q.result });
       return out;
@@ -218,7 +316,9 @@ export class ExamManager {
         state: ex.state,
         reason: ex.reason || null,
         startedAt: ex.startedAt,
-        endsAt: ex.endsAt,
+        endsAt: this.deadline(ex), // 已加上暫停的時間
+        paused: ex.pausedSince ? { since: ex.pausedSince, reason: ex.pauseReason } : null,
+        service: this.mgr.service?.() ?? { down: false },
         finishedAt: ex.finishedAt || null,
         current: ex.current,
         base: done ? null : { ...benv, ready: benv.state === "ready" && !!ex.basePub, problem: ex.baseProblem || null },
@@ -235,7 +335,26 @@ export class ExamManager {
     if (!KINDS[kind]) return { code: 400, error: "不認得的考試版本" };
     if (this.running(who.owner)) return { code: 409, error: "已經有一場模擬考在進行中" };
     if (this.cleaning.has(who.owner)) return { code: 409, error: "上一場模擬考的練習機還在刪除中，請等一兩分鐘再開始。" };
-    const labs = await this.listLabs();
+    if (this.mgr.service?.().down) return { code: 503, error: "練習機服務（Multipass）暫時中斷，系統正在自動恢復，請等一兩分鐘再開始。" };
+    // 開考前檢查：base＋一題要放得下；只抽這台主機開得起來的題目
+    const all = await this.listLabs();
+    const head = await this.mgr.memHeadroom?.().catch(() => null);
+    const reserve = this.mgr.policy.memReserveMb;
+    let labs = all;
+    if (head !== null && head !== undefined) {
+      const room = head - reserve - BASE_MB;
+      const mem = new Map();
+      for (const l of all) {
+        const lab = await this.loadLab(l.id, who).catch(() => null);
+        mem.set(l.id, lab ? lab.vms.reduce((a, v) => a + sizeMb(v.memory), 0) : Infinity);
+      }
+      labs = all.filter((l) => mem.get(l.id) <= room);
+      if (!labs.length) {
+        const min = Math.min(...mem.values());
+        return { code: 507, error: `主機記憶體不夠開考：至少要 ${reserve + BASE_MB + min} MB（保留給主機 ${reserve}＋base ${BASE_MB}＋最小的一題 ${min}），目前可用約 ${Math.max(0, Math.round(head))} MB。請關掉其他練習或不用的程式後再試。` };
+      }
+      if (labs.length < all.length) console.log(`[${stamp()}] ${who.owner}: 主機記憶體只放得下 ${labs.length}/${all.length} 題，從這些題目抽`);
+    }
     const picked = drawQuestions(labs, KINDS[kind].count());
     if (!picked.length) return { code: 500, error: "題庫是空的，無法出題" };
     const now = Date.now();
@@ -265,7 +384,7 @@ export class ExamManager {
         problem: null,
       });
     }
-    const ex = { owner: who.owner, ip: who.ip, kind, state: "active", startedAt: now, endsAt: now + minutes * 60000, current: 0, baseKey: `${who.owner}-exam-base`, basePub: null, baseProblem: null, hosts: {}, questions };
+    const ex = { owner: who.owner, ip: who.ip, kind, state: "active", startedAt: now, endsAt: now + minutes * 60000, pausedMs: 0, pausedSince: null, pauseReason: null, current: 0, baseKey: `${who.owner}-exam-base`, basePub: null, baseProblem: null, hosts: {}, questions };
     ex.questions[0].visitedAt = now;
     this.exams.set(who.owner, ex);
     console.log(`[${stamp()}] ${who.owner}: 開始模擬考（${KINDS[kind].label}，${questions.length} 題，${minutes} 分鐘）`);
@@ -278,6 +397,8 @@ export class ExamManager {
     const ex = this.exams.get(owner);
     if (!ex || ex.state !== "active") return { code: 409, error: "沒有進行中的模擬考" };
     if (!Number.isInteger(index) || index < 0 || index >= ex.questions.length) return { code: 400, error: "沒有這一題" };
+    const prev = ex.questions[ex.current];
+    if (ex.current !== index && prev && !prev.lost) prev.notice = null; // 看過了、換題就收起「已補回」提示
     ex.current = index;
     ex.questions[index].visitedAt = Date.now();
     this.save().catch(() => {});
@@ -306,6 +427,10 @@ export class ExamManager {
   submit(owner, reason = "交卷") {
     const ex = this.exams.get(owner);
     if (!ex || ex.state !== "active") return { code: 409, error: "沒有進行中的模擬考" };
+    if (ex.pausedSince) {
+      ex.pausedMs = (ex.pausedMs || 0) + (Date.now() - ex.pausedSince);
+      ex.pausedSince = null;
+    }
     ex.state = "grading";
     ex.reason = reason;
     clearTimeout(this.timers.get(owner));
@@ -344,8 +469,14 @@ export class ExamManager {
   // ---------- 內部 ----------
   #arm(ex) {
     clearTimeout(this.timers.get(ex.owner));
-    const t = setTimeout(() => this.submit(ex.owner, "時間到"), Math.max(0, ex.endsAt - Date.now()));
-    this.timers.set(ex.owner, t);
+    if (!ex.pausedSince) {
+      const t = setTimeout(() => {
+        if (ex.pausedSince) return; // 暫停中：恢復時會重新設定
+        if (Date.now() < this.deadline(ex) - 500) return this.#arm(ex); // 期間暫停過：截止時間往後了
+        this.submit(ex.owner, "時間到");
+      }, Math.max(0, this.deadline(ex) - Date.now()));
+      this.timers.set(ex.owner, t);
+    }
     this.#sync(ex);
   }
   #alive(ex) {
@@ -384,6 +515,7 @@ export class ExamManager {
           if (!this.#alive(ex)) return;
           await this.#attach(ex, i);
           if (!prebuild || ex.current !== i) return;
+          if (this.mgr.pressure && this.mgr.pressure !== "ok") return; // 主機記憶體吃緊：不預先建下一題
           const next = ex.questions.findIndex((q, j) => j > i && !q.final);
           if (next < 0 || this.#held(ex.questions[next].key)) return;
           await this.#ensure(ex, next, { evict: false });
@@ -428,6 +560,13 @@ export class ExamManager {
       for (const q of ex.questions) q.attached = false; // 新的 base 金鑰要重新放到每一題
     }
     if (this.mgr.busy.has(key) || this.mgr.reserved.has(key)) return;
+    // 建立途中失敗（例如 Multipass 中斷太久）：自動重建，最多 2 次，之後請考生按「重建 base」
+    if (this.mgr.sessions[key]?.incomplete && (ex.baseAutoRebuilds || 0) < 2) {
+      ex.baseAutoRebuilds = (ex.baseAutoRebuilds || 0) + 1;
+      console.error(`[${stamp()}] ${ex.owner}: 模擬考 base 建立沒有完成，自動重建（第 ${ex.baseAutoRebuilds} 次）`);
+      ex.rebuildBase = true;
+      return this.#ensureBase(ex);
+    }
     if (this.mgr.sessions[key]) {
       if ((await this.mgr.refresh(key)) === "stopped") {
         await this.mgr.start(key);
@@ -437,6 +576,10 @@ export class ExamManager {
         for (const q of ex.questions) q.attached = false;
       }
       return;
+    }
+    if (ex.basePub && !ex.baseLost) {
+      ex.baseLost = true; // 原本好好的 base 不見了（不是剛開考）：補回期間暫停計時
+      console.error(`[${stamp()}] ${ex.owner}: 模擬考 base 意外消失，自動補回`);
     }
     ex.basePub = null;
     for (const q of ex.questions) q.attached = false;
@@ -466,6 +609,7 @@ export class ExamManager {
     }
     ex.basePub = pub;
     ex.baseProblem = null;
+    ex.baseLost = false;
     await this.#pushBaseHosts(ex);
     await this.save();
     return true;
@@ -483,6 +627,7 @@ export class ExamManager {
     if (q.final || q.attached || !this.mgr.sessions[q.key]) return;
     if (!(await this.#baseReady(ex))) return;
     if ((await this.mgr.refresh(q.key)) !== "ready") return;
+    q.readyOnce = true; // 開好過：之後不見了才算「意外消失」（建到一半失敗不算）
     const lab = await this.loadLab(q.labId, this.#who(ex));
     const hosts = [];
     for (const v of lab.vms) {
@@ -509,6 +654,8 @@ export class ExamManager {
     }
     q.attached = true;
     q.problem = null;
+    q.lost = false;
+    q.waitRoom = false;
     await this.save();
   }
 
@@ -527,6 +674,16 @@ export class ExamManager {
       await this.#forget(ex, q);
     }
     if (this.mgr.busy.has(q.key) || this.mgr.reserved.has(q.key)) return; // 建立中
+    // 建立途中失敗：自動重建（數字不變，考生還沒開始做），最多 2 次，之後請考生按「重建這一題」
+    if (this.mgr.sessions[q.key]?.incomplete && (q.autoRebuilds || 0) < 2) {
+      q.autoRebuilds = (q.autoRebuilds || 0) + 1;
+      console.error(`[${stamp()}] ${q.key}: 模擬考練習機建立沒有完成，自動重建（第 ${q.autoRebuilds} 次）`);
+      await this.#waitIdle(q.key);
+      await this.mgr.destroy(q.key, "模擬考：建立沒有完成，自動重建");
+      q.built = false;
+      q.readyOnce = false;
+      await this.#forget(ex, q);
+    }
     if (this.mgr.sessions[q.key]) {
       const st = await this.mgr.refresh(q.key);
       if (st === "stopped") {
@@ -537,10 +694,18 @@ export class ExamManager {
       return;
     }
     q.attached = false;
+    if (q.built && q.readyOnce && q.visitedAt && !q.lost) {
+      // 建過、看過，練習機卻不見了（不是考生按重建）：補一套新的，請考生重做，補回期間暫停計時
+      q.lost = true;
+      q.notice = "這一題的練習機意外消失，已自動重建（數字可能不同），請重做這一題；補回期間計時已暫停。";
+      console.error(`[${stamp()}] ${q.key}: 模擬考練習機意外消失，自動補回`);
+    }
     if (await this.#createWithRoom(ex, lab, i, evict)) {
       q.built = true;
+      q.readyOnce = false;
+      q.waitRoom = false;
       await this.save();
-    }
+    } else if (i === ex.current && /記憶體/.test(q.problem || "")) q.waitRoom = true;
   }
 
   // 建立練習機（題目或 base）；記憶體或練習網段不夠時，evict＝true 就騰出別題再試。回傳 true＝開始建立了
@@ -586,7 +751,7 @@ export class ExamManager {
   #victim(ex, i, bridgeOnly) {
     const cands = ex.questions
       .map((q, j) => ({ q, j }))
-      .filter(({ q, j }) => j !== i && !q.final && this.mgr.sessions[q.key]?.stoppedAt === null && !this.mgr.busy.has(q.key) && (!bridgeOnly || this.mgr.sessions[q.key].bridge));
+      .filter(({ q, j }) => j !== i && !q.final && !(q.gradeHold > Date.now()) && this.mgr.sessions[q.key]?.stoppedAt === null && !this.mgr.busy.has(q.key) && (!bridgeOnly || this.mgr.sessions[q.key].bridge));
     if (!cands.length) return null;
     cands.sort((a, b) => (a.q.visitedAt ? 1 : 0) - (b.q.visitedAt ? 1 : 0) || (a.q.visitedAt || 0) - (b.q.visitedAt || 0));
     return cands[0].j;
@@ -604,6 +769,11 @@ export class ExamManager {
     }
     console.log(`[${stamp()}] ${ex.owner}: 模擬考記憶體不夠，第 ${j + 1} 題先批改定案再刪除`);
     await this.#grade(ex, j);
+    if (!q.final) {
+      q.gradeHold = Date.now() + 2 * 60000; // 批改進不去：先不刪、兩分鐘內不再選它
+      console.error(`[${stamp()}] ${ex.owner}: 第 ${j + 1} 題批改時進不去練習機，先保留不刪`);
+      return;
+    }
     await this.mgr.destroy(q.key, "模擬考：記憶體不夠，這一題已批改定案，刪除練習機");
     await this.save();
   }
@@ -631,9 +801,10 @@ export class ExamManager {
   }
 
   // 批改一題並定案。練習機關機了先開機；批改失敗記 0 分並註明
-  async #grade(ex, j) {
+  async #grade(ex, j, { last = false } = {}) {
     const q = ex.questions[j];
     if (q.final) return;
+    if (this.mgr.service?.().down) await this.driver.waitService?.(3 * 60000);
     let out = null;
     let note = null;
     if (!q.visitedAt) {
@@ -647,12 +818,19 @@ export class ExamManager {
         st = await this.mgr.refresh(q.key);
       }
       if (st === "ready") out = await this.verify(await this.loadLab(q.labId, this.#who(ex)));
-      if (!out) note = "批改失敗（練習機沒有回應），這一題以 0 分計";
+      if (!out && !last) {
+        // 進不去練習機（服務中斷、練習機太慢）：不是考生答錯，標成待批改，稍後重批
+        q.pendingGrade = { since: q.pendingGrade?.since || Date.now(), tries: (q.pendingGrade?.tries || 0) + 1 };
+        await this.save();
+        return;
+      }
+      if (!out) note = "批改一直失敗（練習機沒有回應），這一題以 0 分計";
     } else {
       note = q.built ? "練習機已不存在，這一題以 0 分計" : "沒有作答";
     }
     q.result = out ? { passed: out.passed, total: out.total, results: out.results, at: out.at } : { passed: 0, total: q.steps, results: null, note };
     q.final = true;
+    delete q.pendingGrade;
   }
 
   async #finish(ex, reason) {
@@ -663,11 +841,20 @@ export class ExamManager {
       await this.mgr.destroy(key, note).catch(() => {});
     };
     await drop(ex.baseKey, `模擬考${reason}，刪除 base`); // 批改不需要 base
-    for (let j = 0; j < ex.questions.length; j++) {
-      if (this.exams.get(ex.owner) !== ex) return; // 批改途中按了放棄：交給放棄流程刪機
-      await this.#grade(ex, j);
-      await drop(ex.questions[j].key, `模擬考${reason}，這一題批改完成，刪除練習機`);
-      await this.save();
+    // 先全部改一輪；進不去的（待批改）稍後重試，最多等 GRADE_RETRY_MS，最後一次還不行才以 0 分計
+    const end = Date.now() + GRADE_RETRY_MS;
+    for (let round = 0; ; round++) {
+      const last = Date.now() >= end && !this.mgr.service?.().down; // 服務中斷期間不算進等待上限
+      for (let j = 0; j < ex.questions.length; j++) {
+        if (this.exams.get(ex.owner) !== ex) return; // 批改途中按了放棄：交給放棄流程刪機
+        if (ex.questions[j].final) continue;
+        await this.#grade(ex, j, { last });
+        if (ex.questions[j].final) await drop(ex.questions[j].key, `模擬考${reason}，這一題批改完成，刪除練習機`);
+        await this.save();
+      }
+      if (ex.questions.every((q) => q.final)) break;
+      console.log(`[${stamp()}] ${ex.owner}: 有題目待批改（進不去練習機），${Math.round(GRADE_WAIT_MS / 1000)} 秒後重試`);
+      await new Promise((r) => setTimeout(r, GRADE_WAIT_MS));
     }
     ex.summary = summarize(ex.questions);
     ex.state = "finished";

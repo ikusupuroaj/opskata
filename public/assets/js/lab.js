@@ -145,8 +145,11 @@ function setEnv(data) {
     note.textContent = env.note || "";
   }
   const err = $("env-error");
-  err.hidden = !env.error;
-  err.textContent = env.error || "";
+  // 練習機服務（Multipass）中斷：系統會自動恢復，先告訴使用者發生什麼事、要不要動手
+  const down = env.service?.down ? `${env.help}（已中斷 ${Math.max(1, Math.round((env.now - env.service.since) / 1000))} 秒）` : "";
+  const msg = down || env.error || "";
+  err.hidden = !msg;
+  err.textContent = msg;
 
   const log = $("env-log");
   if (env.log && env.log.length && (busy || st === "error")) {

@@ -33,6 +33,7 @@ if (!license.ok) {
   process.exit(2);
 }
 
+driver.init({ dataDir: DATA }); // opskata 自己進練習機用的 ssh 金鑰
 const app = createApp({ root: ROOT, driver, stateFile: path.join(DATA, "sessions.json") });
 await app.start({ port: PORT, host: HOST });
 console.log(`opskata ${VERSION} 已啟動：http://${HOST}:${PORT}/（${license.edition}；資料 ${DATA}）`);
