@@ -1,6 +1,6 @@
 # opskata 維運修煉場：維運手冊
 
-> 適用版本：0.9.x｜最後更新：2026-12-04
+> 適用版本：0.13.x｜最後更新：2026-12-08
 > 給誰看：負責顧主機的人（講師、助教、自己架的學員）。安裝請看 [INSTALL.md](INSTALL.md)，設定項目見 [docs/CONFIG.md](docs/CONFIG.md)，出題請看 [docs/AUTHORING.md](docs/AUTHORING.md)。
 
 ---
@@ -26,6 +26,8 @@
 | `/etc/opskata/config.env` | 設定（連接埠、對外開放、保留記憶體等，見 docs/CONFIG.md） | 不要刪；改完 `sudo systemctl restart opskata`。連接埠與對外開放請用 `sudo opskata config` 改，才會一起調整防火牆 |
 | `/etc/opskata/installed.env` | 安裝紀錄（版本、執行帳號、本程式自動裝了哪些軟體、開了哪些防火牆規則），移除時依它清理 | 不要刪、不要手改 |
 | `/var/lib/opskata/sessions.json` | 目前有哪些練習機、何時建立、最近一次成績 | 不要在後端執行中刪除或手改；要清空請先停後端 |
+| `/var/lib/opskata/exams.json` | 進行中或剛考完的模擬考（每人一場；後端重啟後接著考） | 不要在後端執行中刪除或手改 |
+| `/var/lib/opskata/exams-history.json` | 每人最近 3 場正式版模擬考的成績與出題紀錄（下一場出題會參考） | 要刪單筆請用模擬考入口頁的「刪除這筆成績」；不要在後端執行中手改 |
 | `/var/lib/opskata/sessions.json.corrupt-<時間>` | 狀態檔損壞時保存下來的壞檔（見第 5 節「狀態檔損壞」） | 處理完可以刪 |
 | `/var/log/opskata/server.log` | 後端紀錄（錯誤、自動關機、自動刪除都寫在這裡） | 可以，見第 6 節 |
 | `/var/log/opskata/server.log.1`、`.2.gz`… | 自動分割出來的舊紀錄（留 5 份） | 可以 |

@@ -9,7 +9,7 @@ import fs from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { createApp, ownerOfToken, SECURITY } from "../server/app.js";
-import { drawQuestions, nextSeen, summarize, DOMAIN_WEIGHTS, FULL_QUOTA, KINDS, _timing } from "../server/exam.js";
+import { drawQuestions, summarize, DOMAIN_WEIGHTS, FULL_QUOTA, KINDS, _timing } from "../server/exam.js";
 import { examRenameScript } from "../server/labenv.js";
 _timing({ TICK_MS: 50, RETRY_MS: 50, GRADE_WAIT_MS: 20, GRADE_RETRY_MS: 200 }); // 待批改、暫停的重試縮短
 import { makeFakeDriver } from "./fake-driver.js";
@@ -80,33 +80,43 @@ test("抽題：題數對、不重複、每個領域至少 1 題，權重大的�
   assert.equal(q.filter((x) => x.domain === "使用者與群組").length, 1);
 });
 
-test("正式版：固定 21 題、各領域固定題數，輪流抽題兩場考完整個題庫", () => {
+test("正式版：固定 21 題、各領域固定題數；前兩場都沒出的題目一定出，連續三場考到每一題，又不會變成兩份考卷輪流", () => {
   // 和真題庫一樣的各領域題數
   const sizes = { 維運部署: 9, 網路: 8, 儲存: 7, 基本指令: 6, 使用者與群組: 5 };
   const labs = Object.entries(sizes).flatMap(([d, n]) => Array.from({ length: n }, (_, i) => ({ id: `${d}-${i}`, domain: d })));
   assert.equal(KINDS.full.count(), 21);
-  for (let round = 0; round < 20; round++) {
-    let seen = [];
-    const covered = new Set();
-    for (const exam of [1, 2]) {
-      const q = drawQuestions(labs, 21, Math.random, { quota: FULL_QUOTA, seen: new Set(seen) });
-      assert.equal(q.length, 21);
-      assert.equal(new Set(q.map((x) => x.id)).size, 21);
-      for (const [d, n] of Object.entries(FULL_QUOTA)) assert.equal(q.filter((x) => x.domain === d).length, n, `${d} ${n} 題`);
-      for (const x of q) covered.add(x.id);
-      seen = nextSeen(seen, q.map((x) => x.id), labs);
-      if (exam === 1) assert.equal(seen.length, 21);
-    }
-    assert.equal(covered.size, 35, "兩場考完全部 35 題");
-    // 全部考過一輪：從頭開始，只留第二場考的，第三場先抽第二場沒考到的
-    assert.ok(seen.length <= 21);
-    const third = drawQuestions(labs, 21, Math.random, { quota: FULL_QUOTA, seen: new Set(seen) });
-    const fresh = labs.filter((l) => !seen.includes(l.id));
-    for (const d of Object.keys(sizes)) {
-      const avail = fresh.filter((l) => l.domain === d).length;
-      assert.equal(third.filter((x) => x.domain === d && !seen.includes(x.id)).length, Math.min(avail, FULL_QUOTA[d]), `${d} 先抽沒考過的`);
-    }
+  // 必考題一定排得下：每個領域 配額×2 ≥ 題庫題數
+  for (const [d, n] of Object.entries(sizes)) assert.ok(FULL_QUOTA[d] * 2 >= n, d);
+  const exams = [];
+  for (let k = 0; k < 300; k++) {
+    const recent = exams.slice(-2).reverse(); // [上一場, 上上場]
+    const q = drawQuestions(labs, 21, Math.random, { quota: FULL_QUOTA, recent: recent.map((e) => e.map((x) => x.id)) });
+    assert.equal(q.length, 21);
+    assert.equal(new Set(q.map((x) => x.id)).size, 21);
+    for (const [d, n] of Object.entries(FULL_QUOTA)) assert.equal(q.filter((x) => x.domain === d).length, n, `${d} ${n} 題`);
+    exams.push(q);
   }
+  // 任何連續 3 場都考到全部 35 題
+  for (let k = 2; k < exams.length; k++) assert.equal(new Set(exams.slice(k - 2, k + 1).flat().map((x) => x.id)).size, 35, `第 ${k - 1}～${k + 1} 場`);
+  // 不是固定兩份考卷：隔一場的考卷不會每次都一模一樣，題目組合有變化
+  const key = (e) => e.map((x) => x.id).sort().join(",");
+  const sameAsTwoAgo = exams.slice(2).filter((e, i) => key(e) === key(exams[i])).length;
+  assert.ok(sameAsTwoAgo < 30, `和上上場完全相同的考卷 ${sameAsTwoAgo}／298 場`);
+  assert.ok(new Set(exams.map(key)).size > 200, "考卷組合有變化");
+  // 上一場剛出過的題目比較不容易再出（比重 1 對 3）
+  let again = 0, slots = 0;
+  for (let k = 1; k < exams.length; k++) {
+    const last = new Set(exams[k - 1].map((x) => x.id));
+    again += exams[k].filter((x) => last.has(x.id)).length;
+    slots += 21;
+  }
+  assert.ok(again / slots < 0.5, `連續兩場重複的比例 ${(again / slots).toFixed(2)}`);
+  // 比重 1 對 3：只有一場紀錄（沒有必考題）時，上一場出過的每題約 38% 會再出、沒出的約 77%（比重寫反或 1 對 1 都是 56%）
+  const nine = Array.from({ length: 9 }, (_, i) => ({ id: `d-${i}`, domain: "維運部署" }));
+  const prevIds = ["d-0", "d-1", "d-2", "d-3", "d-4"];
+  let inPrev = 0, other = 0;
+  for (let k = 0; k < 2000; k++) for (const x of drawQuestions(nine, 5, Math.random, { quota: { 維運部署: 5 }, recent: [prevIds] })) prevIds.includes(x.id) ? inPrev++ : other++;
+  assert.ok(inPrev / 10000 < 0.47 && other / 8000 > 0.66, `上一場出過 ${(inPrev / 10000).toFixed(2)}、沒出過 ${(other / 8000).toFixed(2)}`);
 });
 
 test("考題主機的登入訊息換成考試版：不留練習模式的說明，告知回來要等開機", () => {
@@ -385,6 +395,67 @@ test("騰記憶體只挑開著的題目：已關機的題目不會被白白定�
     assert.equal(qs(env)[0].final, false, "關機的第 1 題不被挑");
     assert.ok(qs(env)[2].final || qs(env)[1].final === false);
     assert.ok(running(env, 3));
+  } finally {
+    await env.app.close();
+  }
+});
+
+test("歷史成績：只記交卷的正式版、保留最近 3 場（含每一步對錯）；短版與放棄的不記；可以刪單筆", async () => {
+  const env = await boot({ fit: 3 });
+  const gone = () => waitFor(() => !env.app.exams.cleaning.size && env.driver.vms.size === 0, { timeoutMs: 5000 });
+  const run = async (kind, end) => {
+    assert.equal((await env.call(`/api/exam?kind=${kind}`, "POST")).status, 200);
+    await settle(env);
+    const ids = qs(env).map((q) => q.labId);
+    if (end === "submit") {
+      await env.call("/api/exam/submit", "POST");
+      await waitFor(() => env.ex().state === "finished", { timeoutMs: 5000 });
+      await env.call("/api/exam", "DELETE");
+    } else await env.call("/api/exam", "DELETE");
+    await gone();
+    return ids;
+  };
+  try {
+    const hist = async () => (await env.call("/api/exam")).body.history;
+    assert.deepEqual(await hist(), []);
+    const first = await run("full", "submit");
+    let h = await hist();
+    assert.equal(h.length, 1);
+    assert.equal(h[0].kind, "full");
+    assert.deepEqual(h[0].questions.map((q) => q.labId), first);
+    assert.ok(h[0].summary && typeof h[0].summary.percent === "number");
+    const q0 = h[0].questions[0];
+    assert.ok(q0.steps.length > 0 && q0.steps.every((st) => st.id && st.title && typeof st.pass === "boolean"), "每一步都有標題與對錯");
+    await run("short", "submit");
+    await run("full", "abandon");
+    assert.equal((await hist()).length, 1, "短版、放棄的不記");
+    const seen = [];
+    for (let k = 0; k < 3; k++) seen.push(await run("full", "submit"));
+    h = await hist();
+    assert.equal(h.length, 3, "只留最近 3 場");
+    assert.deepEqual(h.map((e) => e.questions.map((q) => q.labId)), [seen[2], seen[1], seen[0]], "新的在前");
+    // 寫進檔案
+    const file = JSON.parse(await fs.readFile(path.join(env.tmp, "exams-history.json"), "utf8"));
+    assert.equal(file[ownerOfToken(A)].exams.length, 3);
+    // 刪除單筆：刪中間那一場，剩下的順序不變、檔案跟著改；找不到的回 404
+    const mid = h[1].startedAt;
+    const del = await env.call(`/api/exam/history?at=${mid}`, "DELETE");
+    assert.equal(del.status, 200);
+    assert.deepEqual(del.body.history.map((e) => e.questions.map((q) => q.labId)), [seen[2], seen[0]]);
+    assert.equal((await env.call(`/api/exam/history?at=${mid}`, "DELETE")).status, 404);
+    const file2 = JSON.parse(await fs.readFile(path.join(env.tmp, "exams-history.json"), "utf8"));
+    assert.equal(file2[ownerOfToken(A)].exams.length, 2);
+    // 考試中頁面不帶歷史成績（每 2 秒查一次），也不能刪
+    assert.equal((await env.call("/api/exam?kind=full", "POST")).status, 200);
+    assert.deepEqual(await hist(), []);
+    assert.equal((await env.call(`/api/exam/history?at=${h[0].startedAt}`, "DELETE")).status, 409);
+    await env.call("/api/exam", "DELETE");
+    await gone();
+    // 紀錄格式不對（手動改壞、寫到一半）的那幾筆略過：照樣能開考，入口頁只列格式對的
+    env.app.exams.history[ownerOfToken(A)].exams.unshift({ at: 1 }, { questions: [{ labId: "x" }] });
+    assert.equal((await hist()).length, 2);
+    assert.equal((await env.call("/api/exam?kind=full", "POST")).status, 200);
+    await settle(env);
   } finally {
     await env.app.close();
   }

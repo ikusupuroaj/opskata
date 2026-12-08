@@ -330,6 +330,7 @@ export function createApp({ root, driver, stateFile = path.join(root, "state", "
       if (act === "/goto" && req.method === "POST") return reply(exams.goto(who.owner, idx));
       if (act === "/rebuild" && req.method === "POST") return reply(exams.rebuild(who.owner, url.searchParams.get("i") === "base" ? "base" : idx));
       if (act === "/submit" && req.method === "POST") return reply(exams.submit(who.owner));
+      if (act === "/history" && req.method === "DELETE") return reply(await exams.deleteHistory(who.owner, Number(url.searchParams.get("at"))));
       return json(res, 405, { error: "不支援的請求方式" });
     }
 

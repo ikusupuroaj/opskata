@@ -51,7 +51,7 @@ function renderStart() {
     showStartError("模擬考只在「個人模式」開放（同一個人要同時開好幾題的練習機）。請管理員執行 sudo opskata → 設定 → 安裝模式，改成個人。");
     return;
   }
-  const desc = { full: "21 題，和實考一樣的時間；優先出你還沒考過的題目，兩場考完全部題庫", short: "6 題，五個領域各至少 1 題，先熟悉流程" };
+  const desc = { full: "21 題，和實考一樣的時間；最近兩場都沒出現的題目一定出，連續三場考到每一題。成績保留最近 3 次", short: "6 題，五個領域各至少 1 題，先熟悉流程（不記成績、不影響出題）" };
   for (const [k, v] of Object.entries(data.kinds)) {
     const card = el("div", "exam__kind");
     card.append(el("h2", "exam__kind-title", `${v.label}｜${v.minutes} 分鐘`), el("p", "exam__kind-desc", desc[k] || ""));
@@ -61,6 +61,40 @@ function renderStart() {
     b.addEventListener("click", () => startExam(k, v));
     card.append(b);
     box.append(card);
+  }
+  renderHistory(data.history || []);
+}
+
+// 最近 3 次正式版：每場一個可展開的區塊（總分、各領域、每一題的對答案）
+function renderHistory(list) {
+  $("history-wrap").hidden = !list.length;
+  const ol = $("history-list");
+  ol.replaceChildren();
+  for (const h of list) {
+    const li = el("li", "exam__hist");
+    const box = el("details", "exam__hist-box");
+    const when = new Date(h.at).toLocaleString("zh-TW", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
+    const s = h.summary;
+    box.append(el("summary", "exam__hist-sum", `${when}｜${s.percent} 分｜${s.pass ? "及格" : "未及格"}｜完全答對 ${s.full}／${s.count} 題${h.reason === "時間到" ? "｜時間到自動交卷" : ""}`));
+    box.append(el("p", "exam__result-meta", s.domains.map((d) => `${d.domain} ${d.percent} 分`).join("・")));
+    const del = el("button", "btn btn--ghost exam__hist-del");
+    del.type = "button";
+    del.append(el("span", "icon icon--trash"), document.createTextNode("刪除這筆成績"));
+    del.addEventListener("click", async () => {
+      if (!confirm(`刪除 ${when} 這一場的成績？刪除後無法復原。\n\n下一場正式版出題會改看剩下的紀錄：「前 2 場都沒出的題目一定出」是以剩下的紀錄來算。`)) return;
+      del.disabled = true;
+      const r = await call(`/history?at=${encodeURIComponent(h.startedAt)}`, "DELETE");
+      if (!r.ok) {
+        del.disabled = false;
+        alert(r.body.error || "刪除失敗，請稍後再試。");
+      }
+    });
+    box.append(del);
+    const qs = el("ol", "exam__results");
+    h.questions.forEach((q, i) => qs.append(resultItem({ ...q, index: i })));
+    box.append(qs);
+    li.append(box);
+    ol.append(li);
   }
 }
 function showStartError(msg) {
@@ -209,19 +243,22 @@ function renderResult(ex) {
   }
   const list = $("result-list");
   list.replaceChildren();
-  for (const q of ex.questions) {
-    const r = q.result || { passed: 0, total: 0 };
-    const ok = r.total && r.passed === r.total;
-    const li = el("li", `exam__result${ok ? " exam__result--pass" : ""}`);
-    const head = el("div", "exam__result-head");
-    const a = el("a", "comp__go", `${q.index + 1}. ${q.title}`);
-    a.href = `lab.html?id=${encodeURIComponent(q.labId)}`;
-    head.append(a, el("span", "exam__result-score", `${r.passed}／${r.total} 步`));
-    li.append(head, el("p", "exam__result-meta", `${q.domain}・${q.competency}${r.note ? `・${r.note}` : ""}`));
-    li.append(reviewOf(q, r));
-    list.append(li);
-  }
+  for (const q of ex.questions) list.append(resultItem(q));
   for (const id of ["result-domains-wrap", "result-list-wrap", "result-again"]) $(id).hidden = false;
+}
+
+// 一題的成績列：標題、通過步數、領域、可展開的對答案
+function resultItem(q) {
+  const r = q.result || { passed: 0, total: 0 };
+  const ok = r.total && r.passed === r.total;
+  const li = el("li", `exam__result${ok ? " exam__result--pass" : ""}`);
+  const head = el("div", "exam__result-head");
+  const a = el("a", "comp__go", `${q.index + 1}. ${q.title}`);
+  a.href = `lab.html?id=${encodeURIComponent(q.labId)}`;
+  head.append(a, el("span", "exam__result-score", `${r.passed}／${r.total} 步`));
+  li.append(head, el("p", "exam__result-meta", `${q.domain}・${q.competency}${r.note ? `・${r.note}` : ""}`));
+  li.append(reviewOf(q, r));
+  return li;
 }
 
 // 對答案：當場的題目原文、每一步 ✓／✗ 與沒過的原因、到練習模式重做

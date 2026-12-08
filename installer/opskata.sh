@@ -456,7 +456,7 @@ ask_options() { # 互動或參數決定 RUN_USER、OPT_*
   if [[ -z "$OPT_MODE" ]]; then
     OPT_MODE="$(ui_menu "安裝模式" "這台主機要怎麼用？（之後可在「設定」改）" "${cur_mode:-shared}" \
       shared "共用：多人用瀏覽器連進來練單題（每人同時 1 題，記憶體不夠時排隊）" \
-      personal "個人：自己一個人用（之後推出的模擬考模組只裝在個人模式）")" || return 1
+      personal "個人：自己一個人用（可以考模擬考；模擬考只在個人模式開放）")" || return 1
   fi
   [[ "$OPT_MODE" =~ ^(shared|personal)$ ]] || { bad_opt "--mode 只能是 shared 或 personal"; return 1; }
   # 連接埠

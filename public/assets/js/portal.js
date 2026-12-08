@@ -137,7 +137,7 @@ async function render() {
           else if (p?.best) li.append(el("span", "comp__tried", `最佳 ${p.best.passed}／${p.best.total} 步`));
         }
       } else {
-        li.append(el("span", "comp__state", "規劃中"));
+        li.append(el("span", "comp__state", "尚無練習題")); // 題庫目前每項都有；留著給之後新增能力項目時用
       }
       list.append(li);
     }

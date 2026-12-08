@@ -29,10 +29,14 @@
     <section class="hero" aria-labelledby="start-title">
       <p class="hero__eyebrow">LFCS 模擬考</p>
       <h1 class="hero__title" id="start-title">照實考規則考一次</h1>
-      <p class="hero__lead">依官方五大領域出題（正式版先出你還沒考過的題目），每題的帳號、路徑、數字也隨機。只給英文題目、不給步驟與提示；時間照實計算，只有系統本身出問題（例如練習機服務中斷）時才暫停計時，時間到自動交卷。</p>
+      <p class="hero__lead">依官方五大領域出題（正式版會補上最近兩場都沒出現的題目，連續三場一定考到每一題），每題的帳號、路徑、數字也隨機。只給英文題目、不給步驟與提示；時間照實計算，只有系統本身出問題（例如練習機服務中斷）時才暫停計時，時間到自動交卷。</p>
     </section>
     <p class="envcard__error" id="start-error" role="alert" hidden></p>
     <div class="exam__kinds" id="kinds"></div>
+    <section class="section" id="history-wrap" aria-labelledby="hist-title" hidden>
+      <div class="section__head"><h2 class="section__title" id="hist-title">最近 3 次正式版成績</h2></div>
+      <ol class="exam__history" id="history-list"></ol>
+    </section>
     <section class="section" aria-labelledby="how-title">
       <div class="section__head"><h2 class="section__title" id="how-title">考試怎麼進行</h2></div>
       <div class="rules">

@@ -1,8 +1,11 @@
 // 模擬考：依 LFCS 領域權重抽題、嚴格計時（不暫停）、邊考邊開練習機、交卷或時間到統一批改。
 // 規則：
 //   1. 只在個人模式（OPSKATA_MODE 不是 shared）開放：同一個人要同時開好幾台練習機。
-//   2. 正式版固定 21 題 120 分鐘，各領域固定題數（FULL_QUOTA），而且輪流抽：優先抽這個人還沒考過的題目，
-//      同一領域全部考過一輪再從頭（紀錄在 exams-history.json；兩場剛好考完 35 題）。短版 6 題 40 分鐘、照權重隨機抽。
+//   2. 正式版固定 21 題 120 分鐘，各領域固定題數（FULL_QUOTA），出題（2026-12-08 使用者定）：
+//      前 2 場正式版都沒出現的題目這一場一定出（必考題）；剩下的名額隨機抽，
+//      上一場沒出的比重 3、上一場有出的比重 1——任何連續 3 場，每一題至少出現一次，又不會變成兩份考卷輪流出。
+//      每人保留最近 3 場正式版的成績與出題紀錄（exams-history.json，交卷批改完才記，放棄的不算）。
+//      短版 6 題 40 分鐘、照權重隨機抽，不記成績、不影響出題。
 //      每題都用隨機數字建立（每次考的數字不同）。
 //   3. 和實考一樣有一台共用的起點主機 base：整場只有一個終端機，連在 base 上；考生用 ssh 連到題目指定的主機作答、
 //      做完 exit 回來。各題的主機改名為 q<題號>-<原名>（例如 q05-node01），題目文字跟著換；原本的名稱在題目內仍可用。
@@ -58,10 +61,12 @@ const shuffle = (a, rng = Math.random) => {
 /**
  * 分配各領域題數再各領域抽題、打亂順序。有 quota 時照固定題數（不超過該領域現有題數，不夠的由權重大的領域補）；
  * 沒有時依領域權重分配（最大餘數法），每個有題目的領域至少 1 題。
- * seen：考過的題目代號，同一領域裡先抽沒考過的，不夠才抽考過的。
+ * recent：最近幾場正式版各自的題目代號，新的在前 [上一場, 上上場]。
+ *   有兩場紀錄時，兩場都沒出現的題目一定出（必考題）；剩下的名額不重複地加權隨機抽：上一場沒出的比重 3、有出的比重 1。
+ *   每場在一個領域至少用掉 quota 題、而 quota×2 ≥ 該領域題數，所以必考題不會超過名額（見 test/exam.test.js）。
  * @param {{id:string, domain:string}[]} labs  可出題的題目（不含暖身）
  */
-export function drawQuestions(labs, n, rng = Math.random, { quota = null, seen = new Set() } = {}) {
+export function drawQuestions(labs, n, rng = Math.random, { quota = null, recent = [] } = {}) {
   const byDomain = {};
   for (const l of labs) if (DOMAIN_WEIGHTS[l.domain]) (byDomain[l.domain] ||= []).push(l);
   const domains = Object.keys(byDomain);
@@ -85,28 +90,42 @@ export function drawQuestions(labs, n, rng = Math.random, { quota = null, seen =
     alloc[d]--;
     sum--;
   }
+  const last = new Set(recent[0] || []);
+  const prev = new Set(recent[1] || []);
   const picked = domains.flatMap((d) => {
-    const fresh = shuffle(byDomain[d].filter((l) => !seen.has(l.id)), rng);
-    const old = shuffle(byDomain[d].filter((l) => seen.has(l.id)), rng);
-    return [...fresh, ...old].slice(0, alloc[d]);
+    const pool = byDomain[d];
+    // 必考題：前兩場都沒出現（要有兩場紀錄才算）；萬一超過名額（例如記憶體只放得下部分題目）就隨機取名額內的
+    const due = recent.length >= 2 ? shuffle(pool.filter((l) => !last.has(l.id) && !prev.has(l.id)), rng) : [];
+    if (due.length > alloc[d]) console.log(`[${stamp()}] 抽題：${d} 前 2 場都沒出的題目有 ${due.length} 題，超過名額 ${alloc[d]}，這次只能出其中 ${alloc[d]} 題（連續 3 場考完全部的保證這次不成立；題庫加題後請檢查配額×2 ≥ 題數）`);
+    const must = due.slice(0, alloc[d]);
+    const out = [...must];
+    let rest = pool.filter((l) => !must.includes(l));
+    while (out.length < alloc[d] && rest.length) {
+      const w = rest.map((l) => (last.has(l.id) ? 1 : 3));
+      let r = rng() * w.reduce((a, b) => a + b, 0);
+      let k = 0;
+      while (k < rest.length - 1 && (r -= w[k]) >= 0) k++;
+      out.push(rest[k]);
+      rest = rest.filter((_, j) => j !== k);
+    }
+    return out;
   });
   return shuffle(picked, rng);
 }
 
-/**
- * 輪流抽題的紀錄：把這一場的題目記成考過；某個領域全部考過一輪就從頭開始，
- * 新一輪只先記這一場考到的（下一場先抽這一場沒考到的）。回傳新的考過清單。
- */
-export function nextSeen(seenIds, examIds, allLabs) {
-  const seen = new Set([...seenIds, ...examIds]);
-  const mine = new Set(examIds);
-  const byDomain = {};
-  for (const l of allLabs) (byDomain[l.domain] ||= []).push(l.id);
-  for (const ids of Object.values(byDomain))
-    if (ids.every((id) => seen.has(id))) for (const id of ids) if (!mine.has(id)) seen.delete(id);
-  return [...seen];
+/** 一題的對答案資料：每一步的說明（填好那一場的數字、換成考試主機名稱）＋批改結果；題目原文。給成績頁與歷史成績用 */
+export function reviewOf(q, params) {
+  const fill = (t) => renameHosts(params ? renderText(t, params) : String(t).replace(/\{\{\s*\w+\s*\}\}/g, "…"), q.hostMap);
+  const res = q.result?.results;
+  return {
+    text: params ? renameHosts(renderText(q.text, params), q.hostMap) : null,
+    steps: (q.stepDefs || []).map((st) => ({ id: st.id, title: fill(st.title), pass: res?.[st.id]?.pass ?? null, msg: res?.[st.id]?.message != null ? renameHosts(String(res[st.id].message), q.hostMap) : null })),
+  };
 }
 
+export const HISTORY_KEEP = 3;
+/** 格式對的歷史紀錄才用（手動改過、寫到一半的略過，不讓開考或入口頁出錯） */
+const okRecord = (h) => !!h && Array.isArray(h.questions) && h.questions.every((q) => q && typeof q.labId === "string") && !!h.summary && Array.isArray(h.summary.domains);
 
 export class ExamManager {
   /**
@@ -129,7 +148,7 @@ export class ExamManager {
     this.cleaning = new Set(); // 放棄後還在刪練習機的人：刪完前不能開新的一場（同一題的練習機名稱相同）
     this.sockets = new Map(); // owner -> 考試終端機連線：交卷、放棄時一律切斷
     this._saveChain = Promise.resolve();
-    this.historyFile = file.replace(/\.json$/, "") + "-history.json"; // 輪流抽題：每人考過哪些題目 { owner: { seen: [] } }
+    this.historyFile = file.replace(/\.json$/, "") + "-history.json"; // 每人最近 3 場正式版 { owner: { exams: [新的在前] } }
     this.history = {};
     // 考試中的練習機不套用「離開頁面自動刪除」等自動規則（見 lifecycle.js 的 keep）
     mgr.keep = (key) => this.pinned(key);
@@ -319,10 +338,29 @@ export class ExamManager {
     return { state: held ? live.state : "pending", error: held ? live.error : null, log: live.log.slice(-3) };
   }
 
+  /** 這個人最近幾場正式版（新的在前），只留格式對的 */
+  historyOf(owner) {
+    const list = this.history[owner]?.exams;
+    return Array.isArray(list) ? list.filter(okRecord) : [];
+  }
+
+  /** 刪掉一筆歷史成績（用開考時間認是哪一場）。考試中不能刪：出題已經參考過這些紀錄 */
+  async deleteHistory(owner, startedAt) {
+    const st = this.exams.get(owner)?.state;
+    if (st === "active" || st === "grading") return { code: 409, error: "模擬考進行中，交卷或放棄之後才能刪除成績。" };
+    const list = this.historyOf(owner);
+    const rest = list.filter((h) => h.startedAt !== startedAt);
+    if (rest.length === list.length) return { code: 404, error: "找不到這筆成績（可能已經刪除），請重新整理頁面。" };
+    this.history[owner] = { exams: rest };
+    await this.saveHistory();
+    console.log(`[${stamp()}] ${owner}: 刪除一筆正式版成績（剩 ${rest.length} 筆）`);
+    return { ok: true };
+  }
+
   /** 給頁面的畫面資料。考試中不透露題目名稱與領域（實考也不會說），交卷後才給。 */
   view(owner) {
     const ex = this.exams.get(owner);
-    const base = { enabled: this.enabled, now: Date.now(), kinds: Object.fromEntries(Object.entries(KINDS).map(([k, v]) => [k, { label: v.label, minutes: this.minutes[k] ?? v.minutes }])), passPercent: PASS_PERCENT };
+    const base = { enabled: this.enabled, now: Date.now(), kinds: Object.fromEntries(Object.entries(KINDS).map(([k, v]) => [k, { label: v.label, minutes: this.minutes[k] ?? v.minutes }])), passPercent: PASS_PERCENT, history: ex?.state === "active" ? [] : this.historyOf(owner) }; // 考試中頁面每 2 秒查一次，不帶歷史成績
     if (!ex) return { ...base, exam: null };
     if (ex.state === "active" && !ex.pausedSince && Date.now() >= this.deadline(ex)) this.submit(owner, "時間到"); // 計時器沒觸發（例如電腦睡眠）時補上
     if (ex.state === "active") {
@@ -360,10 +398,8 @@ export class ExamManager {
       };
       if (done) {
         // 對答案：每一步的說明（填好這一場的數字、換成考試主機名稱）＋批改結果（沒作答的題目沒有結果，只列步驟）
-        const fill = (t) => renameHosts(params ? renderText(t, params) : String(t).replace(/\{\{\s*\w+\s*\}\}/g, "…"), q.hostMap);
-        const steps = (q.stepDefs || []).map((st) => ({ id: st.id, title: fill(st.title), pass: q.result?.results?.[st.id]?.pass ?? null, msg: q.result?.results?.[st.id]?.message != null ? renameHosts(String(q.result.results[st.id].message), q.hostMap) : null }));
-        Object.assign(out, { labId: q.labId, title: q.title, domain: q.domain, competency: q.competency, result: q.result, steps });
-        if (!params) out.text = null;
+        const rv = reviewOf(q, params);
+        Object.assign(out, { labId: q.labId, title: q.title, domain: q.domain, competency: q.competency, result: q.result, steps: rv.steps, text: rv.text });
       }
       return out;
     });
@@ -416,8 +452,8 @@ export class ExamManager {
       if (labs.length < all.length) console.log(`[${stamp()}] ${who.owner}: 主機記憶體只放得下 ${labs.length}/${all.length} 題，從這些題目抽`);
     }
     const K = KINDS[kind];
-    const seen = new Set(K.rotate ? this.history[who.owner]?.seen || [] : []);
-    const picked = drawQuestions(labs, K.count(), Math.random, { quota: K.quota || null, seen });
+    const recent = K.rotate ? this.historyOf(who.owner).slice(0, 2).map((h) => h.questions.map((q) => q.labId)) : [];
+    const picked = drawQuestions(labs, K.count(), Math.random, { quota: K.quota || null, recent });
     if (!picked.length) return { code: 500, error: "題庫是空的，無法出題" };
     const now = Date.now();
     const minutes = this.minutes[kind] ?? KINDS[kind].minutes;
@@ -1019,20 +1055,31 @@ export class ExamManager {
     }
     if (later.length) this.cleaning.add(ex.owner); // 設成考完之前就擋：延後刪除完成前不能開新的一場（base 名稱相同）
     ex.summary = summarize(ex.questions);
+    // 正式版考完（不含放棄）才記：最近 3 場的成績與出題紀錄（出題規則用前 2 場）。
+    // 先記再標成「已考完」：頁面看到考完時，入口頁的歷史成績一定已經有這一場
+    if (KINDS[ex.kind]?.rotate) {
+      try {
+        const rec = {
+          at: Date.now(), // 和 finishedAt 差不到 1 秒
+          startedAt: ex.startedAt,
+          kind: ex.kind,
+          label: KINDS[ex.kind].label,
+          reason: ex.reason || null,
+          summary: ex.summary,
+          questions: ex.questions.map((q) => ({ labId: q.labId, title: q.title, domain: q.domain, competency: q.competency, host: q.host, result: q.result ? { passed: q.result.passed, total: q.result.total, note: q.result.note || null } : null, ...reviewOf(q, q.params) })),
+        };
+        // 舊格式（seen 清單）不沿用；同一場已經記過（記完還沒存好考試狀態就重啟、重批一次）就換掉
+        const old = this.historyOf(ex.owner).filter((h) => h.startedAt !== ex.startedAt);
+        this.history[ex.owner] = { exams: [rec, ...old].slice(0, HISTORY_KEEP) };
+        await this.saveHistory();
+      } catch (err) {
+        console.error(`[${stamp()}] ${ex.owner}: 記錄成績失敗：${err.message}`);
+      }
+    }
     ex.state = "finished";
     ex.finishedAt = Date.now();
     console.log(`[${stamp()}] ${ex.owner}: 模擬考批改完成，${ex.summary.percent}%（${ex.summary.pass ? "及格" : "未及格"}）`);
     await this.save();
-    // 輪流抽題：考完（不含放棄）才記成考過
-    if (KINDS[ex.kind]?.rotate) {
-      try {
-        const all = await this.listLabs();
-        this.history[ex.owner] = { ...this.history[ex.owner], seen: nextSeen(this.history[ex.owner]?.seen || [], ex.questions.map((q) => q.labId), all) };
-        await this.saveHistory();
-      } catch (err) {
-        console.error(`[${stamp()}] ${ex.owner}: 記錄考過的題目失敗：${err.message}`);
-      }
-    }
     if (later.length) {
       try {
         for (const [key, note] of later) {
