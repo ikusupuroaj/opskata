@@ -36,7 +36,13 @@ function render(d) {
   clockSkew = d.now - Date.now();
   const ex = d.exam;
   if ((ex?.state === "active" || ex?.state === "grading") && !pollTimer) pollTimer = setTimeout(poll, 2000);
-  if (!ex) return renderStart();
+  if (!ex || ex.state === "finished") {
+    // 網址帶 #h=開考時間：看歷史成績裡的那一場（沒有進行中的考試時才看得到）
+    const at = Number((location.hash.match(/^#h=(\d+)$/) || [])[1]);
+    const past = at && !ex ? (d.history || []).find((h) => h.startedAt === at) : null;
+    if (past) return renderResult({ ...past, state: "finished", finishedAt: past.at, questions: past.questions.map((q, index) => ({ ...q, index })) }, { past: true });
+    if (!ex) return renderStart();
+  }
   if (ex.state === "active") return renderExam(ex);
   renderResult(ex);
 }
@@ -65,23 +71,24 @@ function renderStart() {
   renderHistory(data.history || []);
 }
 
-// 最近 3 次正式版：每場一個可展開的區塊（總分、各領域、每一題的對答案）
+// 最近 3 次正式版：每場一行（日期、分數、及格），點進去換到那一場的結果頁；旁邊可以刪除
+const when = (t) => new Date(t).toLocaleString("zh-TW", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
 function renderHistory(list) {
   $("history-wrap").hidden = !list.length;
   const ol = $("history-list");
   ol.replaceChildren();
   for (const h of list) {
-    const li = el("li", "exam__hist");
-    const box = el("details", "exam__hist-box");
-    const when = new Date(h.at).toLocaleString("zh-TW", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
     const s = h.summary;
-    box.append(el("summary", "exam__hist-sum", `${when}｜${s.percent} 分｜${s.pass ? "及格" : "未及格"}｜完全答對 ${s.full}／${s.count} 題${h.reason === "時間到" ? "｜時間到自動交卷" : ""}`));
-    box.append(el("p", "exam__result-meta", s.domains.map((d) => `${d.domain} ${d.percent} 分`).join("・")));
+    const li = el("li", `exam__hist${s.pass ? " exam__hist--pass" : ""}`);
+    const a = el("a", "exam__hist-go");
+    a.href = `#h=${h.startedAt}`;
+    a.append(el("span", "exam__hist-when", when(h.at)), el("span", "exam__hist-score", `${s.percent} 分`), el("span", "exam__hist-pass", s.pass ? "及格" : "未及格"), el("span", "exam__hist-meta", `完全答對 ${s.full}／${s.count} 題${h.reason === "時間到" ? "・時間到自動交卷" : ""}`), el("span", "exam__hist-more", "看結果 →"));
     const del = el("button", "btn btn--ghost exam__hist-del");
     del.type = "button";
-    del.append(el("span", "icon icon--trash"), document.createTextNode("刪除這筆成績"));
+    del.setAttribute("aria-label", `刪除 ${when(h.at)} 這一場的成績`);
+    del.append(el("span", "icon icon--trash"), document.createTextNode("刪除"));
     del.addEventListener("click", async () => {
-      if (!confirm(`刪除 ${when} 這一場的成績？刪除後無法復原。\n\n下一場正式版出題會改看剩下的紀錄：「前 2 場都沒出的題目一定出」是以剩下的紀錄來算。`)) return;
+      if (!confirm(`刪除 ${when(h.at)} 這一場的成績？刪除後無法復原。\n\n下一場正式版出題會改看剩下的紀錄：「前 2 場都沒出的題目一定出」是以剩下的紀錄來算。`)) return;
       del.disabled = true;
       const r = await call(`/history?at=${encodeURIComponent(h.startedAt)}`, "DELETE");
       if (!r.ok) {
@@ -89,11 +96,7 @@ function renderHistory(list) {
         alert(r.body.error || "刪除失敗，請稍後再試。");
       }
     });
-    box.append(del);
-    const qs = el("ol", "exam__results");
-    h.questions.forEach((q, i) => qs.append(resultItem({ ...q, index: i })));
-    box.append(qs);
-    li.append(box);
+    li.append(a, del);
     ol.append(li);
   }
 }
@@ -215,11 +218,13 @@ async function go(i) {
 }
 
 // ---------- 成績 ----------
-function renderResult(ex) {
+function renderResult(ex, { past = false } = {}) {
   show("result");
+  window.scrollTo(0, 0);
   $("clock").hidden = true;
   disconnectTerminal("");
-  $("result-kind").textContent = `${ex.label}模擬考${ex.reason === "時間到" ? "（時間到自動交卷）" : ""}`;
+  $("result-kind").textContent = `${past ? `${when(ex.at)}｜` : ""}${ex.label}模擬考${ex.reason === "時間到" ? "（時間到自動交卷）" : ""}`;
+  $("result-back").hidden = !past;
   if (ex.state === "grading") {
     $("result-title").textContent = "批改中…";
     const done = ex.questions.filter((q) => q.final).length;
@@ -244,7 +249,9 @@ function renderResult(ex) {
   const list = $("result-list");
   list.replaceChildren();
   for (const q of ex.questions) list.append(resultItem(q));
-  for (const id of ["result-domains-wrap", "result-list-wrap", "result-again"]) $(id).hidden = false;
+  for (const id of ["result-domains-wrap", "result-list-wrap"]) $(id).hidden = false;
+  $("result-again").hidden = past;
+  $("result-kept").textContent = ex.kind === "full" ? "這一場的成績已保留在「最近 3 次正式版成績」，回到模擬考首頁可以再看或刪除。" : "短版不保留成績：回到模擬考首頁後，這一場的成績就看不到了。";
 }
 
 // 一題的成績列：標題、通過步數、領域、可展開的對答案
@@ -390,8 +397,9 @@ function init() {
     await call("", "DELETE");
   });
   $("btn-again").addEventListener("click", async () => {
-    await call("", "DELETE"); // 清掉上一場的成績，回到開考畫面
+    await call("", "DELETE"); // 關掉這一場的成績頁，回到開考畫面（正式版的成績已記在最近 3 次裡）
   });
+  window.addEventListener("hashchange", () => data && render(data));
   $("btn-reconnect").addEventListener("click", () => connectTerminal());
   setInterval(tick, 1000);
   poll();

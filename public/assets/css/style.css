@@ -291,10 +291,14 @@
   .exam__result-score { font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--c-ink-2); }
   .exam__result-meta { margin-top: 2px; font-size: 12px; color: var(--c-mute); }
   .exam__history { display: flex; flex-direction: column; gap: var(--s-sm); max-width: 880px; list-style: none; padding: 0; }
-  .exam__hist-box { border: 1px solid var(--c-hair); border-radius: var(--r-md); background: var(--c-surface); padding: var(--s-md) var(--s-lg); }
-  .exam__hist-sum { cursor: pointer; font-variant-numeric: tabular-nums; }
-  .exam__hist-del { margin-top: var(--s-sm); }
-  .exam__hist-box .exam__results { margin-top: var(--s-sm); padding: 0; list-style: none; }
+  .exam__hist { display: flex; align-items: center; gap: var(--s-sm); border: 1px solid var(--c-hair); border-radius: var(--r-md); background: var(--c-surface); }
+  .exam__hist-go { flex: 1; display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s-xs) var(--s-md); padding: var(--s-md) var(--s-lg); color: inherit; text-decoration: none; font-variant-numeric: tabular-nums; border-radius: var(--r-md); }
+  .exam__hist-go:hover .exam__hist-more, .exam__hist-go:focus-visible .exam__hist-more { text-decoration: underline; }
+  .exam__hist-score { font-weight: 700; }
+  .exam__hist-meta { color: var(--c-mute); }
+  .exam__hist-more { margin-left: auto; color: var(--c-primary); }
+  .exam__hist-del { margin-right: var(--s-md); flex: none; }
+  .exam__kept { flex-basis: 100%; margin: 0; color: var(--c-mute); }
   .exam__review { margin-top: var(--s-sm); font-size: 13px; }
   .exam__review-sum { cursor: pointer; color: var(--c-ink-2); }
   .exam__review-label { margin-top: var(--s-sm); font-size: 12px; color: var(--c-mute); }
