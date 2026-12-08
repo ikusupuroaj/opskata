@@ -7,6 +7,12 @@ DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$DIR"
 VERSION="$(tr -d '[:space:]' < VERSION)"
 [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "VERSION 格式不對：$VERSION"; exit 1; }
+# 打包前要用 Node.js 檢查題目格式；沒裝時直接說清楚，不要印成「題目格式檢查沒過」（2026-12-08 全新機器實測）
+command -v node >/dev/null || {
+  echo "找不到 Node.js：打包前要用它檢查題目格式（需要 22 版以上）。"
+  echo "Ubuntu 可以用：sudo snap install node --classic --channel=24/stable"
+  exit 1
+}
 node scripts/check-labs.js >/dev/null || { echo "題目格式檢查沒過，先執行 node scripts/check-labs.js"; exit 1; }
 FILES=(server public labs package.json VERSION LICENSE README.md CHANGELOG.md INSTALL.md OPERATIONS.md
        scripts/vm-guard.sh scripts/vm-guard.nft scripts/vm-guard-check.sh scripts/mp-guard.sh scripts/log-rotate.sh scripts/check-labs.js scripts/selftest-lab.js)

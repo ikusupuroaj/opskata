@@ -250,6 +250,12 @@ score_env() { # $1＝要檢查的連接埠
   # 10. Multipass、Node.js（缺了安裝時會補）
   if command -v multipass >/dev/null 2>&1; then item ok "Multipass：已安裝（$(snap list multipass 2>/dev/null | awk 'NR==2{print $2}')）"
   else item ok "Multipass：沒有，安裝時會自動裝（snap）"; fi
+  # 額外網卡要接的網橋（server/labenv.js 的 EXTRA_NETWORK）：Multipass 1.17 背景服務一啟動就自己建好 mpqemubrzone1～3，
+  # opskata 不建立網橋。找不到時只警告不擋安裝：只影響有額外網卡的網路題（2026-12-08 全新機器實測）
+  local xbr; xbr="$(cfg LAB_EXTRA_NETWORK)"; xbr="${xbr:-mpqemubrzone2}"
+  if ! command -v multipass >/dev/null 2>&1; then info "額外網卡網橋 $xbr：Multipass 裝好、啟動後會自動建立；安裝完可再執行 sudo opskata score 確認"
+  elif ip link show "$xbr" >/dev/null 2>&1; then item ok "額外網卡網橋 $xbr：有（網路題的額外網卡接在這裡）"
+  else item warn "額外網卡網橋 $xbr：找不到。有額外網卡的網路題（IP 設定、bonding、路由）會建不起來；用 ip -br link | grep mpqemubr 看實際名稱，改了 LAB_EXTRA_NETWORK 就要對得上"; fi
   if find_node >/dev/null; then item ok "Node.js：$("$(find_node)" -v)"; else item ok "Node.js：沒有 ${NODE_MIN_MAJOR} 版以上，安裝時會自動裝 24 版（snap）"; fi
   # 11. 防火牆
   if command -v nft >/dev/null 2>&1; then item ok "防火牆指令 nft：有"; else item ok "防火牆指令 nft：沒有，安裝時自動補裝（不會啟用 nftables 服務）"; fi

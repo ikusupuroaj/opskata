@@ -23,7 +23,7 @@
 |---|---|---|
 | `vms[].image` | `"24.04"` 或 `"fedora"` | Fedora 45，SELinux enforcing，登入帳號同樣是 `ubuntu`。cloud-init 寫的 `hostname` 會生效（後端自動補 `prefer_fqdn_over_hostname: false`） |
 | `vms[].disks` | `["1G","1G"]`（1～4 顆，每顆 100M～4G） | 練習機裡用檔案模擬磁碟，開機自動接成 `/dev/loop10`、`/dev/loop11`…；LVM、fstab 重開機後仍在。練習機硬碟會自動加大同樣的量 |
-| `vms[].nics` | `2`（1～3） | 多幾張不設 IP 的網卡（`ens4`、`ens5`…），接到 `LAB_EXTRA_NETWORK`（預設 `mpqemubrzone2`，安裝前檢查會確認） |
+| `vms[].nics` | `2`（1～3） | 多幾張不設 IP 的網卡（`ens4`、`ens5`…），接到 `LAB_EXTRA_NETWORK`（預設 `mpqemubrzone2`；Multipass 1.17 啟動時自動建立 `mpqemubrzone1～3`，opskata 不建網橋。環境評分會檢查這個網橋在不在，找不到只警告、不擋安裝） |
 | `warmup` | `true` | 暖身題：不寫 `competencyId`，入口頁放在最上方的暖身卡片，不算進「已完成 X／Y 題」 |
 | `steps[].afterReboot` | `true` | 按「驗證」時：先檢查一次 → 重開所有練習機（約 10 秒）→ 再檢查一次；這一步取重開機後的結果，其他步驟取重開機前的結果 |
 | 多台主機 | `vms` 放 2 台以上，`terminal: "base"` | 建立後自動在各台 `/etc/hosts` 寫入彼此名稱，base 產生 ssh 金鑰放到其他各台並記下指紋，學員在 base 直接 `ssh node01` |

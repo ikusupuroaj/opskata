@@ -203,6 +203,12 @@ sudo ./opskata install --port 8080 --expose 10.0.0.0/8,192.168.0.0/16 --yes
 **安裝時顯示「沒有權限使用 Multipass」**
 背景服務用執行安裝的一般帳號身分跑，這個帳號要在 sudo 群組。執行 `groups` 確認有 `sudo`；剛加入群組的話，要登出再登入。
 
+**主機是 LXD 虛擬機，安裝停在第 1 步「Multipass 沒有回應」**
+用 `lxc exec` 進虛擬機執行安裝時，Multipass 會拒絕（訊息含 `lxd-agent.service is not a snap cgroup`）。改用 ssh 登入那台虛擬機再執行 `sudo ./opskata`。
+
+**環境評分顯示「額外網卡網橋：找不到」**
+只影響有額外網卡的網路題（IP 設定、bonding、路由），其他題目照常可用。Multipass 啟動後會自己建立 `mpqemubrzone1`～`mpqemubrzone3`；執行 `ip -br link | grep mpqemubr` 看實際名稱。如果改過設定 `LAB_EXTRA_NETWORK`，名稱要對得上。
+
 **按「建立練習環境」後顯示記憶體不足**
 主機記憶體不夠開這一題。先在網頁上結束其他練習；還是不夠，就要加大主機記憶體（多台主機的題目建議 8 GB）。
 

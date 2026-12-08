@@ -110,7 +110,7 @@ sudo ./opskata install --port 8080 --expose 192.168.1.0/24 --yes
 
 ## 開發
 
-零 npm 相依，Node.js 22 以上即可：
+零 npm 相依，Node.js 22 以上即可（從原始碼打包安裝檔也需要 Node.js，用來檢查題目格式）：
 
 ```bash
 npm test                          # 單元測試＋題目格式檢查
