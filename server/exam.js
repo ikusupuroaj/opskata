@@ -1,15 +1,21 @@
 // 模擬考：依 LFCS 領域權重抽題、嚴格計時（不暫停）、邊考邊開練習機、交卷或時間到統一批改。
 // 規則：
 //   1. 只在個人模式（OPSKATA_MODE 不是 shared）開放：同一個人要同時開好幾台練習機。
-//   2. 正式版 17～20 題 120 分鐘；短版 6 題 40 分鐘。每題都用隨機數字建立（每次考的數字不同）。
+//   2. 正式版固定 21 題 120 分鐘，各領域固定題數（FULL_QUOTA），而且輪流抽：優先抽這個人還沒考過的題目，
+//      同一領域全部考過一輪再從頭（紀錄在 exams-history.json；兩場剛好考完 35 題）。短版 6 題 40 分鐘、照權重隨機抽。
+//      每題都用隨機數字建立（每次考的數字不同）。
 //   3. 和實考一樣有一台共用的起點主機 base：整場只有一個終端機，連在 base 上；考生用 ssh 連到題目指定的主機作答、
 //      做完 exit 回來。各題的主機改名為 q<題號>-<原名>（例如 q05-node01），題目文字跟著換；原本的名稱在題目內仍可用。
-//   4. 題目的練習機邊考邊開：到哪一題就建哪一題，建好後預先建下一題。主機記憶體不夠時：
-//      先刪「預先建好但還沒看過」的題目（沒損失，之後再建）；還不夠就把最久沒回去、還開著的題目先批改、再刪除，
-//      那一題的成績就此定案、不能再改。base 不會被騰掉。
+//   4. 題目的練習機邊考邊開：到哪一題就建哪一題，建好後預先建下一題；換題時，還沒開好、也不是新的「下一題」的建立
+//      直接取消（不讓用不到的題目佔住 Multipass）。主機記憶體不夠時：先刪「預先建好但還沒看過」的題目（沒損失，
+//      之後再建）；還不夠就把最久沒回去、還開著的題目先批改一次（暫定分數）再「關機保留」——作答內容都在，
+//      回到那一題時開回來（約 30 秒）、暫定分數作廢。一定等關機完成、記憶體放出來才建新的。只有主機硬碟快不夠時，
+//      才退回舊做法：批改定案後刪除（不能再改）。base 不會被騰掉。
 //   5. 考試中這些練習機不套用「離開頁面自動刪除」「連續開機上限」「關機後自動刪除」；在終端機打字算所有考題都有在用。
 //      閒置關機仍會發生（例如整場沒打字），回到那一題或查詢狀態時自動開回來。
 //   6. 時間到自動交卷。批改：每題的分數＝通過步驟數／總步驟數；總分＝各題平均，67% 及格。沒看過的題目 0 分。
+//      交卷時還在建立的題目直接取消、記 0 分（考生還沒辦法作答），不等它建完；關機保留、沒再回去的題目用暫定分數，
+//      不用開機。
 //   7. 考試狀態存在 exams.json（後端重啟後接著考、計時照走）。每人只留最近一次考試。
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -20,10 +26,15 @@ import { examAlias, vmHostnames, renameHosts, examRenameScript, examBaseHostsScr
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const DOMAIN_WEIGHTS = { 維運部署: 25, 網路: 25, 儲存: 20, 基本指令: 20, 使用者與群組: 10 };
+// 正式版各領域固定題數（2026-12-08 使用者定）：照權重算 21 題時多出來那題會給維運或網路，使用者與群組只有 2 題、
+// 5 題要考 3 場才輪完；寫死 3 題讓兩場剛好考完 35 題
+export const FULL_QUOTA = { 維運部署: 5, 網路: 5, 儲存: 4, 基本指令: 4, 使用者與群組: 3 };
 export const KINDS = {
-  full: { label: "正式版", minutes: 120, count: () => 17 + Math.floor(Math.random() * 4) },
+  full: { label: "正式版", minutes: 120, count: () => 21, quota: FULL_QUOTA, rotate: true },
   short: { label: "短版", minutes: 40, count: () => 6 },
 };
+// 關機保留的機器硬碟照佔，之後的題目還要建（每題最多約 5～10 GB）：可用硬碟扣掉保留量後不到這麼多，就退回「批改定案後刪除」
+const PARK_DISK_MB = 20480;
 export const PASS_PERCENT = 67;
 const BASE_MB = 512; // base 的記憶體（見 baseLab）
 let TICK_MS = 5000; // 多久檢查一次要不要暫停計時
@@ -45,16 +56,20 @@ const shuffle = (a, rng = Math.random) => {
 };
 
 /**
- * 依領域權重分配題數（最大餘數法），每個有題目的領域至少 1 題，不超過該領域現有題數；再各領域隨機抽題、打亂順序。
+ * 分配各領域題數再各領域抽題、打亂順序。有 quota 時照固定題數（不超過該領域現有題數，不夠的由權重大的領域補）；
+ * 沒有時依領域權重分配（最大餘數法），每個有題目的領域至少 1 題。
+ * seen：考過的題目代號，同一領域裡先抽沒考過的，不夠才抽考過的。
  * @param {{id:string, domain:string}[]} labs  可出題的題目（不含暖身）
  */
-export function drawQuestions(labs, n, rng = Math.random) {
+export function drawQuestions(labs, n, rng = Math.random, { quota = null, seen = new Set() } = {}) {
   const byDomain = {};
   for (const l of labs) if (DOMAIN_WEIGHTS[l.domain]) (byDomain[l.domain] ||= []).push(l);
   const domains = Object.keys(byDomain);
   const total = Math.min(n, labs.filter((l) => byDomain[l.domain]).length);
   const wsum = domains.reduce((a, d) => a + DOMAIN_WEIGHTS[d], 0);
-  const alloc = Object.fromEntries(domains.map((d) => [d, Math.min(byDomain[d].length, Math.max(1, Math.floor((total * DOMAIN_WEIGHTS[d]) / wsum)))]));
+  const alloc = quota
+    ? Object.fromEntries(domains.map((d) => [d, Math.min(byDomain[d].length, quota[d] ?? 0)]))
+    : Object.fromEntries(domains.map((d) => [d, Math.min(byDomain[d].length, Math.max(1, Math.floor((total * DOMAIN_WEIGHTS[d]) / wsum)))]));
   // 補到 total：照「應得題數的小數部分」大的先補；某領域題目用完就跳過
   const frac = (d) => (total * DOMAIN_WEIGHTS[d]) / wsum - alloc[d];
   let sum = Object.values(alloc).reduce((a, b) => a + b, 0);
@@ -70,8 +85,26 @@ export function drawQuestions(labs, n, rng = Math.random) {
     alloc[d]--;
     sum--;
   }
-  const picked = domains.flatMap((d) => shuffle([...byDomain[d]], rng).slice(0, alloc[d]));
+  const picked = domains.flatMap((d) => {
+    const fresh = shuffle(byDomain[d].filter((l) => !seen.has(l.id)), rng);
+    const old = shuffle(byDomain[d].filter((l) => seen.has(l.id)), rng);
+    return [...fresh, ...old].slice(0, alloc[d]);
+  });
   return shuffle(picked, rng);
+}
+
+/**
+ * 輪流抽題的紀錄：把這一場的題目記成考過；某個領域全部考過一輪就從頭開始，
+ * 新一輪只先記這一場考到的（下一場先抽這一場沒考到的）。回傳新的考過清單。
+ */
+export function nextSeen(seenIds, examIds, allLabs) {
+  const seen = new Set([...seenIds, ...examIds]);
+  const mine = new Set(examIds);
+  const byDomain = {};
+  for (const l of allLabs) (byDomain[l.domain] ||= []).push(l.id);
+  for (const ids of Object.values(byDomain))
+    if (ids.every((id) => seen.has(id))) for (const id of ids) if (!mine.has(id)) seen.delete(id);
+  return [...seen];
 }
 
 
@@ -96,6 +129,8 @@ export class ExamManager {
     this.cleaning = new Set(); // 放棄後還在刪練習機的人：刪完前不能開新的一場（同一題的練習機名稱相同）
     this.sockets = new Map(); // owner -> 考試終端機連線：交卷、放棄時一律切斷
     this._saveChain = Promise.resolve();
+    this.historyFile = file.replace(/\.json$/, "") + "-history.json"; // 輪流抽題：每人考過哪些題目 { owner: { seen: [] } }
+    this.history = {};
     // 考試中的練習機不套用「離開頁面自動刪除」等自動規則（見 lifecycle.js 的 keep）
     mgr.keep = (key) => this.pinned(key);
     // Multipass 恢復後：每場進行中的考試重新同步（開回機器、重接 base）
@@ -172,6 +207,11 @@ export class ExamManager {
 
   // ---------- 存檔 ----------
   async load() {
+    try {
+      this.history = JSON.parse(await fs.readFile(this.historyFile, "utf8")) || {};
+    } catch (err) {
+      if (err.code !== "ENOENT") console.error(`[${stamp()}] 讀不懂模擬考出題紀錄（${err.message}），輪流抽題從頭開始`);
+    }
     let data = {};
     try {
       data = JSON.parse(await fs.readFile(this.file, "utf8"));
@@ -204,6 +244,18 @@ export class ExamManager {
     };
     const p = this._saveChain.then(run, run);
     this._saveChain = p.catch((err) => console.error(`[${stamp()}] 模擬考存檔失敗：${err.message}`));
+    return p;
+  }
+  // 一個接一個存（兩場同時考完不會寫到同一個暫存檔）
+  saveHistory() {
+    const run = async () => {
+      await fs.mkdir(path.dirname(this.historyFile), { recursive: true });
+      const tmp = `${this.historyFile}.tmp-${process.pid}`;
+      await fs.writeFile(tmp, JSON.stringify(this.history, null, 2));
+      await fs.rename(tmp, this.historyFile);
+    };
+    const p = (this._historyChain || Promise.resolve()).then(run, run);
+    this._historyChain = p.catch(() => {});
     return p;
   }
   stop() {
@@ -290,7 +342,8 @@ export class ExamManager {
     const questions = ex.questions.map((q, i) => {
       const live = this.mgr.liveOf(q.key);
       const s = this.mgr.sessions[q.key];
-      const params = live.pending?.params || s?.params || null;
+      // 交卷後一律用考試那一場記下來的數字（機器已刪；同一題之後開的練習機數字不同）
+      const params = (done && q.params) || live.pending?.params || s?.params || q.params || null;
       const out = {
         index: i,
         host: q.host,
@@ -299,12 +352,19 @@ export class ExamManager {
         text: params ? renameHosts(renderText(q.text, params), q.hostMap) : null,
         visited: !!q.visitedAt,
         final: !!q.final,
+        parked: !!q.parked, // 記憶體不夠時關機保留：回到這一題會自動開機（約 30 秒）
         env: q.final ? null : { ...this.#envOf(q.key), attached: !!q.attached, queue: this.mgr.queueInfo(q.key) },
         problem: q.problem || null,
         notice: q.notice || null, // 例如「練習機意外消失，已補回，請重做」
         pending: ex.state === "grading" && !!q.pendingGrade, // 批改時進不去練習機：稍後自動重批，不判 0 分
       };
-      if (done) Object.assign(out, { labId: q.labId, title: q.title, domain: q.domain, competency: q.competency, result: q.result });
+      if (done) {
+        // 對答案：每一步的說明（填好這一場的數字、換成考試主機名稱）＋批改結果（沒作答的題目沒有結果，只列步驟）
+        const fill = (t) => renameHosts(params ? renderText(t, params) : String(t).replace(/\{\{\s*\w+\s*\}\}/g, "…"), q.hostMap);
+        const steps = (q.stepDefs || []).map((st) => ({ id: st.id, title: fill(st.title), pass: q.result?.results?.[st.id]?.pass ?? null, msg: q.result?.results?.[st.id]?.message != null ? renameHosts(String(q.result.results[st.id].message), q.hostMap) : null }));
+        Object.assign(out, { labId: q.labId, title: q.title, domain: q.domain, competency: q.competency, result: q.result, steps });
+        if (!params) out.text = null;
+      }
       return out;
     });
     const benv = this.#envOf(ex.baseKey);
@@ -355,7 +415,9 @@ export class ExamManager {
       }
       if (labs.length < all.length) console.log(`[${stamp()}] ${who.owner}: 主機記憶體只放得下 ${labs.length}/${all.length} 題，從這些題目抽`);
     }
-    const picked = drawQuestions(labs, KINDS[kind].count());
+    const K = KINDS[kind];
+    const seen = new Set(K.rotate ? this.history[who.owner]?.seen || [] : []);
+    const picked = drawQuestions(labs, K.count(), Math.random, { quota: K.quota || null, seen });
     if (!picked.length) return { code: 500, error: "題庫是空的，無法出題" };
     const now = Date.now();
     const minutes = this.minutes[kind] ?? KINDS[kind].minutes;
@@ -376,6 +438,7 @@ export class ExamManager {
         vms: lab.vms.map((v) => ({ name: v.name, alias: hostMap[hn[v.name]] })),
         text: lab.task?.text || lab.scenario,
         steps: lab.steps.length,
+        stepDefs: lab.steps.map((st) => ({ id: st.id, title: st.title })), // 成績頁逐步對答案用（標題的數字交卷後再填）
         built: false,
         attached: false,
         visitedAt: null,
@@ -401,6 +464,23 @@ export class ExamManager {
     if (ex.current !== index && prev && !prev.lost) prev.notice = null; // 看過了、換題就收起「已補回」提示
     ex.current = index;
     ex.questions[index].visitedAt = Date.now();
+    // 還在建、也還沒開好過的題目，如果不是這一題、也不是這一題的下一題：取消（考生用不到，別讓它佔住 Multipass 與記憶體）
+    const next = ex.questions.findIndex((q, j) => j > index && !q.final);
+    ex.questions.forEach((q, j) => {
+      if (j === index || j === next) {
+        // 之前登記取消、但還沒生效（又回到這一題）：撤回，讓它照常建完
+        if (this.mgr.uncancel?.(q.key)) {
+          q.built = true;
+          console.log(`[${stamp()}] ${ex.owner}: 回到第 ${j + 1} 題，撤回取消建立`);
+        }
+        return;
+      }
+      if (q.final || q.readyOnce) return;
+      if (this.mgr.cancelBuild?.(q.key)) {
+        q.built = false;
+        console.log(`[${stamp()}] ${ex.owner}: 換到第 ${index + 1} 題，取消還在建立的第 ${j + 1} 題`);
+      }
+    });
     this.save().catch(() => {});
     this.#sync(ex);
     return { ok: true };
@@ -436,6 +516,9 @@ export class ExamManager {
     clearTimeout(this.timers.get(owner));
     this.timers.delete(owner);
     this.#cut(owner); // 交卷後不能再改：開著的終端機一律切斷
+    // 還在建立的（考生還沒辦法作答）：取消，不等它建完；base 也用不到了
+    for (const q of ex.questions) if (!q.final && !q.readyOnce) this.mgr.cancelBuild?.(q.key);
+    this.mgr.cancelBuild?.(ex.baseKey);
     console.log(`[${stamp()}] ${owner}: 模擬考${reason}，開始批改`);
     this.save().catch(() => {});
     this.#job(ex, () => this.#finish(ex, reason));
@@ -454,6 +537,8 @@ export class ExamManager {
     if (wasRunning) {
       this.#cut(owner);
       this.cleaning.add(owner);
+      // 還在建立的直接取消，不等它建完再刪（2026-12-08 實考：等建立中的下一題卡了 2 分多鐘）
+      for (const key of [...ex.questions.map((q) => q.key), ex.baseKey]) this.mgr.cancelBuild?.(key);
       console.log(`[${stamp()}] ${owner}: 放棄模擬考，刪除練習機`);
       // 進行中的批改看到考試已移除會停下來；建立中的練習機等它建好再刪
       this.#job(ex, async () => {
@@ -628,6 +713,7 @@ export class ExamManager {
     if (!(await this.#baseReady(ex))) return;
     if ((await this.mgr.refresh(q.key)) !== "ready") return;
     q.readyOnce = true; // 開好過：之後不見了才算「意外消失」（建到一半失敗不算）
+    q.params = this.mgr.sessions[q.key]?.params || q.params || null; // 交卷後機器刪了，成績頁還要用這組數字顯示題目
     const lab = await this.loadLab(q.labId, this.#who(ex));
     const hosts = [];
     for (const v of lab.vms) {
@@ -653,6 +739,8 @@ export class ExamManager {
       return;
     }
     q.attached = true;
+    q.prov = null; // 接上 base（考生可以作答）：之前的暫定分數一律作廢
+    q.parked = false;
     q.problem = null;
     q.lost = false;
     q.waitRoom = false;
@@ -687,9 +775,17 @@ export class ExamManager {
     if (this.mgr.sessions[q.key]) {
       const st = await this.mgr.refresh(q.key);
       if (st === "stopped") {
-        await this.#wake(ex, i); // 閒置被關機了：開回來（位址可能變，要重新接上 base）
+        // 閒置被關機、或記憶體不夠時被關機保留：開回來（位址可能變，要重新接上 base）。開機也要記憶體，不夠先騰別題
+        if (!(await this.#roomFor(ex, i, lab))) return;
+        await this.#wake(ex, i);
         q.attached = false;
-        q.problem = this.mgr.sessions[q.key]?.stoppedAt !== null ? "這一題的練習機開不回來，請按「重建這一題」（會換一組數字從頭做）" : null;
+        const up = this.mgr.sessions[q.key]?.stoppedAt === null;
+        if (up) {
+          q.prov = null; // 開回來考生就可能再改：暫定分數作廢，交卷時重批
+          q.parked = false;
+          q.waitRoom = false;
+        }
+        q.problem = up ? null : "這一題的練習機開不回來，請按「重建這一題」（會換一組數字從頭做）";
       }
       return;
     }
@@ -736,7 +832,7 @@ export class ExamManager {
       if (victim === null) {
         // 沒有可騰出的：如果有別題（或 base）正在建立，等它建好再試；否則就是主機真的不夠
         const building = [ex.baseKey, ...ex.questions.map((x) => x.key)].find((k) => k !== lab.key && (this.mgr.busy.has(k) || this.mgr.reserved.has(k)));
-        if (building && (await this.#waitIdle(building))) continue;
+        if (building && (await this.#waitIdle(building, 15 * 60000, () => !this.#alive(ex)))) continue; // 交卷、放棄就不等
         setProblem(r.error || (r.reason === "bridge" ? "練習網段被其他練習佔用，暫時無法建立這一題" : "主機記憶體不夠，無法建立這一題"));
         await this.save();
         return false;
@@ -757,7 +853,37 @@ export class ExamManager {
     return cands[0].j;
   }
 
-  // 騰出一題：沒看過的直接刪（之後再建）；看過的先批改、成績定案再刪
+  // 把關機的第 i 題開回來之前：記憶體要夠（開機一樣要佔分配量），不夠就照騰空間的順序關掉別題。
+  // 回傳 false＝騰不出來（目前這一題就標「等記憶體」並暫停計時，定期重試）
+  async #roomFor(ex, i, lab) {
+    const q = ex.questions[i];
+    const need = lab.vms.reduce((a, v) => a + sizeMb(v.memory), 0);
+    for (let t = 0; t <= ex.questions.length; t++) {
+      const head = await this.mgr.memHeadroom?.().catch(() => null);
+      if (head === null || head === undefined || head - this.mgr.heldMemMb() - need >= this.mgr.policy.memReserveMb) return true;
+      // 先取消還在建、沒人看過的預建題（它的預留量也算在裡面），再考慮關掉看過的題目
+      const pre = ex.questions.findIndex((x, k) => k !== i && !x.visitedAt && this.mgr.reserved.has(x.key));
+      if (pre >= 0 && this.mgr.cancelBuild?.(ex.questions[pre].key)) {
+        ex.questions[pre].built = false;
+        await this.#waitIdle(ex.questions[pre].key, 5 * 60000, () => !this.#alive(ex));
+        continue;
+      }
+      const v = this.#victim(ex, i, false);
+      if (v === null) break;
+      await this.#release(ex, v);
+    }
+    q.problem = "主機記憶體不夠，等其他程式釋出記憶體後自動開回這一題";
+    if (i === ex.current) q.waitRoom = true;
+    return false;
+  }
+
+  async #diskTight() {
+    const disk = await this.driver.hostDiskAvailableMb?.().catch(() => null);
+    return disk !== null && disk !== undefined && disk - (this.mgr.policy.diskReserveMb ?? 0) < PARK_DISK_MB;
+  }
+
+  // 騰出一題：沒看過的直接刪（之後再建）；看過的先批改出暫定分數、再關機保留（作答內容都在，回來時開機）。
+  // 等關機完成才回去（呼叫端接著建新的，記憶體要真的放出來）。硬碟快不夠時才退回「批改定案後刪除」
   async #release(ex, j) {
     const q = ex.questions[j];
     await this.#forget(ex, q);
@@ -767,7 +893,21 @@ export class ExamManager {
       q.built = false;
       return;
     }
-    console.log(`[${stamp()}] ${ex.owner}: 模擬考記憶體不夠，第 ${j + 1} 題先批改定案再刪除`);
+    if (!(await this.#diskTight())) {
+      console.log(`[${stamp()}] ${ex.owner}: 模擬考記憶體不夠，第 ${j + 1} 題先批改（暫定）再關機保留`);
+      await this.#grade(ex, j, { provisional: true });
+      await this.mgr.halt(q.key, "模擬考：主機記憶體不夠，這一題先關機保留（作答內容都在，回到這一題時自動開機）").catch((err) => console.error(`[${stamp()}] ${q.key}: 關機保留失敗：${err.message}`));
+      if (this.mgr.sessions[q.key]?.stoppedAt === null) {
+        q.prov = null; // 沒關成、機器還開著：考生之後還會改，暫定分數不能用
+        q.gradeHold = Date.now() + 2 * 60000; // 關不掉（正在處理別的動作）：兩分鐘內不再選它
+        console.error(`[${stamp()}] ${ex.owner}: 第 ${j + 1} 題關機保留失敗，先不動它`);
+        return;
+      }
+      q.parked = true;
+      await this.save();
+      return;
+    }
+    console.log(`[${stamp()}] ${ex.owner}: 模擬考記憶體不夠、主機硬碟也快不夠，第 ${j + 1} 題先批改定案再刪除`);
     await this.#grade(ex, j);
     if (!q.final) {
       q.gradeHold = Date.now() + 2 * 60000; // 批改進不去：先不刪、兩分鐘內不再選它
@@ -791,33 +931,48 @@ export class ExamManager {
     await this.mgr.start(q.key);
   }
 
-  async #waitIdle(key, timeoutMs = 15 * 60000) {
+  async #waitIdle(key, timeoutMs = 15 * 60000, stop = null) {
     const end = Date.now() + timeoutMs;
     while (Date.now() < end) {
       if (!this.mgr.busy.has(key) && !this.mgr.reserved.has(key)) return true;
+      if (stop?.()) return false;
       await new Promise((r) => setTimeout(r, 300));
     }
     return false;
   }
 
-  // 批改一題並定案。練習機關機了先開機；批改失敗記 0 分並註明
-  async #grade(ex, j, { last = false } = {}) {
+  // 批改一題並定案。練習機關機了：有暫定分數（關機保留後沒再回去，內容沒變）就直接用，沒有才開機批改；批改失敗記 0 分並註明。
+  // provisional：關機保留前的暫定批改——只把結果存成 q.prov，不定案（考生之後還能回來改）
+  async #grade(ex, j, { last = false, provisional = false } = {}) {
     const q = ex.questions[j];
     if (q.final) return;
     if (this.mgr.service?.().down) await this.driver.waitService?.(3 * 60000);
+    q.params = this.mgr.sessions[q.key]?.params || q.params || null;
+    if (provisional) {
+      const out = (await this.mgr.refresh(q.key)) === "ready" ? await this.verify(await this.loadLab(q.labId, this.#who(ex))) : null;
+      q.prov = out ? { passed: out.passed, total: out.total, results: out.results, at: out.at } : null; // 進不去：交卷時開機再批
+      return;
+    }
     let out = null;
     let note = null;
     if (!q.visitedAt) {
       // 沒看過的題目（只是預先建好）不批改：未動過的練習機可能剛好通過某些步驟，不能給分
       note = "沒有作答";
+    } else if (!q.readyOnce) {
+      // 從來沒開好（交卷時還在建立、或建立失敗）：考生沒辦法作答，不等它
+      note = "練習機還沒開好，沒有作答";
     } else if (this.mgr.sessions[q.key]) {
       await this.#waitIdle(q.key);
       let st = await this.mgr.refresh(q.key);
-      if (st === "stopped") {
-        await this.#wake(ex, j);
-        st = await this.mgr.refresh(q.key);
+      if (st === "stopped" && q.prov) {
+        out = q.prov; // 關機保留後沒再開過：內容沒變，暫定分數就是最後分數
+      } else {
+        if (st === "stopped") {
+          await this.#wake(ex, j);
+          st = await this.mgr.refresh(q.key);
+        }
+        if (st === "ready") out = await this.verify(await this.loadLab(q.labId, this.#who(ex)));
       }
-      if (st === "ready") out = await this.verify(await this.loadLab(q.labId, this.#who(ex)));
       if (!out && !last) {
         // 進不去練習機（服務中斷、練習機太慢）：不是考生答錯，標成待批改，稍後重批
         q.pendingGrade = { since: q.pendingGrade?.since || Date.now(), tries: (q.pendingGrade?.tries || 0) + 1 };
@@ -830,22 +985,28 @@ export class ExamManager {
     }
     q.result = out ? { passed: out.passed, total: out.total, results: out.results, at: out.at } : { passed: 0, total: q.steps, results: null, note };
     q.final = true;
+    delete q.prov;
     delete q.pendingGrade;
   }
 
   async #finish(ex, reason) {
-    // 改完一題就刪那一題：批改要把關機的題目開回來，不能讓改完的機器一直佔著記憶體與練習網段
+    // 改完一題就刪那一題：批改要把關機的題目開回來，不能讓改完的機器一直佔著記憶體與練習網段。
+    // 還在處理中的（交卷時取消建立、正在收尾）不等它：成績先出來，最後再刪
+    const later = [];
     const drop = async (key, note) => {
       if (!this.#held(key)) return;
-      await this.#waitIdle(key);
+      if (this.mgr.busy.has(key) || this.mgr.reserved.has(key)) return later.push([key, note]);
       await this.mgr.destroy(key, note).catch(() => {});
     };
     await drop(ex.baseKey, `模擬考${reason}，刪除 base`); // 批改不需要 base
+    // 開著的先改（改完就刪、放出記憶體），關機的放最後：沒有暫定分數的要開機批改，需要記憶體
+    const parkedLast = (j) => (this.mgr.sessions[ex.questions[j].key]?.stoppedAt ? 1 : 0);
+    const order = ex.questions.map((_, j) => j).sort((a, b) => parkedLast(a) - parkedLast(b) || a - b);
     // 先全部改一輪；進不去的（待批改）稍後重試，最多等 GRADE_RETRY_MS，最後一次還不行才以 0 分計
     const end = Date.now() + GRADE_RETRY_MS;
     for (let round = 0; ; round++) {
       const last = Date.now() >= end && !this.mgr.service?.().down; // 服務中斷期間不算進等待上限
-      for (let j = 0; j < ex.questions.length; j++) {
+      for (const j of order) {
         if (this.exams.get(ex.owner) !== ex) return; // 批改途中按了放棄：交給放棄流程刪機
         if (ex.questions[j].final) continue;
         await this.#grade(ex, j, { last });
@@ -856,11 +1017,32 @@ export class ExamManager {
       console.log(`[${stamp()}] ${ex.owner}: 有題目待批改（進不去練習機），${Math.round(GRADE_WAIT_MS / 1000)} 秒後重試`);
       await new Promise((r) => setTimeout(r, GRADE_WAIT_MS));
     }
+    if (later.length) this.cleaning.add(ex.owner); // 設成考完之前就擋：延後刪除完成前不能開新的一場（base 名稱相同）
     ex.summary = summarize(ex.questions);
     ex.state = "finished";
     ex.finishedAt = Date.now();
     console.log(`[${stamp()}] ${ex.owner}: 模擬考批改完成，${ex.summary.percent}%（${ex.summary.pass ? "及格" : "未及格"}）`);
     await this.save();
+    // 輪流抽題：考完（不含放棄）才記成考過
+    if (KINDS[ex.kind]?.rotate) {
+      try {
+        const all = await this.listLabs();
+        this.history[ex.owner] = { ...this.history[ex.owner], seen: nextSeen(this.history[ex.owner]?.seen || [], ex.questions.map((q) => q.labId), all) };
+        await this.saveHistory();
+      } catch (err) {
+        console.error(`[${stamp()}] ${ex.owner}: 記錄考過的題目失敗：${err.message}`);
+      }
+    }
+    if (later.length) {
+      try {
+        for (const [key, note] of later) {
+          await this.#waitIdle(key);
+          await this.mgr.destroy(key, note).catch(() => {});
+        }
+      } finally {
+        this.cleaning.delete(ex.owner);
+      }
+    }
   }
 }
 

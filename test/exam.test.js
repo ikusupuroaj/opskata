@@ -9,7 +9,8 @@ import fs from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { createApp, ownerOfToken, SECURITY } from "../server/app.js";
-import { drawQuestions, summarize, DOMAIN_WEIGHTS, _timing } from "../server/exam.js";
+import { drawQuestions, nextSeen, summarize, DOMAIN_WEIGHTS, FULL_QUOTA, KINDS, _timing } from "../server/exam.js";
+import { examRenameScript } from "../server/labenv.js";
 _timing({ TICK_MS: 50, RETRY_MS: 50, GRADE_WAIT_MS: 20, GRADE_RETRY_MS: 200 }); // 待批改、暫停的重試縮短
 import { makeFakeDriver } from "./fake-driver.js";
 import { waitFor } from "./helpers.js";
@@ -79,6 +80,43 @@ test("抽題：題數對、不重複、每個領域至少 1 題，權重大的�
   assert.equal(q.filter((x) => x.domain === "使用者與群組").length, 1);
 });
 
+test("正式版：固定 21 題、各領域固定題數，輪流抽題兩場考完整個題庫", () => {
+  // 和真題庫一樣的各領域題數
+  const sizes = { 維運部署: 9, 網路: 8, 儲存: 7, 基本指令: 6, 使用者與群組: 5 };
+  const labs = Object.entries(sizes).flatMap(([d, n]) => Array.from({ length: n }, (_, i) => ({ id: `${d}-${i}`, domain: d })));
+  assert.equal(KINDS.full.count(), 21);
+  for (let round = 0; round < 20; round++) {
+    let seen = [];
+    const covered = new Set();
+    for (const exam of [1, 2]) {
+      const q = drawQuestions(labs, 21, Math.random, { quota: FULL_QUOTA, seen: new Set(seen) });
+      assert.equal(q.length, 21);
+      assert.equal(new Set(q.map((x) => x.id)).size, 21);
+      for (const [d, n] of Object.entries(FULL_QUOTA)) assert.equal(q.filter((x) => x.domain === d).length, n, `${d} ${n} 題`);
+      for (const x of q) covered.add(x.id);
+      seen = nextSeen(seen, q.map((x) => x.id), labs);
+      if (exam === 1) assert.equal(seen.length, 21);
+    }
+    assert.equal(covered.size, 35, "兩場考完全部 35 題");
+    // 全部考過一輪：從頭開始，只留第二場考的，第三場先抽第二場沒考到的
+    assert.ok(seen.length <= 21);
+    const third = drawQuestions(labs, 21, Math.random, { quota: FULL_QUOTA, seen: new Set(seen) });
+    const fresh = labs.filter((l) => !seen.includes(l.id));
+    for (const d of Object.keys(sizes)) {
+      const avail = fresh.filter((l) => l.domain === d).length;
+      assert.equal(third.filter((x) => x.domain === d && !seen.includes(x.id)).length, Math.min(avail, FULL_QUOTA[d]), `${d} 先抽沒考過的`);
+    }
+  }
+});
+
+test("考題主機的登入訊息換成考試版：不留練習模式的說明，告知回來要等開機", () => {
+  const sc = examRenameScript("q05-node01", [{ ip: "10.0.0.5", alias: "q05-node01" }], "ssh-ed25519 AAAA test");
+  assert.match(sc, /cat > \/etc\/motd/);
+  assert.match(sc, /模擬考：q05-node01/);
+  assert.match(sc, /約 30 秒開機/);
+  assert.doesNotMatch(sc, /按「驗證」|步驟與提示/);
+});
+
 test("總分：各題平均，沒作答 0 分，67% 及格", () => {
   const qs = [
     { domain: "網路", result: { passed: 3, total: 3 } },
@@ -104,7 +142,7 @@ test("共用模式不開放模擬考", async () => {
   }
 });
 
-test("邊考邊開：記憶體只夠 2 台時，先刪沒看過的預建題，再把最久沒回去的批改定案", async () => {
+test("邊考邊開：記憶體只夠 2 台時，先刪沒看過的預建題，再把最久沒回去的關機保留（暫定分數、不定案）", async () => {
   const env = await boot({ fit: 2 });
   try {
     const r = await env.call("/api/exam?kind=short", "POST");
@@ -137,23 +175,30 @@ test("邊考邊開：記憶體只夠 2 台時，先刪沒看過的預建題，�
     assert.equal(ex.questions[1].final, false);
     assert.equal(ex.questions[0].final, false);
 
-    // 跳到第 4 題：記憶體不夠，最久沒回去的第 1 題先批改定案再刪
+    // 跳到第 4 題：記憶體不夠，最久沒回去的第 1 題先批改（暫定）再關機保留，不定案、機器還在
     await env.call("/api/exam/goto?i=3", "POST");
     await settle(env);
     ex = env.ex();
-    assert.equal(ex.questions[0].final, true);
-    assert.equal(ex.questions[0].result.passed, ex.questions[0].result.total);
-    assert.ok(!env.app.mgr.sessions[ex.questions[0].key]);
-    assert.ok(env.app.mgr.sessions[ex.questions[3].key]);
-    assert.ok(env.driver.vms.size <= 3);
+    assert.equal(ex.questions[0].final, false);
+    assert.equal(ex.questions[0].parked, true);
+    assert.equal(ex.questions[0].prov.passed, ex.questions[0].prov.total, "關機前有暫定分數");
+    assert.ok(env.app.mgr.sessions[ex.questions[0].key].stoppedAt, "第 1 題關機了，但機器還在");
+    assert.ok(running(env, 3));
+    assert.equal([...env.driver.vms.values()].filter((st) => st === "Running").length, 3, "開著的只有 base＋2 題");
+    // 先關機完成才建新題目
+    const calls = env.driver.calls;
+    assert.ok(calls.indexOf(`stop ${env.app.mgr.sessions[ex.questions[0].key].vms[0]}`) < calls.findIndex((c) => c.startsWith("launch") && c.includes(ex.questions[3].labId)));
+    assert.equal((await env.call("/api/exam")).body.exam.questions[0].parked, true, "畫面看得到「已關機保留」");
     // 只能重建目前這一題
     assert.equal((await env.call("/api/exam/rebuild?i=0", "POST")).status, 400);
 
-    // 交卷：還開著的題目批改，沒看過的 0 分，練習機全刪
+    // 交卷：還開著的題目批改，關機保留、沒再回去的用暫定分數（不開機），沒看過的 0 分，練習機全刪
+    const mark = env.driver.calls.length;
     assert.equal((await env.call("/api/exam/submit", "POST")).status, 200);
     await waitFor(() => env.ex().state === "finished", { timeoutMs: 5000 });
     await idle(env.app);
     ex = env.ex();
+    assert.ok(!env.driver.calls.slice(mark).some((c) => c.startsWith("start ")), "暫定分數的題目不用開機批改");
     assert.equal(env.driver.vms.size, 0);
     assert.deepEqual(ex.questions.map((q) => q.result.passed === q.result.total), [true, false, true, true, false, false]);
     assert.equal(ex.questions[1].result.note, "沒有作答");
@@ -273,7 +318,7 @@ test("終端機：一律連到共用的 base，考題不能從練習頁的網址
 const qs = (env) => env.ex().questions;
 const running = (env, i) => env.app.mgr.sessions[qs(env)[i].key]?.stoppedAt === null;
 
-test("兩題都要用練習網段：閒置關機的那一題回去時，先把佔網段的另一題批改定案，再開回來", async () => {
+test("兩題都要用練習網段：閒置關機的那一題回去時，先把佔網段的另一題關機保留，再開回來", async () => {
   const env = await boot({ fit: 3, pool: ["lfcs-net-bonding", "lfcs-net-addressing"] });
   try {
     await env.call("/api/exam?kind=short", "POST");
@@ -289,7 +334,8 @@ test("兩題都要用練習網段：閒置關機的那一題回去時，先把�
     await env.call("/api/exam/goto?i=0", "POST");
     await settle(env);
     assert.ok(running(env, 0), "第 1 題開回來了");
-    assert.equal(qs(env)[1].final, true, "佔網段的第 2 題先批改定案");
+    assert.equal(qs(env)[1].final, false, "佔網段的第 2 題沒有定案");
+    assert.ok(!running(env, 1) && qs(env)[1].parked, "第 2 題關機保留、讓出網段");
     await env.call("/api/exam/submit", "POST");
     await waitFor(() => env.ex().state === "finished", { timeoutMs: 5000 });
     assert.equal(qs(env)[0].result.passed, qs(env)[0].result.total, "第 1 題正常批改，不是 0 分");
@@ -406,6 +452,157 @@ test("共用 base：重建 base 時不會為了騰記憶體把正在作答的題
     assert.equal(qs(env)[2].final, false, "正在作答的第 3 題沒被定案");
     assert.ok(running(env, 2));
     assert.ok(env.ex().basePub);
+  } finally {
+    await env.app.close();
+  }
+});
+
+
+test("關機保留的題目：回去時先騰別題再開機、暫定分數作廢，交卷時重新批改", async () => {
+  const env = await boot({ fit: 2 });
+  try {
+    await env.call("/api/exam?kind=short", "POST");
+    await settle(env);
+    await env.call("/api/exam/goto?i=2", "POST");
+    await settle(env);
+    await env.call("/api/exam/goto?i=3", "POST");
+    await settle(env);
+    assert.ok(qs(env)[0].parked && qs(env)[0].prov);
+    // 回第 1 題：記憶體只放得下 2 題，先把最久沒回去的第 3 題關機保留，再開第 1 題
+    await env.call("/api/exam/goto?i=0", "POST");
+    await settle(env);
+    assert.ok(running(env, 0), "第 1 題開回來了");
+    assert.equal(qs(env)[0].parked, false);
+    assert.equal(qs(env)[0].prov, null, "開回來就可能再改：暫定分數作廢");
+    assert.equal(qs(env)[0].attached, true, "開回來後重新接上 base");
+    assert.ok(qs(env)[2].parked && !running(env, 2), "騰出最久沒回去的第 3 題");
+    assert.equal([...env.driver.vms.values()].filter((st) => st === "Running").length, 3);
+    // 考生回到第 1 題後改壞了一步：交卷時重新批改，不用舊的暫定分數
+    const step = JSON.parse(readFileSync(path.join(ROOT, "labs", qs(env)[0].labId, "lab.json"), "utf8")).steps[0].id;
+    const exec = env.driver.onExec;
+    env.driver.onExec = (name, script) => {
+      const r = exec(name, script);
+      return name.includes(qs(env)[0].labId) && r.stdout.includes("PASS") ? { ...r, stdout: r.stdout.replace(`PASS ${step} ok`, `FAIL ${step} 這一步被改壞了`) } : r;
+    };
+    await env.call("/api/exam/submit", "POST");
+    await waitFor(() => env.ex().state === "finished", { timeoutMs: 5000 });
+    await idle(env.app);
+    assert.equal(qs(env)[0].result.passed, qs(env)[0].result.total - 1, "第 1 題重新批改");
+    assert.equal(env.driver.vms.size, 0);
+    // 成績頁：每一步的對錯與原因、題目原文（填好數字）
+    const v = (await env.call("/api/exam")).body.exam.questions[0];
+    assert.equal(v.steps.length, qs(env)[0].steps);
+    const bad = v.steps.find((x) => x.id === step);
+    assert.equal(bad.pass, false);
+    assert.equal(bad.msg, "這一步被改壞了");
+    assert.ok(v.steps.filter((x) => x.id !== step).every((x) => x.pass === true));
+    assert.ok(v.text && !v.text.includes("{{"));
+    assert.ok(v.steps.every((x) => !x.title.includes("{{")));
+    const unseen = (await env.call("/api/exam")).body.exam.questions[5];
+    assert.ok(unseen.steps.length && unseen.steps.every((x) => x.pass === null), "沒看過的題目也列出步驟，標成沒有結果");
+  } finally {
+    await env.app.close();
+  }
+});
+
+test("主機硬碟快不夠時：騰空間退回「批改定案後刪除」", async () => {
+  const env = await boot({ fit: 2 });
+  try {
+    env.driver.diskMb = 15000; // 建得起來，但不到關機保留要留的 20 GB
+    await env.call("/api/exam?kind=short", "POST");
+    await settle(env);
+    await env.call("/api/exam/goto?i=2", "POST");
+    await settle(env);
+    await env.call("/api/exam/goto?i=3", "POST");
+    await settle(env);
+    assert.equal(qs(env)[0].final, true);
+    assert.ok(!env.app.mgr.sessions[qs(env)[0].key]);
+  } finally {
+    await env.app.close();
+  }
+});
+
+test("換題時取消用不到的建立；交卷時不等還在建立的題目，記 0 分並在之後刪除", async () => {
+  const env = await boot({ fit: 5 });
+  try {
+    await env.call("/api/exam?kind=short", "POST");
+    await settle(env);
+    // 之後的建立都卡在初始設定（模擬開機很慢）
+    let release;
+    const gate = new Promise((r) => (release = r));
+    env.driver.waitCloudInit = async () => (await gate, { code: 0, stdout: "status: done", stderr: "" });
+    await env.call("/api/exam/goto?i=3", "POST"); // 第 4 題開始建
+    await waitFor(() => env.app.mgr.reserved.has(qs(env)[3].key));
+    await env.call("/api/exam/goto?i=1", "POST"); // 跳走：第 4 題不是這一題、也不是下一題 → 取消
+    assert.ok(env.app.mgr.cancels.has(qs(env)[3].key));
+    release();
+    await settle(env);
+    assert.ok(!env.app.mgr.sessions[qs(env)[3].key], "第 4 題被取消、機器刪掉了");
+    assert.equal(qs(env)[3].built, false);
+    // 交卷時第 5 題還在建：不等它
+    let release2;
+    const gate2 = new Promise((r) => (release2 = r));
+    env.driver.waitCloudInit = async () => (await gate2, { code: 0, stdout: "status: done", stderr: "" });
+    await env.call("/api/exam/goto?i=4", "POST");
+    await waitFor(() => env.app.mgr.reserved.has(qs(env)[4].key));
+    await env.call("/api/exam/submit", "POST");
+    await waitFor(() => env.ex().state === "finished", { timeoutMs: 3000 });
+    assert.equal(qs(env)[4].result.passed, 0);
+    assert.match(qs(env)[4].result.note, /還沒開好/);
+    release2();
+    await idle(env.app);
+    await waitFor(() => env.driver.vms.size === 0, { timeoutMs: 3000 });
+  } finally {
+    await env.app.close();
+  }
+});
+
+test("取消建立：沒生效前回到那一題會撤回；留下的取消登記不影響下一次同名建立", async () => {
+  const env = await boot({ fit: 5 });
+  try {
+    await env.call("/api/exam?kind=short", "POST");
+    await settle(env);
+    let release;
+    const gate = new Promise((r) => (release = r));
+    env.driver.waitCloudInit = async () => (await gate, { code: 0, stdout: "status: done", stderr: "" });
+    await env.call("/api/exam/goto?i=3", "POST");
+    await waitFor(() => env.app.mgr.reserved.has(qs(env)[3].key));
+    await env.call("/api/exam/goto?i=1", "POST");
+    assert.ok(env.app.mgr.cancels.has(qs(env)[3].key));
+    await env.call("/api/exam/goto?i=3", "POST"); // 馬上回來：撤回
+    assert.ok(!env.app.mgr.cancels.has(qs(env)[3].key));
+    release();
+    await settle(env);
+    assert.ok(running(env, 3), "第 4 題照常建好");
+    // 殘留的取消登記（例如建立剛好照一般錯誤失敗）：下一次建立不受影響
+    const key = qs(env)[4].key;
+    env.app.mgr.cancels.add(key);
+    await env.call("/api/exam/goto?i=4", "POST");
+    await settle(env);
+    assert.ok(running(env, 4), "新的一次建立不會一開始就被取消");
+  } finally {
+    await env.app.close();
+  }
+});
+
+test("取消建立：還沒建到的機器回「不存在」算刪除成功，不留建一半的紀錄", async () => {
+  const env = await boot({ fit: 5 });
+  try {
+    const mgr = env.app.mgr;
+    const lab = await env.app.exams.loadLab("lfcs-net-nat", { owner: ownerOfToken(A), ip: "127.0.0.1" });
+    const realRemove = env.driver.remove;
+    env.driver.remove = async (name) => (env.driver.vms.has(name) ? realRemove(name) : { code: 2, stdout: "", stderr: `delete failed: instance "${name}" does not exist` });
+    let release;
+    const gate = new Promise((r) => (release = r));
+    const realLaunch = env.driver.launch;
+    env.driver.launch = async (name, opts) => (await gate, realLaunch(name, opts));
+    assert.equal((await mgr.create(lab, { random: true })).ok, true);
+    await waitFor(() => env.driver.calls.length >= 0 && mgr.sessions[lab.key]);
+    assert.equal(mgr.cancelBuild(lab.key), true);
+    release();
+    await idle(env.app);
+    assert.ok(!mgr.sessions[lab.key], "沒有留下建一半的紀錄");
+    assert.equal(env.driver.vms.size, 0);
   } finally {
     await env.app.close();
   }

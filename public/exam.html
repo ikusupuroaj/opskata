@@ -29,7 +29,7 @@
     <section class="hero" aria-labelledby="start-title">
       <p class="hero__eyebrow">LFCS 模擬考</p>
       <h1 class="hero__title" id="start-title">照實考規則考一次</h1>
-      <p class="hero__lead">依官方五大領域的權重隨機抽題，每題的帳號、路徑、數字也隨機。只給英文題目、不給步驟與提示；時間照實計算、不會暫停，時間到自動交卷。</p>
+      <p class="hero__lead">依官方五大領域出題（正式版先出你還沒考過的題目），每題的帳號、路徑、數字也隨機。只給英文題目、不給步驟與提示；時間照實計算，只有系統本身出問題（例如練習機服務中斷）時才暫停計時，時間到自動交卷。</p>
     </section>
     <p class="envcard__error" id="start-error" role="alert" hidden></p>
     <div class="exam__kinds" id="kinds"></div>
@@ -46,7 +46,7 @@
         </div>
         <div class="rules__item">
           <h3 class="rules__title">跳過的題目可以回頭做</h3>
-          <p class="rules__text">主機記憶體夠的話，做過的題目機器都留著。記憶體不夠時，最久沒回去的那一題會<strong>先批改、成績定案</strong>再關掉，之後不能再改；畫面會標示「已定案」。</p>
+          <p class="rules__text">主機記憶體夠的話，看過的題目機器都開著，回去馬上能接著做。記憶體不夠時，最久沒回去的那一題會<strong>先關機保留</strong>，作答內容都在；<strong>回到那一題時要等約 30 秒開機</strong>（這段時間照樣計時），開好之後 ssh 進去接著做。只有主機硬碟快不夠時，才會改成先批改、成績定案再刪除（畫面標示「已定案」，之後不能再改）。</p>
         </div>
         <div class="rules__item">
           <h3 class="rules__title">看清楚主機名稱</h3>
@@ -65,7 +65,7 @@
     <aside class="lab__side" aria-label="題目">
       <section>
         <div class="exam__nav" id="qnav" role="list" aria-label="題號"></div>
-        <p class="exam__legend">綠色＝看過；灰底＝已定案（不能再改）；框線＝目前這題</p>
+        <p class="exam__legend">綠色＝看過；點狀框＝已關機保留（回去要等約 30 秒開機）；灰底＝已定案（不能再改）；框線＝目前這題</p>
       </section>
       <section class="examtask" aria-labelledby="q-title">
         <h1 class="examtask__head" id="q-title">第 1 題</h1>
@@ -125,7 +125,7 @@
       <div class="exam__domains" id="result-domains"></div>
     </section>
     <section class="section" id="result-list-wrap" aria-labelledby="rl-title" hidden>
-      <div class="section__head"><h2 class="section__title" id="rl-title">每一題</h2></div>
+      <div class="section__head"><h2 class="section__title" id="rl-title">每一題（點開看每一步的對錯）</h2></div>
       <ol class="exam__results" id="result-list"></ol>
     </section>
     <div class="exam__again" id="result-again" hidden>

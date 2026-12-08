@@ -318,7 +318,8 @@ function sizeToMb(s) {
 function neighIp(mac) {
   const r = spawnSync("ip", ["-4", "neigh", "show"], { encoding: "utf8", timeout: 5000 });
   if (r.status !== 0) return null;
-  for (const line of r.stdout.split("\n")) {
+  // 新版 iproute2（Ubuntu 26.04 實測）每行結尾多一個空格，不去掉的話整行比對不到（2026-12-08 實考抓到）
+  for (const line of r.stdout.split("\n").map((l) => l.trim())) {
     const m = line.match(/^(\d+\.\d+\.\d+\.\d+) .*lladdr ([0-9a-f:]{17})(?: \S+)* (\S+)$/i);
     if (m && m[2].toLowerCase() === mac && !/FAILED|INCOMPLETE/.test(m[3])) return m[1];
   }

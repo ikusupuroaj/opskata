@@ -165,7 +165,18 @@ sed -i '/# exam-hosts$/d' /etc/hosts
 ${relab}while read -r line; do [ -n "$line" ] && echo "$line # exam-hosts" >> /etc/hosts; done <<'EOF'
 ${lines}
 EOF
-${PERSIST_HOSTS}${pub ? authorizeScript(pub) : ""}`;
+${PERSIST_HOSTS}${examMotd(alias)}${pub ? authorizeScript(pub) : ""}`;
+}
+// 考題主機的登入訊息：換掉題目 cloud-init 寫的練習模式說明（「看提示」「按驗證」在模擬考不適用，標題也會透露題目類別）
+function examMotd(alias) {
+  return `cat > /etc/motd <<'EOF'
+
+== opskata 模擬考：${alias} ==
+做完用 exit 回到 base。需要管理員權限時用 sudo（或 sudo -i）。
+離開這一題後，主機記憶體不夠時這台會先關機保留（作答內容都在）；回到這一題要等約 30 秒開機。
+
+EOF
+`;
 }
 // 共用 base：/etc/hosts 寫入所有考題機器的名稱；連考題機器不問主機指紋（題目重建後指紋會變）
 export function examBaseHostsScript(hosts) {

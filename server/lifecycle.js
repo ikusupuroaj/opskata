@@ -87,6 +87,7 @@ export class LabManager {
     this.startedAt = Date.now(); // 後端啟動時間：重啟寬限從這裡算
     this.reserved = new Map(); // key -> { memMb, diskMb, owner, ip, labId, bridge }：建立中、還沒真的佔用的資源
     this._list = null; // { at, promise }：Multipass 清單快取
+    this.cancels = new Set(); // 要中途取消的建立（模擬考換題、交卷）：建立流程在下一個段落檢查到就停、刪掉已建的機器
     this.queue = []; // 排隊的練習：[{ id, lab, random, since, reason }]，先到先建；只存在記憶體，後端重啟就清空
     // reason："memory"＝等記憶體（排頭等不到，後面的人也一起等）；"bridge"＝等練習網段（見 bridgeHeld）
     this._pumping = false;
@@ -381,6 +382,7 @@ export class LabManager {
     if (!fromQueue && this.queuePos(id) >= 0) return { ok: true, queued: true }; // 已在排隊，不重複排
     if (this.busy.has(id)) return { ok: false, code: 409, error: "這個練習正在處理中" };
     this.busy.add(id); // 先佔住，避免連按兩次跑出兩個建立流程
+    this.cancels.delete(id); // 新的一次建立：上一次留下的取消登記不算數
 
     let availMb, needMb, diskMb, needDiskMb, params;
     try {
@@ -476,6 +478,8 @@ export class LabManager {
         return;
       } catch (err) {
         for (const v of lab.vms) this.driver.settle?.(v.vmName); // 放棄這一輪：解除「開機中」，盤點不要停擺
+        if (err.cancelled) return this.#cancelled(lab);
+        this.cancels.delete(id); // 照一般錯誤失敗：之前登記的取消作廢，不能留到下一次同名建立
         const down = this.service().down || /multipass socket/i.test(err.message);
         if (down && attempt <= 2) {
           console.error(`[${stamp()}] ${id}: 建立途中 Multipass 中斷（${err.message}），等待恢復後重建（第 ${attempt} 次）`);
@@ -496,9 +500,58 @@ export class LabManager {
     }
   }
 
+  // 建立途中被取消：刪掉已經建出來的機器、放出預留的資源。刪不掉的留著「建一半」的紀錄，之後照一般規則清
+  async #cancelled(lab) {
+    const id = lab.key ?? lab.id;
+    this.cancels.delete(id);
+    this.log(id, "已取消建立");
+    let left = false;
+    for (const v of lab.vms) {
+      try {
+        const r = await this.driver.remove(v.vmName);
+        // 真驅動失敗時回傳結束碼、不丟錯；還沒建到的機器 Multipass 會回「不存在」，等於已經刪掉（2026-12-08 主機實測）
+        if (r && r.code !== 0 && !/does not exist/i.test(r.stderr || "")) throw new Error((r.stderr || "").trim() || `結束碼 ${r.code}`);
+      } catch (err) {
+        left = true;
+        console.error(`[${stamp()}] ${id}: 取消建立時刪除 ${v.vmName} 失敗：${err.message}`);
+      }
+    }
+    if (!left) delete this.sessions[id];
+    await this.save().catch(() => {});
+    this.reserved.delete(id);
+    this.invalidateList();
+    this.busy.delete(id);
+    this.liveOf(id).pending = null;
+    console.log(`[${stamp()}] ${id}: 取消建立`);
+    this.publish(id, { state: left ? "error" : "none", error: null });
+    this.pumpQueue();
+  }
+  #checkCancel(id) {
+    if (!this.cancels.has(id)) return;
+    const err = new Error("已取消建立");
+    err.cancelled = true;
+    throw err;
+  }
+  /** 取消還在建立的練習（不等它建完）。回傳 true＝正在建立、已登記取消；排隊中的直接移出。 */
+  cancelBuild(id) {
+    if (this.dequeue(id)) {
+      this.publish(id, { state: "none", error: null });
+      return true;
+    }
+    if (!this.reserved.has(id)) return false;
+    if (this.sessions[id] && !this.sessions[id].incomplete) return false; // 已經建完、正在收尾：來不及取消
+    this.cancels.add(id);
+    return true;
+  }
+  /** 撤回還沒生效的取消（例如考生又回到那一題）。回傳 true＝撤回了，建立照常進行。 */
+  uncancel(id) {
+    return this.cancels.delete(id);
+  }
+
   async #buildOnce(lab, params, random) {
     const id = lab.key ?? lab.id;
     {
+      this.#checkCancel(id);
       if (this.sessions[id]) {
         this.log(id, "刪除舊的練習機…");
         for (const n of this.sessions[id].vms) await this.driver.remove(n);
@@ -517,17 +570,22 @@ export class LabManager {
       for (const v of lab.vms) {
         const extra = [v.disks?.length ? `${v.disks.length} 顆練習磁碟` : "", v.nics ? `${v.nics} 張額外網卡` : ""].filter(Boolean).join("、");
         this.log(id, `建立 ${v.vmName}（${imageLabel(v.image)}，${v.cpus} CPU／${v.memory}${extra ? "，" + extra : ""}）…第一次需要下載映像，可能要 10 分鐘左右，之後約 1 分鐘`);
+        this.#checkCancel(id);
         const r = await this.driver.launch(v.vmName, launchOptions(v, await this.#renderCloudInit(lab, v, params)), (line) => this.log(id, line));
         if (r.code !== 0) throw new Error(r.stderr.trim() || `${v.vmName} 建立失敗`);
       }
       for (const v of lab.vms) {
+        this.#checkCancel(id);
         this.log(id, `等待 ${v.vmName} 初始設定完成…`);
         const c = await this.driver.waitCloudInit(v.vmName, (line) => this.log(id, line));
         if (c.code !== 0) throw new Error(`${v.vmName} 初始設定失敗：` + (c.stderr || c.stdout).trim());
       }
+      this.#checkCancel(id);
       await provision(this.driver, lab, (line) => this.log(id, line));
+      this.#checkCancel(id);
       this.sessions[id].runningSince = this.sessions[id].lastActivity = Date.now();
       delete this.sessions[id].incomplete;
+      this.cancels.delete(id); // 已經建完：之前來不及生效的取消作廢（呼叫端會自己決定要不要刪）
       await this.save();
       this.log(id, "練習環境就緒");
       this.reserved.delete(id);

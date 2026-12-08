@@ -51,7 +51,7 @@ function renderStart() {
     showStartError("模擬考只在「個人模式」開放（同一個人要同時開好幾題的練習機）。請管理員執行 sudo opskata → 設定 → 安裝模式，改成個人。");
     return;
   }
-  const desc = { full: "17～20 題，和實考一樣的題數與時間", short: "6 題，五個領域各至少 1 題，先熟悉流程" };
+  const desc = { full: "21 題，和實考一樣的時間；優先出你還沒考過的題目，兩場考完全部題庫", short: "6 題，五個領域各至少 1 題，先熟悉流程" };
   for (const [k, v] of Object.entries(data.kinds)) {
     const card = el("div", "exam__kind");
     card.append(el("h2", "exam__kind-title", `${v.label}｜${v.minutes} 分鐘`), el("p", "exam__kind-desc", desc[k] || ""));
@@ -130,14 +130,15 @@ function renderExam(ex) {
     const b = nav.children[i];
     b.classList.toggle("exam__q--current", i === ex.current);
     b.classList.toggle("exam__q--seen", q.visited && !q.final);
+    b.classList.toggle("exam__q--parked", q.parked && !q.final);
     b.classList.toggle("exam__q--final", q.final);
-    b.title = q.final ? "已批改定案" : q.pending ? "待批改（進不去練習機，稍後自動重批，不會判 0 分）" : q.visited ? "看過" : "還沒看";
+    b.title = q.final ? "已批改定案" : q.pending ? "待批改（進不去練習機，稍後自動重批，不會判 0 分）" : q.parked ? "已關機保留（作答內容都在，回去要等約 30 秒開機）" : q.visited ? "看過" : "還沒看";
   });
   // 題目
   $("q-title").textContent = `第 ${ex.current + 1} 題／共 ${ex.questions.length} 題`;
   const others = cur.hosts.filter((h) => h !== cur.host);
   $("q-host").textContent = `主機：${cur.host}（在 base 執行 ssh ${cur.host}，做完 exit 回來）${others.length ? `；這一題另有 ${others.join("、")}` : ""}`;
-  $("q-text").textContent = cur.final ? "這一題已經批改定案（主機記憶體不夠時，最久沒回去的題目會先批改再關機），成績在交卷後顯示。" : cur.text || "練習機準備中，題目稍後顯示…";
+  $("q-text").textContent = cur.final ? "這一題已經批改定案（主機硬碟快不夠時，最久沒回去的題目會先批改再刪除），成績在交卷後顯示。" : cur.text || "練習機準備中，題目稍後顯示…";
   // base
   const b = ex.base;
   const [blabel, blight] = b.ready ? STATE.ready : b.state === "ready" ? ["設定中…", "busy"] : STATE[b.state] || [b.state, "busy"];
@@ -146,7 +147,8 @@ function renderExam(ex) {
   // 這一題的主機：開好、也接上 base（改好名稱、base 連得過去）才算可以作答
   const st = cur.final ? null : cur.env;
   let [label, light] = st ? STATE[st.state] || [st.state, "busy"] : ["已定案", ""];
-  if (st?.state === "ready" && !st.attached) [label, light] = ["設定中（接上 base）…", "busy"];
+  if (cur.parked && st && ["stopped", "starting", "busy", "unknown"].includes(st.state)) [label, light] = ["已關機保留，正在開機（約 30 秒），你的作答內容都在…", "busy"];
+  else if (st?.state === "ready" && !st.attached) [label, light] = ["設定中（接上 base）…", "busy"];
   else if (st?.state === "ready") label = b.ready ? `已就緒，可以 ssh ${cur.host}` : "已就緒（等 base 開好）";
   $("env-label").textContent = `這一題的主機：${label}`;
   $("env-light").className = `envcard__light${light ? ` envcard__light--${light}` : ""}`;
@@ -216,9 +218,37 @@ function renderResult(ex) {
     a.href = `lab.html?id=${encodeURIComponent(q.labId)}`;
     head.append(a, el("span", "exam__result-score", `${r.passed}／${r.total} 步`));
     li.append(head, el("p", "exam__result-meta", `${q.domain}・${q.competency}${r.note ? `・${r.note}` : ""}`));
+    li.append(reviewOf(q, r));
     list.append(li);
   }
   for (const id of ["result-domains-wrap", "result-list-wrap", "result-again"]) $(id).hidden = false;
+}
+
+// 對答案：當場的題目原文、每一步 ✓／✗ 與沒過的原因、到練習模式重做
+function reviewOf(q, r) {
+  const box = el("details", "exam__review");
+  box.append(el("summary", "exam__review-sum", "對答案與檢討"));
+  if (q.text) {
+    box.append(el("p", "exam__review-label", "這一場的題目"));
+    box.append(el("pre", "exam__review-text", q.text));
+  }
+  if (q.steps?.length) {
+    box.append(el("p", "exam__review-label", "每一步"));
+    const ol = el("ol", "exam__steps");
+    for (const s of q.steps) {
+      const mark = s.pass === true ? "pass" : s.pass === false ? "fail" : "none";
+      const li = el("li", `exam__step exam__step--${mark}`);
+      li.append(el("span", "exam__step-mark", mark === "pass" ? "✓" : mark === "fail" ? "✗" : "－"), el("span", "exam__step-title", s.title));
+      const why = mark === "none" ? (r.note || "沒有批改結果") : s.msg;
+      if (why && mark !== "pass") li.append(el("p", "exam__step-msg", why));
+      ol.append(li);
+    }
+    box.append(ol);
+  }
+  const go = el("a", "comp__go", "到練習模式重做這一題（有步驟說明與提示）");
+  go.href = `lab.html?id=${encodeURIComponent(q.labId)}`;
+  box.append(go);
+  return box;
 }
 
 // ---------- 終端機 ----------
