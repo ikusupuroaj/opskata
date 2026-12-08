@@ -4,6 +4,15 @@ hostname: node01
 package_update: false
 package_upgrade: false
 write_files:
+  # LVM 不掃 NBD：學員手動接上的 nbd0 沒有「要等網路」的關機順序，網路先停之後
+  # lvm2-monitor 關機時讀 nbd0 會永遠卡住，重開機超過 5 分鐘（2026-12-08 selftest 實測重現 3 次）
+  - path: /etc/lvm/lvmlocal.conf
+    append: true
+    content: |
+      # lab：不掃 NBD（網路區塊裝置），避免關機時網路先斷、LVM 讀 nbd 卡住
+      devices {
+      	global_filter = [ "r|^/dev/nbd.*|" ]
+      }
   - path: /etc/motd
     permissions: "0644"
     content: |

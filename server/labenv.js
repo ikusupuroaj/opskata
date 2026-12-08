@@ -86,6 +86,9 @@ for n in $(seq ${LOOP_FIRST} $((${LOOP_FIRST} + i - 1))); do losetup /dev/loop$n
 const q = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
 
 // 多台主機：各台 /etc/hosts 寫入彼此的位址；終端機那台產生金鑰並放到其他各台
+// 同時寫進 cloud-init 的 hosts 範本（PERSIST_HOSTS），重開機後才會保留：Multipass 的 DNS 要等那台
+// 重開、重新要位址之後才查得到它的主機名稱，而重開是一台一台來的，先開好的主機開機時查不到還沒重開的
+// （2026-12-08 實測：NFS 題 node01 開機掛 node02:/srv/nfs 失敗，3 次重開有 2 次學員設對卻被判錯）
 function hostsScript(hosts) {
   const lines = hosts.map((h) => `${h.ip} ${[...new Set([h.name, h.hostname])].join(" ")}`).join("\n");
   return `set -eu
@@ -93,7 +96,7 @@ sed -i '/# lab-hosts$/d' /etc/hosts
 while read -r line; do [ -n "$line" ] && echo "$line # lab-hosts" >> /etc/hosts; done <<'EOF'
 ${lines}
 EOF
-`;
+${PERSIST_HOSTS}`;
 }
 const KEYGEN = `set -eu
 u=ubuntu; h=$(getent passwd $u | cut -d: -f6)
@@ -138,8 +141,8 @@ export function renameHosts(text, map) {
   return String(text).replace(re, (m) => map[m]);
 }
 // Multipass 讓 cloud-init 每次開機都用範本重寫 /etc/hosts（manage_etc_hosts: true），加的行重開機就不見。
-// 一般練習靠 Multipass 的 DNS 用主機名稱查得到位址；模擬考改了名稱，原本的名稱只剩 /etc/hosts 這幾行，
-// 所以要同時寫進範本（Ubuntu 用 hosts.debian.tmpl、Fedora 用 hosts.redhat.tmpl），重開機後才會保留。
+// Multipass 的 DNS 不一定查得到主機名稱（要等那台重開、重新要位址之後），模擬考改了名稱更是只剩 /etc/hosts 這幾行，
+// 所以一般練習（hostsScript）與模擬考都同時寫進範本（Ubuntu 用 hosts.debian.tmpl、Fedora 用 hosts.redhat.tmpl），重開機後才會保留。
 const PERSIST_HOSTS = `for t in /etc/cloud/templates/hosts.debian.tmpl /etc/cloud/templates/hosts.redhat.tmpl; do
   [ -f "$t" ] || continue
   sed -i '/# lab-hosts$/d; /# exam-hosts$/d' "$t"
