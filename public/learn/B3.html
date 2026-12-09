@@ -1,0 +1,284 @@
+<!doctype html>
+<!-- 學習筆記 B3：權限與擁有者（基礎篇）。指令區塊標 data-run 的會由 scripts/run-note.js 抽出來在 Ubuntu 24.04 測試機上實際執行。 -->
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>B3 權限與擁有者｜基礎學習｜opskata 維運修煉場</title>
+  <link rel="icon" href="../assets/img/terminal-window.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../assets/css/style.css">
+  <script src="../assets/js/theme.js"></script>
+  <script src="../assets/js/lfcs.js" defer></script>
+  <script src="../assets/js/progress.js" defer></script>
+  <script src="../assets/js/note.js" defer></script>
+</head>
+<body>
+  <header class="nav">
+    <div class="nav__inner">
+      <a class="nav__brand" href="../"><span class="nav__dot" aria-hidden="true"></span>opskata 維運修煉場</a>
+      <span class="pill">預覽版</span>
+      <nav class="nav__menu" aria-label="主選單">
+        <a class="nav__link" href="./" aria-current="page">基礎學習</a>
+        <a class="nav__link" href="../practice.html">題目練習</a>
+        <a class="nav__link" href="../exam.html">模擬考</a>
+      </nav>
+      <span class="nav__spacer"></span>
+    </div>
+  </header>
+
+  <main class="page">
+    <div class="note-layout">
+      <nav class="note-toc" id="note-toc" aria-label="本頁目錄"></nav>
+      <article class="note" data-comp="B3" data-related="U1,U4">
+        <p class="note__crumb"><a href="./">基礎學習</a> › 基礎篇</p>
+        <h1 class="note__title">權限與擁有者：誰能讀、誰能改、誰能進去</h1>
+        <p class="note__en">B3 · File permissions and ownership（LFCS 各領域共用的基礎）</p>
+        <div class="note__meta"><span class="pill">基礎篇</span><span class="pill">Ubuntu 24.04 實測</span><span class="pill">約 15 分鐘</span></div>
+
+        <h2 id="exam">1. 這項能力考什麼</h2>
+        <p>LFCS 沒有把「權限」單獨列成一項，但它藏在很多題目裡：建立共用目錄給某個群組（使用者與群組）、服務讀不到自己的設定檔（服務排錯）、憑證私鑰權限要收緊（SSL）、ACL 是權限的延伸。題目常見的說法：</p>
+        <ul>
+          <li><code>owned by user X and group Y</code>、<code>change the ownership</code></li>
+          <li><code>members of group Y can read and write</code>、<code>others have no access</code></li>
+          <li><code>new files created in the directory should belong to group Y</code>（要用 setgid）</li>
+          <li><code>users can only delete their own files</code>（要用 sticky bit）</li>
+        </ul>
+
+        <h2 id="concept">2. 觀念</h2>
+        <h3>三種身分 × 三種權限</h3>
+        <p>每個檔案都有一個<strong>擁有者（user）</strong>和一個<strong>群組（group）</strong>，其他人都算 <strong>other</strong>。三種身分各自有 r、w、x 三種權限。系統依序比對：你是擁有者就只看擁有者那組；不是擁有者但在群組裡就看群組那組；都不是才看 other。root 不受讀寫的限制；但要執行一個檔案，三組裡至少要有一個 x（實測 root 執行權限 644 的腳本也是 Permission denied）。</p>
+<pre><code>$ ls -l /etc/shadow
+-rw-r----- 1 root shadow 1234 Dec  9 10:00 /etc/shadow
+ │└┬┘└┬┘└┬┘   └┬─┘ └─┬──┘
+ │ │  │  │     │     └ 群組：shadow
+ │ │  │  │     └ 擁有者：root
+ │ │  │  └ other：---（不能讀）
+ │ │  └ 群組：r--（可讀）
+ │ └ 擁有者：rw-（可讀寫）
+ └ 類型：- 一般檔案、d 目錄、l 連結</code></pre>
+        <figure class="fig">
+          <div class="fig__wrap">
+<svg viewBox="0 0 736 280" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="b3-mode-title b3-mode-desc">
+<title id="b3-mode-title">ls -l 的權限字串怎麼拆</title>
+<desc id="b3-mode-desc">-rw-r----- 拆成類型、擁有者 rw-、群組 r--、其他人 --- 四段，各自換算成 6、4、0，合起來是 640。</desc>
+<defs><marker id="b3-mode-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head" points="0 0, 8 3, 0 6"/></marker></defs>
+<line class="dg-line" x1="110" y1="84" x2="110" y2="100" marker-end="url(#b3-mode-arrow)"/>
+<line class="dg-line" x1="282" y1="84" x2="282" y2="100" marker-end="url(#b3-mode-arrow)"/>
+<line class="dg-line" x1="454" y1="84" x2="454" y2="100" marker-end="url(#b3-mode-arrow)"/>
+<line class="dg-line" x1="626" y1="84" x2="626" y2="100" marker-end="url(#b3-mode-arrow)"/>
+<line class="dg-line" x1="282" y1="168" x2="282" y2="204" marker-end="url(#b3-mode-arrow)"/>
+<line class="dg-line" x1="454" y1="168" x2="454" y2="204" marker-end="url(#b3-mode-arrow)"/>
+<line class="dg-line" x1="626" y1="168" x2="626" y2="204" marker-end="url(#b3-mode-arrow)"/>
+<text class="dg-label" x="110" y="24" text-anchor="middle">類型</text>
+<text class="dg-name" x="110" y="122" text-anchor="middle">一般檔案</text>
+<text class="dg-sub" x="110" y="140" text-anchor="middle">d 目錄、l 連結</text>
+<text class="dg-label" x="282" y="24" text-anchor="middle">擁有者 user</text>
+<text class="dg-name" x="282" y="122" text-anchor="middle">擁有者 root</text>
+<text class="dg-sub" x="282" y="140" text-anchor="middle">rw- = 4+2+0 = 6</text>
+<text class="dg-label" x="282" y="158" text-anchor="middle">可讀、可寫</text>
+<text class="dg-label" x="454" y="24" text-anchor="middle">群組 group</text>
+<text class="dg-name" x="454" y="122" text-anchor="middle">群組 shadow</text>
+<text class="dg-sub" x="454" y="140" text-anchor="middle">r-- = 4+0+0 = 4</text>
+<text class="dg-label" x="454" y="158" text-anchor="middle">只能讀</text>
+<text class="dg-label" x="626" y="24" text-anchor="middle">其他人 other</text>
+<text class="dg-name" x="626" y="122" text-anchor="middle">其他人</text>
+<text class="dg-sub" x="626" y="140" text-anchor="middle">--- = 0+0+0 = 0</text>
+<text class="dg-label" x="626" y="158" text-anchor="middle">完全不行</text>
+<rect class="dg-mask" x="86" y="36" width="48" height="48" rx="6"/><rect class="dg-box" x="86" y="36" width="48" height="48" rx="6"/>
+<text class="dg-name" x="110" y="65" text-anchor="middle" letter-spacing="12">-</text>
+<rect class="dg-mask" x="210" y="36" width="144" height="48" rx="6"/><rect class="dg-box" x="210" y="36" width="144" height="48" rx="6"/>
+<text class="dg-name" x="288" y="65" text-anchor="middle" letter-spacing="12">rw-</text>
+<rect class="dg-mask" x="382" y="36" width="144" height="48" rx="6"/><rect class="dg-box" x="382" y="36" width="144" height="48" rx="6"/>
+<text class="dg-name" x="460" y="65" text-anchor="middle" letter-spacing="12">r--</text>
+<rect class="dg-mask" x="554" y="36" width="144" height="48" rx="6"/><rect class="dg-box" x="554" y="36" width="144" height="48" rx="6"/>
+<text class="dg-name" x="632" y="65" text-anchor="middle" letter-spacing="12">---</text>
+<rect class="dg-mask" x="204" y="206" width="500" height="56" rx="6"/><rect class="dg-focal" x="204" y="206" width="500" height="56" rx="6"/>
+<text class="dg-name" x="454" y="228" text-anchor="middle">三組數字依序排起來，就是 640</text><text class="dg-sub" x="454" y="246" text-anchor="middle">chmod 640 /etc/shadow</text>
+
+</svg>
+          </div>
+          <figcaption>圖 1　把 -rw-r----- 拆成四段：第一個字元是類型，後面每三個字元一組。每組的 r=4、w=2、x=1 加起來，依序排成 6、4、0，就是 640。</figcaption>
+        </figure>
+        <figure class="fig">
+          <div class="fig__wrap">
+<svg viewBox="0 0 736 460" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="b3-check-title b3-check-desc">
+<title id="b3-check-title">系統怎麼判斷你有沒有權限</title>
+<desc id="b3-check-desc">依序檢查是不是 root、是不是擁有者、是不是在群組裡，第一個符合的身分就決定看哪一組權限，都不是才看 other。</desc>
+<defs><marker id="b3-check-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head" points="0 0, 8 3, 0 6"/></marker></defs>
+<line class="dg-line" x1="170" y1="52" x2="170" y2="74" marker-end="url(#b3-check-arrow)"/>
+<line class="dg-line" x1="294" y1="116" x2="390" y2="116" marker-end="url(#b3-check-arrow)"/>
+<line class="dg-line" x1="170" y1="156" x2="170" y2="178" marker-end="url(#b3-check-arrow)"/>
+<line class="dg-line" x1="294" y1="220" x2="390" y2="220" marker-end="url(#b3-check-arrow)"/>
+<line class="dg-line" x1="170" y1="260" x2="170" y2="282" marker-end="url(#b3-check-arrow)"/>
+<line class="dg-line" x1="294" y1="324" x2="390" y2="324" marker-end="url(#b3-check-arrow)"/>
+<line class="dg-line" x1="170" y1="364" x2="170" y2="386" marker-end="url(#b3-check-arrow)"/>
+
+<rect class="dg-mask" x="70" y="12" width="200" height="40" rx="20"/><rect class="dg-box" x="70" y="12" width="200" height="40" rx="20"/>
+<text class="dg-name" x="170" y="37" text-anchor="middle">某人要存取一個檔案</text>
+<polygon class="dg-mask" points="46,116 170,76 294,116 170,156"/><polygon class="dg-box" points="46,116 170,76 294,116 170,156"/>
+<text class="dg-name" x="170" y="114" text-anchor="middle">是 root 嗎？</text><text class="dg-sub" x="170" y="132" text-anchor="middle">UID 為 0</text>
+<polygon class="dg-mask" points="46,220 170,180 294,220 170,260"/><polygon class="dg-box" points="46,220 170,180 294,220 170,260"/>
+<text class="dg-name" x="170" y="218" text-anchor="middle">是檔案的擁有者嗎？</text><text class="dg-sub" x="170" y="236" text-anchor="middle">ls -l 的第三欄</text>
+<polygon class="dg-mask" points="46,324 170,284 294,324 170,364"/><polygon class="dg-box" points="46,324 170,284 294,324 170,364"/>
+<text class="dg-name" x="170" y="322" text-anchor="middle">在檔案的群組裡嗎？</text><text class="dg-sub" x="170" y="340" text-anchor="middle">ls -l 的第四欄</text>
+<rect class="dg-mask" x="392" y="88" width="332" height="56" rx="6"/><rect class="dg-focal" x="392" y="88" width="332" height="56" rx="6"/>
+<text class="dg-name" x="558" y="110" text-anchor="middle">不受讀寫限制</text><text class="dg-sub" x="558" y="128" text-anchor="middle">但執行仍需要至少一個 x</text>
+<rect class="dg-mask" x="392" y="192" width="332" height="56" rx="6"/><rect class="dg-box" x="392" y="192" width="332" height="56" rx="6"/>
+<text class="dg-name" x="558" y="214" text-anchor="middle">只看擁有者那一組</text><text class="dg-sub" x="558" y="232" text-anchor="middle">不會再比對群組與 other</text>
+<rect class="dg-mask" x="392" y="296" width="332" height="56" rx="6"/><rect class="dg-box" x="392" y="296" width="332" height="56" rx="6"/>
+<text class="dg-name" x="558" y="318" text-anchor="middle">只看群組那一組</text><text class="dg-sub" x="558" y="336" text-anchor="middle">不會再比對 other</text>
+<rect class="dg-mask" x="70" y="388" width="200" height="56" rx="6"/><rect class="dg-box" x="70" y="388" width="200" height="56" rx="6"/>
+<text class="dg-name" x="170" y="410" text-anchor="middle">看 other 那一組</text><text class="dg-sub" x="170" y="428" text-anchor="middle">前面都不是才輪到</text>
+<rect class="dg-mask" x="330" y="93" width="24" height="18"/><text class="dg-label" x="342" y="106" text-anchor="middle">是</text>
+<rect class="dg-mask" x="330" y="197" width="24" height="18"/><text class="dg-label" x="342" y="210" text-anchor="middle">是</text>
+<rect class="dg-mask" x="330" y="301" width="24" height="18"/><text class="dg-label" x="342" y="314" text-anchor="middle">是</text>
+<rect class="dg-mask" x="178" y="155" width="21" height="18"/><text class="dg-label" x="182" y="168" text-anchor="start">否</text>
+<rect class="dg-mask" x="178" y="259" width="21" height="18"/><text class="dg-label" x="182" y="272" text-anchor="start">否</text>
+<rect class="dg-mask" x="178" y="363" width="21" height="18"/><text class="dg-label" x="182" y="376" text-anchor="start">否</text>
+</svg>
+          </div>
+          <figcaption>圖 2　系統比對的順序：先看是不是 root，再看是不是擁有者，再看是不是在群組裡，第一個符合的身分就決定用哪一組權限，不會往下再比。</figcaption>
+        </figure>
+        <h3>同一個字母，對檔案和目錄意思不同</h3>
+        <div class="table-wrap"><table>
+          <thead><tr><th>權限</th><th>對檔案</th><th>對目錄</th></tr></thead>
+          <tbody>
+            <tr><td>r（4）</td><td>讀內容</td><td>列出裡面有哪些檔名（<code>ls</code>）</td></tr>
+            <tr><td>w（2）</td><td>修改內容</td><td>在裡面新增、刪除、改名檔案（要同時有 x；不管那個檔案是誰的）</td></tr>
+            <tr><td>x（1）</td><td>當程式執行</td><td>進入目錄、存取裡面的檔案（<code>cd</code>）</td></tr>
+          </tbody>
+        </table></div>
+        <p>目錄沒有 x 就進不去，就算有 r 也只看得到檔名。要刪一個檔案，看的是「所在目錄」的 w 和 x，不是檔案本身的權限。</p>
+        <h3>數字寫法</h3>
+        <p>r=4、w=2、x=1，每組加起來：<code>rwxr-x---</code> = 7、5、0 = <code>750</code>。常見組合：<code>644</code>（一般檔案）、<code>600</code>（私密檔，例如私鑰）、<code>755</code>（程式、公開目錄）、<code>770</code>（群組共用目錄）。</p>
+        <h3>特殊權限（第四位數）</h3>
+        <div class="table-wrap"><table>
+          <thead><tr><th>名稱</th><th>數字</th><th>用在</th><th>效果</th><th>ls 顯示</th></tr></thead>
+          <tbody>
+            <tr><td>setuid</td><td>4</td><td>程式</td><td>執行時以檔案擁有者的身分執行（例如 <code>passwd</code>）</td><td>擁有者的 x 變 <code>s</code></td></tr>
+            <tr><td>setgid</td><td>2</td><td>目錄</td><td>在裡面新建的檔案和子目錄，群組自動跟著目錄的群組；新的子目錄也會繼承 setgid</td><td>群組的 x 變 <code>s</code></td></tr>
+            <tr><td>sticky</td><td>1</td><td>目錄</td><td>裡面的檔案只有「檔案擁有者、目錄擁有者或 root」能刪除或改名（例如 <code>/tmp</code>）</td><td>other 的 x 變 <code>t</code></td></tr>
+          </tbody>
+        </table></div>
+        <p>顯示成大寫 <code>S</code>／<code>T</code> 代表「特殊權限有設，但同一個位置的 x 沒有」。setgid 目錄出現 <code>S</code> 通常是設錯了（群組成員進不去）；sticky 目錄出現 <code>T</code>，只要 other 本來就不該進去，就是正常的（下面 4-3 就是這樣）。</p>
+        <h3>umask：新檔案的預設權限</h3>
+        <p>新檔案從 666、新目錄從 777 開始，再拿掉 umask 指定的位元。Ubuntu 24.04 實測：一般帳號的 umask 是 <code>0002</code>（新檔 664、新目錄 775），root 是 <code>0022</code>（新檔 644、新目錄 755）。一般帳號比較寬，是因為 <code>/etc/login.defs</code> 設了 <code>USERGROUPS_ENAB yes</code>：每個帳號都有自己專屬的同名群組，群組可寫也不會讓別人寫到。</p>
+
+        <h2 id="commands">3. 常用指令</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th>要做的事</th><th>指令（通用）</th></tr></thead>
+          <tbody>
+            <tr><td>看權限、擁有者</td><td><code>ls -l 檔案</code>、<code>ls -ld 目錄</code>（看目錄本身）、<code>stat -c '%a %U:%G %n' 檔案</code></td></tr>
+            <tr><td>改權限：數字</td><td><code>chmod 640 檔案</code>、<code>chmod 2770 目錄</code></td></tr>
+            <tr><td>改權限：符號</td><td><code>chmod g+w,o-rwx 檔案</code>、<code>chmod u=rw,go=r 檔案</code>、<code>chmod g+s 目錄</code>、<code>chmod +t 目錄</code></td></tr>
+            <tr><td>整個目錄樹（目錄可進、檔案不加執行）</td><td><code>chmod -R u=rwX,g=rX,o= 目錄</code>（大寫 X 只對目錄和原本就可執行的檔案加 x）</td></tr>
+            <tr><td>改擁有者／群組</td><td><code>chown alice:devteam 檔案</code>、<code>chown -R alice: 目錄</code>（冒號後空白＝改成 alice 的主要群組）、<code>chgrp devteam 檔案</code></td></tr>
+            <tr><td>看自己的身分與群組</td><td><code>id</code>、<code>id alice</code></td></tr>
+            <tr><td>看／改 umask</td><td><code>umask</code>、<code>umask -S</code>（符號）、<code>umask 027</code>（只改目前這個 shell）</td></tr>
+          </tbody>
+        </table></div>
+        <p>只有 root 能改擁有者（<code>chown</code>）；一般帳號只能改自己檔案的權限，群組也只能改成自己所屬的群組。</p>
+
+        <h2 id="steps">4. 實作步驟：群組共用目錄</h2>
+        <p>情境：建立 <code>/srv/project</code>，讓 <code>devteam</code> 群組的成員都能在裡面建檔、互相修改，其他人完全不能進去；新檔案自動屬於 <code>devteam</code>。全部以 root 執行（先 <code>sudo -i</code>）。</p>
+        <h3>4-1 建立群組、帳號與目錄</h3>
+<pre data-run><code>groupadd devteam
+useradd -m -s /bin/bash -G devteam alice
+useradd -m -s /bin/bash -G devteam bob
+useradd -m -s /bin/bash carol
+mkdir -p /srv/project
+chown root:devteam /srv/project
+<span class="c"># 2 = setgid：新檔案跟著目錄的群組；770 = 擁有者與群組全權、其他人沒有權限</span>
+chmod 2770 /srv/project
+ls -ld /srv/project</code></pre>
+        <p>應該看到 <code>drwxrws---</code>：群組那組的 <code>s</code> 就是 setgid。</p>
+        <h3>4-2 驗證效果</h3>
+<pre data-run><code>sudo -u alice touch /srv/project/plan.txt
+ls -l /srv/project/plan.txt
+<span class="c"># bob 也在 devteam，可以修改 alice 的檔案（alice 的 umask 是 0002，新檔群組可寫）</span>
+sudo -u bob sh -c 'echo "bob was here" &gt;&gt; /srv/project/plan.txt'
+<span class="c"># carol 不在群組裡，連目錄都進不去</span>
+sudo -u carol ls /srv/project 2&gt;&amp;1 || true</code></pre>
+        <p><code>plan.txt</code> 的群組會是 <code>devteam</code>（setgid 的效果）；carol 會看到 <code>Permission denied</code>。</p>
+        <h3>4-3 加 sticky bit：只能刪自己的檔案</h3>
+<pre data-run><code>chmod +t /srv/project
+ls -ld /srv/project
+sudo -u bob rm -f /srv/project/plan.txt 2&gt;&amp;1 || true
+ls -l /srv/project/plan.txt</code></pre>
+        <p>現在是 <code>drwxrws--T</code>（other 沒有 x，所以是大寫 T，這裡是正常的）。bob 刪不掉 alice 的檔案，但仍然可以修改內容。目錄擁有者（這裡是 root）也能刪任何人的檔案。</p>
+        <h3>4-4 整個目錄樹收緊權限</h3>
+<pre data-run><code>mkdir -p /srv/project/docs &amp;&amp; touch /srv/project/docs/a.txt
+chmod -R u=rwX,g=rwX,o= /srv/project
+<span class="c"># o= 會連 sticky bit 一起清掉，要保留就補回來</span>
+chmod +t /srv/project
+find /srv/project -printf '%m %u:%g %p\n'</code></pre>
+        <p>實測：<code>o=</code> 把 other 的權限清空時，連 sticky bit 也一起拿掉了（目錄變回 2770），所以後面再補一次 <code>chmod +t</code>，最後 <code>/srv/project</code> 是 3770、子目錄 2770、檔案 660。setgid 不受 <code>g=rwX</code> 影響，會保留。</p>
+        <div class="box box--warn"><span class="box__label">不要用 chmod -R 777 解決問題</span><p>「打不開就全部開放」是最常見的錯：題目通常會檢查 other 沒有權限，777 直接不及格；設定檔、私鑰權限太開，有些服務（例如 sshd、netplan）還會拒絕使用或一直警告。先找出是哪一層身分、哪一個目錄少了什麼權限。</p></div>
+
+        <h2 id="persist">5. 讓設定撐過重開機</h2>
+        <ul>
+          <li>權限、擁有者、setgid／sticky 都存在檔案系統上，重開機不會變。</li>
+          <li><code>umask 027</code> 只影響目前這個 shell。要長期生效：個人寫進 <code>~/.bashrc</code>（或 <code>~/.profile</code>）；全系統改 <code>/etc/login.defs</code> 的 <code>UMASK</code>（Ubuntu 由 <code>pam_umask</code> 讀取）。注意 <code>USERGROUPS_ENAB yes</code> 會把一般帳號的群組位元設成和擁有者一樣：實測把 UMASK 改成 027，alice 登入後拿到的是 <code>0007</code>，不是 027。服務的 umask 在 systemd 單元檔用 <code>UMask=</code> 設定。</li>
+          <li>群組成員資格要重新登入才生效：把 alice 加進新群組後，她已經開著的 shell 用 <code>id</code> 看不到新群組，要登出再登入（或 <code>newgrp</code>）。</li>
+        </ul>
+
+        <h2 id="trouble">6. 常見錯誤</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th>現象</th><th>原因與處理</th></tr></thead>
+          <tbody>
+            <tr><td>檔案權限是 644，還是讀不到</td><td>路徑上某一層目錄少了 x。用 <code>namei -l /完整/路徑/檔案</code> 一次列出每一層的權限。</td></tr>
+            <tr><td>群組成員還是寫不進共用目錄</td><td>剛加入群組還沒重新登入；或目錄沒給群組 w；或檔案是成員用 umask 022 建的（群組沒有 w）。不想依賴每個人的 umask，可以在目錄設預設 ACL（<code>setfacl -d -m g:devteam:rwx 目錄</code>；Ubuntu 要先 <code>apt install acl</code>），見 U4 ACL。</td></tr>
+            <tr><td><code>chmod 770 目錄</code> 之後 setgid 還在</td><td>正常：實測 <code>chmod 770</code>、<code>chmod 0770</code> 都不會清掉目錄的 setgid。要拿掉用 <code>chmod g-s 目錄</code>（或 <code>chmod 00770</code>）。</td></tr>
+            <tr><td>新檔案的群組不是共用群組</td><td>目錄沒設 setgid：<code>chmod g+s 目錄</code>。已經建好的檔案要用 <code>chgrp -R</code> 補。</td></tr>
+            <tr><td><code>ls -ld</code> 顯示 <code>rwS</code>／<code>rwT</code></td><td>大寫代表特殊權限有設、但同位置的 x 沒有。setgid 目錄通常也要給群組 x。</td></tr>
+            <tr><td><code>chown: changing ownership ... Operation not permitted</code></td><td>只有 root 能改擁有者，前面加 <code>sudo</code>。</td></tr>
+            <tr><td><code>chmod -R 640 目錄</code> 之後整個目錄進不去</td><td>目錄也被拿掉 x 了。用大寫 X：<code>chmod -R u=rwX,g=rX,o= 目錄</code>。</td></tr>
+          </tbody>
+        </table></div>
+
+        <h2 id="docs">7. 考場上查哪裡</h2>
+        <ul>
+          <li><code>man chmod</code>：符號寫法（<code>u+s</code>、<code>g=rX</code>）與特殊權限的說明。</li>
+          <li><code>man chown</code>、<code>man chgrp</code>、<code>man namei</code>、<code>man login.defs</code>（UMASK、USERGROUPS_ENAB）。</li>
+          <li><code>help umask</code>：umask 是 bash 內建指令，用 <code>help</code> 看，不是 man。</li>
+          <li><code>info coreutils 'File permissions'</code>：最完整的權限說明（Ubuntu 有附 coreutils 的 info 文件）。</li>
+        </ul>
+        <h3>延伸閱讀（考試時不能用，平常學習用）</h3>
+        <ul>
+          <li><a href="https://man7.org/linux/man-pages/man1/chmod.1.html" target="_blank" rel="noopener">man7.org：chmod(1) 修改權限的完整說明</a></li>
+          <li><a href="https://man7.org/linux/man-pages/man7/inode.7.html" target="_blank" rel="noopener">man7.org：inode(7) 檔案類型與權限位元（mode）</a></li>
+          <li><a href="https://man7.org/linux/man-pages/man7/path_resolution.7.html" target="_blank" rel="noopener">man7.org：path_resolution(7) 路徑解析與目錄權限檢查</a></li>
+          <li><a href="https://man7.org/linux/man-pages/man7/credentials.7.html" target="_blank" rel="noopener">man7.org：credentials(7) 使用者、群組與行程身分</a></li>
+        </ul>
+
+        <h2 id="rhel">8. RHEL 系差異</h2>
+        <div class="box box--rhel"><span class="box__label">RHEL／Rocky／Alma 9 跟 Ubuntu 不一樣的地方</span>
+          <ul>
+            <li>權限、擁有者、特殊權限的規則完全相同；一般帳號 umask 通常也是 0002、root 0022，但設定的位置和 Ubuntu 不完全一樣。要改全系統 umask 前，先看 <code>/etc/login.defs</code>、<code>/etc/profile</code>、<code>/etc/bashrc</code> 是哪一個在設定，改完重新登入用 <code>umask</code> 確認。</li>
+            <li>RHEL 多一層 SELinux：權限都對了還是被拒絕時，看 <code>ls -Z</code> 的安全標籤與 <code>/var/log/audit/audit.log</code>。Ubuntu 預設是 AppArmor，管的是程式能碰哪些路徑，一般檔案權限問題不會碰到。</li>
+            <li>管理員群組：RHEL 用 <code>wheel</code>，沒有 <code>sudo</code> 這個群組；Ubuntu 用 <code>sudo</code>。</li>
+          </ul>
+        </div>
+
+        <h2 id="quiz">9. 自我檢查</h2>
+        <div class="quiz">
+          <details><summary>目錄權限是 <code>drwxr-xr--</code>（754），屬於 other 的使用者能做什麼？</summary><p>只能列出檔名（r），不能進入（沒有 x），所以也讀不到裡面任何檔案的內容。</p></details>
+          <details><summary>要讓共用目錄裡的新檔案都屬於 devteam 群組，該設什麼？</summary><p>在目錄上設 setgid：<code>chmod g+s 目錄</code>（數字寫法第四位加 2，例如 2770）。</p></details>
+          <details><summary>umask 是 027 時，新建的檔案和目錄權限各是多少？</summary><p>檔案 666 拿掉 027 → 640；目錄 777 拿掉 027 → 750。</p></details>
+        </div>
+
+        <h2 id="practice">10. 去練習</h2>
+        <p>基礎篇沒有自己的題目。權限會直接用到的是下面這些題目：帳號與群組、ACL。</p>
+        <div class="related" id="related"></div>
+        <div class="note__next" id="note-next"></div>
+      </article>
+    </div>
+  </main>
+
+  <footer class="footer">
+    <div class="footer__inner">
+      本筆記依 coreutils 9.4（Ubuntu 24.04）的 man page 與實機操作撰寫，2026-12-09 在 Ubuntu 24.04 測試機執行過全部標示的指令。本站為個人練習用途，與 Linux Foundation、Canonical、Red Hat 無關。
+    </div>
+  </footer>
+</body>
+</html>

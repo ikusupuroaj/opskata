@@ -118,7 +118,7 @@ const sizeOk = (d) => {
 /**
  * 檢查一題的格式。回傳錯誤訊息陣列（空陣列＝通過）。
  * @param {object} lab lab.json 內容
- * @param {{dir:string, competencyIds?:string[]}} opts dir：題目資料夾；competencyIds：入口頁的能力編號
+ * @param {{dir:string, competencyIds?:string[]}} opts dir：題目資料夾；competencyIds：考試範圍（lfcs.js）的能力編號
  */
 export async function validateLab(lab, { dir, competencyIds } = {}) {
   const errs = [];
@@ -129,7 +129,7 @@ export async function validateLab(lab, { dir, competencyIds } = {}) {
   if (lab.warmup === true) {
     if (lab.competencyId !== undefined) e("暖身題不要寫 competencyId");
   } else if (!/^[ONSEU][1-8]$/.test(lab.competencyId ?? "") || (competencyIds && !competencyIds.includes(lab.competencyId)))
-    e(`competencyId「${lab.competencyId}」不是入口頁的能力編號`);
+    e(`competencyId「${lab.competencyId}」不是考試範圍（public/assets/js/lfcs.js）裡的能力編號`);
   if (!(Number.isFinite(lab.minutes) && lab.minutes > 0)) e("minutes 要是正數");
   if (!lab.task || !nonEmpty(lab.task.host) || !nonEmpty(lab.task.text)) e("task 要有 host 與 text");
 
@@ -231,8 +231,9 @@ export async function validateLab(lab, { dir, competencyIds } = {}) {
 
 /** 檢查 root/labs（或指定的 labsRoot）底下所有題目。回傳 [{ id, errors }] */
 export async function checkAllLabs(root, labsRoot = path.join(root, "labs")) {
-  const portal = (await readOrNull(path.join(root, "public/assets/js/portal.js"))) || "";
-  const competencyIds = [...portal.matchAll(/\["([ONSEU][1-8])",/g)].map((m) => m[1]);
+  // 考試範圍在 public/assets/js/lfcs.js（首頁、題目練習、學習筆記共用）；基礎篇 B1～B6 沒有題目，不算在內
+  const scope = (await readOrNull(path.join(root, "public/assets/js/lfcs.js"))) || "";
+  const competencyIds = [...scope.matchAll(/\["([ONSEU][1-8])",/g)].map((m) => m[1]);
   const dirs = (await fs.readdir(labsRoot, { withFileTypes: true })).filter((d) => d.isDirectory());
   const out = [];
   for (const d of dirs) {

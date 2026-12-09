@@ -11,6 +11,7 @@
   <script src="assets/js/theme.js"></script>
   <script src="vendor/xterm/xterm.js" defer></script>
   <script src="vendor/xterm/addon-fit.js" defer></script>
+  <script src="assets/js/lfcs.js" defer></script>
   <script src="assets/js/progress.js" defer></script>
   <script src="assets/js/tour.js" defer></script>
   <script src="assets/js/lab.js" defer></script>
@@ -22,7 +23,7 @@
       <span class="pill">預覽版</span>
       <span class="nav__spacer"></span>
       <button class="nav__link nav__btn" id="btn-tour" type="button">操作導覽</button>
-      <a class="nav__link" id="link-leave" href="./"><span class="icon icon--back" aria-hidden="true"></span>回到入口</a>
+      <a class="nav__link" id="link-leave" href="practice.html"><span class="icon icon--back" aria-hidden="true"></span>回到題目練習</a>
     </div>
   </header>
 
@@ -32,6 +33,7 @@
         <div class="lab__meta" id="lab-meta"></div>
         <h1 class="lab__title" id="lab-title">載入中…</h1>
         <p class="lab__scenario" id="lab-scenario"></p>
+        <p class="lab__note" id="lab-note" hidden><a target="_blank" rel="noopener" id="lab-note-link" href="#">先讀這項能力的學習筆記</a>（在新分頁開啟，練習機不受影響）</p>
       </section>
 
       <section class="examtask" id="exam-task" aria-labelledby="exam-task-title" hidden>

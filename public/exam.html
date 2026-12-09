@@ -11,6 +11,7 @@
   <script src="assets/js/theme.js"></script>
   <script src="vendor/xterm/xterm.js" defer></script>
   <script src="vendor/xterm/addon-fit.js" defer></script>
+  <script src="assets/js/lfcs.js" defer></script>
   <script src="assets/js/exam.js" defer></script>
 </head>
 <body>
@@ -20,7 +21,7 @@
       <span class="pill">模擬考</span>
       <span class="nav__spacer"></span>
       <span class="exam__clock" id="clock" hidden></span>
-      <a class="nav__link" href="./"><span class="icon icon--back" aria-hidden="true"></span>回到入口</a>
+      <a class="nav__link" href="./"><span class="icon icon--back" aria-hidden="true"></span>回到首頁</a>
     </div>
   </header>
 
@@ -125,7 +126,7 @@
       <p class="hero__lead" id="result-lead"></p>
     </section>
     <section class="section" id="result-domains-wrap" aria-labelledby="rd-title" hidden>
-      <div class="section__head"><h2 class="section__title" id="rd-title">各領域得分</h2><p class="section__note">分數低的領域，回入口頁挑那一區的題目多練</p></div>
+      <div class="section__head"><h2 class="section__title" id="rd-title">各領域得分</h2><p class="section__note">分數低的領域，先讀那一區的學習筆記，再到題目練習多練</p></div>
       <div class="exam__domains" id="result-domains"></div>
     </section>
     <section class="section" id="result-list-wrap" aria-labelledby="rl-title" hidden>
@@ -135,7 +136,7 @@
     <div class="exam__again" id="result-again" hidden>
       <p class="exam__kept" id="result-kept"></p>
       <button class="btn btn--primary" id="btn-again" type="button"><span class="icon icon--back" aria-hidden="true"></span>回到模擬考首頁</button>
-      <a class="btn" href="./">回到入口</a>
+      <a class="btn" href="practice.html">到題目練習</a>
     </div>
     <div class="exam__again" id="result-back" hidden>
       <a class="btn btn--primary" href="#"><span class="icon icon--back" aria-hidden="true"></span>回到模擬考首頁</a>

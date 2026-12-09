@@ -44,6 +44,21 @@ node scripts/selftest-lab.js <題目 id> --rounds 3   # 在練習主機上：開
 
 `selftest-lab.js` 的測試機名稱以 `lptest-` 開頭（後端不會當孤兒刪掉），每輪約 30 秒（多台主機約 1.5 分鐘），結束或按 Ctrl+C 都會自動刪除。測 `labs/` 以外的題目加 `--labs-root <資料夾>`（例如先把 `test/labs` 同步到主機的 `state/probe-labs`）。
 
+## 學習筆記（基礎學習）
+
+> 完整的製作流程（分工、實機檢查、審查、交辦範本、已踩過的坑）在專案資料夾的 `C_500_LFCS_Prep/NOTE_PRODUCTION.md`；這裡是格式重點與工具用法。
+
+網站分三個入口：首頁 `index.html` → 基礎學習 `learn/`、題目練習 `practice.html`、模擬考 `exam.html`。學習筆記一項能力一頁，放在 `public/learn/<代號>.html`（例如 `S1.html`）；代號和題目 `lab.json` 的 `competencyId` 相同，基礎篇用 B1～B6。
+
+新增一份筆記：
+1. 複製一份現有筆記改內容；`<article class="note" data-comp="代號">` 要對上檔名。基礎篇沒有自己的題目，用 `data-related="U1,U4"` 指定要列出哪些能力的題目。
+2. 十個段落固定（`h2` 的 id 依序是 exam、concept、commands、steps、persist、trouble、docs、rhel、quiz、practice），`npm test` 會檢查。
+3. 要學員照著打的指令放在 `<pre data-run><code>…</code></pre>`，依序就是一支可以執行的腳本；在 `public/assets/js/lfcs.js` 的 `NOTES` 加上代號，清單頁、題目練習頁、練習頁、模擬考成績頁就會出現連結。
+4. 實機檢查：`scripts/note-vm.sh <帳號@練習主機> public/learn/S1.html --disks 1G,1G --after-reboot 'findmnt /srv/web'` 會開一台全新的 Ubuntu 24.04 測試機、準備環境、依序執行所有 `data-run` 區塊（任何一行失敗就停）、需要時重開機再檢查，最後刪掉測試機。`--disks` 建練習磁碟（loop10 起，和練習機同一段程式，開機自動接回），`--prelude` 加其他準備指令（現有 `note-preludes/dummy-ens4.sh` 假網卡），`--keep` 保留測試機。底層是 `scripts/run-note.js`（只把指令抽成腳本）。每題該用哪些選項見 `NOTE_PRODUCTION.md` 第 5 節。圖的檢查：`python3 scripts/check-diagrams.py public/learn/*.html`。
+5. 內容以 Ubuntu 為主、指令盡量通用，RHEL 系的不同寫在「RHEL 系差異」框。參考書籍只當題材，不複製原文與範例。
+6. 圖解：抽象的觀念（分層、流程、判斷）每份至少 1～2 張，照 diagram-design skill 的規範畫成內嵌 SVG（`<figure class="fig"><div class="fig__wrap"><svg viewBox="0 0 736 高度">`，下方 `<figcaption>圖 N　說明</figcaption>`）。顏色與字型只用 style.css「筆記圖解」那組 class（`.dg-box`、`.dg-focal`、`.dg-line`、`.dg-name`、`.dg-sub`…），不寫死顏色，深淺色模式才會跟著切換；每張圖要有 `<title>` 與 `<desc>`，id 用筆記代號當前綴（例如 `lvm-`、`n1-`）。範本見 S1.html 的兩張圖。
+7. 延伸閱讀：放在第 7 段後面（`<h3>`，不要新增 `<h2>`），只連官方或權威文件（Ubuntu Server 文件、manpages.ubuntu.com、man7.org；RHEL 文件不放），每個連結都要實際打開確認；不嵌入別人的圖片或文字。
+
 ## 程式結構
 
 ```
@@ -57,6 +72,10 @@ installer/opskata.sh        安裝與管理程式原始碼（全螢幕選單）
 scripts/build-installer.sh  產生單一檔案安裝程式 dist/opskata
 scripts/check-labs.js       題目格式檢查
 scripts/selftest-lab.js     標準解答自動測試（在練習主機上執行）
+scripts/run-note.js         學習筆記的指令抽成腳本，給測試機實際執行
+scripts/note-vm.sh          開全新測試機跑筆記指令（實機檢查）
+scripts/note-preludes/      實機檢查的其他準備指令（假網卡；練習磁碟用 note-vm.sh --disks）
+scripts/check-diagrams.py   學習筆記圖解檢查（diagram-design 的 self_check、verify_geometry）
 scripts/vm-guard.nft        練習機網路限制（只能連外網；安裝程式會套用）
 scripts/vm-guard.sh         安裝／狀態／移除上面的限制
 scripts/vm-guard-check.sh   開測試機實測網路限制
@@ -68,5 +87,6 @@ labs/<id>/cloud-init.yaml   練習機初始設定
 labs/<id>/check.sh          驗收腳本（只讀取狀態，輸出 PASS|FAIL <步驟> <說明>）
 labs/<id>/solution.sh       標準解答（自動測試用）
 public/                     網頁（HTML／CSS／JS 三檔案形式，第三方元件自行託管於 vendor/）
+public/learn/<代號>.html     學習筆記；清單與考試範圍在 public/assets/js/lfcs.js
 DESIGN.md                   視覺規範（來源：awesome-design-md，supabase 風格，只借用設計語言）
 ```

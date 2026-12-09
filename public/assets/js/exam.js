@@ -292,8 +292,22 @@ function reviewOf(q, r) {
   const go = el("a", "comp__go", "到練習模式重做這一題（有步驟說明與提示）");
   go.href = `lab.html?id=${encodeURIComponent(q.labId)}`;
   box.append(go);
+  // 這一題的能力有學習筆記就加連結（題目→能力代號的對照從 api/labs 來，載入完才補上）
+  compOfLab.then((map) => {
+    const id = map[q.labId];
+    if (!id || !window.LFCS?.hasNote(id)) return;
+    const n = el("a", "comp__go", "複習這項能力的學習筆記");
+    n.href = `learn/${encodeURIComponent(id)}.html`;
+    box.append(n);
+  });
   return box;
 }
+
+// 題目 id → 能力代號（例如 lfcs-storage-lvm → S1），給成績頁連到學習筆記
+const compOfLab = fetch("api/labs")
+  .then((r) => (r.ok ? r.json() : []))
+  .then((labs) => Object.fromEntries(labs.map((l) => [l.id, l.competencyId])))
+  .catch(() => ({}));
 
 // ---------- 終端機 ----------
 function ensureTerm() {

@@ -53,6 +53,11 @@ function renderMeta() {
   const vmText = lab.vms.length > 1 ? `${lab.vms.length} 台練習機` : "1 台練習機";
   $("lab-meta").append(el("span", "pill", lab.exam || "LFCS"), el("span", "pill", lab.domain), el("span", "pill", lab.competency), el("span", "pill", `約 ${lab.minutes} 分鐘`), el("span", "pill", vmText));
   $("random-wrap").hidden = !Object.keys(lab.params || {}).length;
+  // 有學習筆記的能力：放連結（新分頁開啟，不觸發「離開就刪除練習機」）
+  if (lab.competencyId && window.LFCS?.hasNote(lab.competencyId)) {
+    $("lab-note-link").href = `learn/${encodeURIComponent(lab.competencyId)}.html`;
+    $("lab-note").hidden = false;
+  }
 }
 
 // 題目文字（情境、實考題型、步驟、提示）。可變數字換了（重新建立）就整個重畫，提示也收起來。
@@ -379,7 +384,7 @@ function showResults(data) {
   }
   const done = data.passed === data.total;
   const s = $("verify-summary");
-  s.textContent = done ? (lab.warmup ? "暖身完成！回到入口挑一項能力開始練習吧。" : `全部 ${data.total} 步通過，完成！`) : `通過 ${data.passed}／${data.total} 步`;
+  s.textContent = done ? (lab.warmup ? "暖身完成！回到題目練習挑一項能力開始練習吧。" : `全部 ${data.total} 步通過，完成！`) : `通過 ${data.passed}／${data.total} 步`;
   s.className = `verify__summary${done ? " verify__summary--done" : ""}`;
   $("btn-finish").hidden = !done;
 }
@@ -426,6 +431,7 @@ async function init() {
 
   // 從頁面內的連結離開：先確認，確認後立刻刪除練習機
   for (const a of document.querySelectorAll("a[href]")) {
+    if (a.target === "_blank") continue; // 新分頁開的連結（學習筆記）不會離開練習頁
     a.addEventListener("click", async (ev) => {
       if (env.state === "queued") {
         fetch(api("/leave"), { method: "POST", keepalive: true }).catch(() => {}); // 排隊中離開：直接取消排隊，不用確認（keepalive：換頁也會送出）

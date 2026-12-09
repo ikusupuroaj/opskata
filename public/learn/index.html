@@ -1,0 +1,52 @@
+<!doctype html>
+<!-- opskata 基礎學習：基礎篇與 LFCS 34 項能力的學習筆記清單。由 server/server.js 提供。 -->
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>基礎學習｜opskata 維運修煉場</title>
+  <link rel="icon" href="../assets/img/terminal-window.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../assets/css/style.css">
+  <script src="../assets/js/theme.js"></script>
+  <script src="../assets/js/lfcs.js" defer></script>
+  <script src="../assets/js/learn-index.js" defer></script>
+</head>
+<body>
+  <header class="nav">
+    <div class="nav__inner">
+      <a class="nav__brand" href="../"><span class="nav__dot" aria-hidden="true"></span>opskata 維運修煉場</a>
+      <span class="pill">預覽版</span>
+      <nav class="nav__menu" aria-label="主選單">
+        <a class="nav__link" href="./" aria-current="page">基礎學習</a>
+        <a class="nav__link" href="../practice.html">題目練習</a>
+        <a class="nav__link" href="../exam.html">模擬考</a>
+      </nav>
+      <span class="nav__spacer"></span>
+    </div>
+  </header>
+
+  <main class="page">
+    <section class="hero hero--compact" aria-labelledby="hero-title">
+      <p class="hero__eyebrow">第 1 步 · 基礎學習</p>
+      <h1 class="hero__title" id="hero-title">LFCS 基礎學習</h1>
+      <p class="hero__lead">每項能力一份筆記：考什麼、觀念、常用指令與設定檔、可照著打的步驟、怎麼讓設定撐過重開機、常見錯誤，以及考場上能查哪個 man。以 Ubuntu 24.04 為主，指令盡量寫成各發行版通用，RHEL 系不同的地方另外標出。讀完一份，筆記最後就有對應的練習題。</p>
+    </section>
+
+    <section class="progress" id="read-progress" hidden>
+      <p class="progress__text"><span class="progress__count" id="read-count"></span><span class="progress__note">已讀紀錄只存在這個瀏覽器；讀到筆記最後「去練習」那一段就算讀過。</span></p>
+    </section>
+
+    <div id="learn-groups" aria-live="polite"></div>
+
+    <section class="section" aria-label="說明">
+      <p class="callout">筆記陸續增加中，還沒寫好的項目先顯示「撰寫中」。每份筆記的指令都在 Ubuntu 24.04 測試機上實際執行過；內容參考 Ubuntu Server 官方文件與 man page，自行撰寫。</p>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="footer__inner">
+      資料來源：LFOSSA LFCS 考試頁（2026-12-03 查證）、Ubuntu Server 官方文件、各指令的 man page。本站為個人練習用途，與 Linux Foundation、Canonical、Red Hat 無關。
+    </div>
+  </footer>
+</body>
+</html>

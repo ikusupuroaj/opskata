@@ -1,0 +1,326 @@
+<!doctype html>
+<!-- 學習筆記 S1：LVM。指令區塊標 data-run 的會由 scripts/run-note.js 抽出來在 Ubuntu 24.04 測試機上實際執行。 -->
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>S1 LVM｜基礎學習｜opskata 維運修煉場</title>
+  <link rel="icon" href="../assets/img/terminal-window.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../assets/css/style.css">
+  <script src="../assets/js/theme.js"></script>
+  <script src="../assets/js/lfcs.js" defer></script>
+  <script src="../assets/js/progress.js" defer></script>
+  <script src="../assets/js/note.js" defer></script>
+</head>
+<body>
+  <header class="nav">
+    <div class="nav__inner">
+      <a class="nav__brand" href="../"><span class="nav__dot" aria-hidden="true"></span>opskata 維運修煉場</a>
+      <span class="pill">預覽版</span>
+      <nav class="nav__menu" aria-label="主選單">
+        <a class="nav__link" href="./" aria-current="page">基礎學習</a>
+        <a class="nav__link" href="../practice.html">題目練習</a>
+        <a class="nav__link" href="../exam.html">模擬考</a>
+      </nav>
+      <span class="nav__spacer"></span>
+    </div>
+  </header>
+
+  <main class="page">
+    <div class="note-layout">
+      <nav class="note-toc" id="note-toc" aria-label="本頁目錄"></nav>
+      <article class="note" data-comp="S1">
+        <p class="note__crumb"><a href="./">基礎學習</a> › 儲存</p>
+        <h1 class="note__title">LVM：把多顆磁碟變成可以隨時加大的空間</h1>
+        <p class="note__en">S1 · Configure and manage LVM storage</p>
+        <div class="note__meta"><span class="pill">儲存・權重 20%</span><span class="pill">Ubuntu 24.04 實測</span><span class="pill">約 15 分鐘</span></div>
+
+        <h2 id="exam">1. 這項能力考什麼</h2>
+        <p>實考題目是英文，通常長這樣：「用兩顆新磁碟建立一個 volume group，切出一個 500 MiB 的 logical volume，格式化成 ext4 掛到某個目錄，重開機後要自動掛上」，或是「把某個 LV 加大到 800 MiB，資料不能遺失」。看到下列字眼就是這一項：</p>
+        <ul>
+          <li><code>physical volume</code>、<code>volume group</code>、<code>logical volume</code>（PV、VG、LV）</li>
+          <li><code>extend</code>／<code>resize</code>／<code>grow</code>（加大）、<code>reduce</code>／<code>shrink</code>（縮小）</li>
+          <li><code>physical extent size</code>（PE 大小，建立 VG 時指定）</li>
+          <li><code>mount persistently</code>、<code>survive a reboot</code>（要寫進 <code>/etc/fstab</code>）</li>
+        </ul>
+        <p>批改只看結果：VG／LV 的名稱與大小對不對、檔案系統類型、掛載點、重開機後還在不在。用什麼指令做出來都可以。</p>
+
+        <h2 id="concept">2. 觀念</h2>
+        <p>LVM（Logical Volume Manager）在「實體磁碟」和「檔案系統」中間多加一層，讓空間可以跨磁碟合併、線上加大，不必一開始就把分割區切死。三層由下往上：</p>
+        <div class="table-wrap"><table>
+          <thead><tr><th>層</th><th>是什麼</th><th>類比</th><th>建立指令</th></tr></thead>
+          <tbody>
+            <tr><td>PV（physical volume）</td><td>交給 LVM 管理的整顆磁碟或分割區</td><td>一塊一塊的地</td><td><code>pvcreate</code></td></tr>
+            <tr><td>VG（volume group）</td><td>把一個或多個 PV 合成的儲存池</td><td>把地合併成一大片</td><td><code>vgcreate</code></td></tr>
+            <tr><td>LV（logical volume）</td><td>從 VG 切出來、可以格式化掛載的空間</td><td>在大片土地上劃出的建地</td><td><code>lvcreate</code></td></tr>
+          </tbody>
+        </table></div>
+        <figure class="fig">
+          <div class="fig__wrap">
+<svg viewBox="0 0 736 488" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="lvm-stack-title lvm-stack-desc">
+<title id="lvm-stack-title">LVM 的分層：磁碟、PV、VG、LV、檔案系統</title>
+<desc id="lvm-stack-desc">兩顆磁碟各自初始化成 PV，合成一個 VG 儲存池；VG 以 PE 為單位切出 lvweb 與 lvswap 兩個 LV，分別格式化成 ext4 與 swap 後掛載，剩下的 PE 留著以後加大或新建 LV。</desc>
+<defs><marker id="lvm-stack-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head" points="0 0, 8 3, 0 6"/></marker></defs>
+<line class="dg-rule" x1="0" y1="84" x2="736" y2="84"/>
+<line class="dg-rule" x1="0" y1="164" x2="736" y2="164"/>
+<line class="dg-rule" x1="0" y1="244" x2="736" y2="244"/>
+<line class="dg-rule" x1="0" y1="324" x2="736" y2="324"/>
+<line class="dg-rule" x1="0" y1="404" x2="736" y2="404"/>
+<line class="dg-line" x1="276" y1="416" x2="276" y2="394" marker-end="url(#lvm-stack-arrow)"/>
+<line class="dg-line" x1="276" y1="336" x2="276" y2="314" marker-end="url(#lvm-stack-arrow)"/>
+<line class="dg-line" x1="580" y1="416" x2="580" y2="394" marker-end="url(#lvm-stack-arrow)"/>
+<line class="dg-line" x1="580" y1="336" x2="580" y2="314" marker-end="url(#lvm-stack-arrow)"/>
+<line class="dg-line" x1="268" y1="176" x2="268" y2="154" marker-end="url(#lvm-stack-arrow)"/>
+<line class="dg-line" x1="268" y1="96" x2="268" y2="74" marker-end="url(#lvm-stack-arrow)"/>
+<line class="dg-line" x1="474" y1="176" x2="474" y2="154" marker-end="url(#lvm-stack-arrow)"/>
+<line class="dg-line" x1="474" y1="96" x2="474" y2="74" marker-end="url(#lvm-stack-arrow)"/>
+<text class="dg-name" x="0" y="40">掛載點</text><text class="dg-sub" x="0" y="58">mount -a</text>
+<text class="dg-name" x="0" y="120">檔案系統</text><text class="dg-sub" x="0" y="138">mkfs.ext4、mkswap</text>
+<text class="dg-name" x="0" y="200">LV 邏輯卷</text><text class="dg-sub" x="0" y="218">lvcreate</text>
+<text class="dg-name" x="0" y="280">VG 卷組</text><text class="dg-sub" x="0" y="298">vgcreate -s 16M</text>
+<text class="dg-name" x="0" y="360">PV 實體卷</text><text class="dg-sub" x="0" y="378">pvcreate</text>
+<text class="dg-name" x="0" y="440">磁碟</text><text class="dg-sub" x="0" y="458">lsblk</text>
+<rect class="dg-mask" x="132" y="16" width="272" height="56" rx="6"/><rect class="dg-box" x="132" y="16" width="272" height="56" rx="6"/>
+<text class="dg-name" x="268" y="40" text-anchor="middle">/srv/web</text><text class="dg-sub" x="268" y="58" text-anchor="middle">寫在 /etc/fstab</text>
+<rect class="dg-mask" x="416" y="16" width="116" height="56" rx="6"/><rect class="dg-box" x="416" y="16" width="116" height="56" rx="6"/>
+<text class="dg-name" x="474" y="40" text-anchor="middle">swap 區</text><text class="dg-sub" x="474" y="58" text-anchor="middle">swapon -a</text>
+<rect class="dg-mask" x="132" y="96" width="272" height="56" rx="6"/><rect class="dg-box" x="132" y="96" width="272" height="56" rx="6"/>
+<text class="dg-name" x="268" y="120" text-anchor="middle">ext4 檔案系統</text><text class="dg-sub" x="268" y="138" text-anchor="middle">mkfs.ext4</text>
+<rect class="dg-mask" x="416" y="96" width="116" height="56" rx="6"/><rect class="dg-box" x="416" y="96" width="116" height="56" rx="6"/>
+<text class="dg-name" x="474" y="120" text-anchor="middle">swap</text><text class="dg-sub" x="474" y="138" text-anchor="middle">mkswap</text>
+<rect class="dg-mask" x="132" y="176" width="272" height="56" rx="6"/><rect class="dg-focal" x="132" y="176" width="272" height="56" rx="6"/>
+<text class="dg-name" x="268" y="200" text-anchor="middle">lvweb</text><text class="dg-sub" x="268" y="218" text-anchor="middle">400 MiB = 25 個 PE</text>
+<rect class="dg-mask" x="416" y="176" width="116" height="56" rx="6"/><rect class="dg-box" x="416" y="176" width="116" height="56" rx="6"/>
+<text class="dg-name" x="474" y="200" text-anchor="middle">lvswap</text><text class="dg-sub" x="474" y="218" text-anchor="middle">128 MiB = 8 PE</text>
+<rect class="dg-mask" x="544" y="176" width="180" height="56" rx="6"/><rect class="dg-opt" x="544" y="176" width="180" height="56" rx="6"/>
+<text class="dg-name" x="634" y="200" text-anchor="middle">尚未分配</text><text class="dg-sub" x="634" y="218" text-anchor="middle">之後 lvextend／lvcreate</text>
+<rect class="dg-mask" x="132" y="256" width="592" height="56" rx="6"/><rect class="dg-store" x="132" y="256" width="592" height="56" rx="6"/>
+<text class="dg-name" x="144" y="276">vgdata</text><text class="dg-sub" x="212" y="276">每一格是一個 PE（16 MiB），示意</text>
+<rect class="dg-pe--a" x="144" y="286" width="14" height="14" rx="2"/>
+<rect class="dg-pe--a" x="162" y="286" width="14" height="14" rx="2"/>
+<rect class="dg-pe--a" x="180" y="286" width="14" height="14" rx="2"/>
+<rect class="dg-pe--a" x="198" y="286" width="14" height="14" rx="2"/>
+<rect class="dg-pe--a" x="216" y="286" width="14" height="14" rx="2"/>
+<rect class="dg-pe--a" x="234" y="286" width="14" height="14" rx="2"/>
+<rect class="dg-pe--a" x="252" y="286" width="14" height="14" rx="2"/>
+<rect class="dg-pe--a" x="270" y="286" width="14" height="14" rx="2"/>
+<rect class="dg-pe--a" x="288" y="286" width="14" height="14" rx="2"/>
+<rect class="dg-pe--a" x="306" y="286" width="14" height="14" rx="2"/>
+<rect class="dg-pe--a" x="324" y="286" width="14" height="14" rx="2"/>
+<rect class="dg-pe--a" x="342" y="286" width="14" height="14" rx="2"/>
+<rect class="dg-pe--a" x="360" y="286" width="14" height="14" rx="2"/>
+<rect class="dg-pe--a" x="378" y="286" width="14" height="14" rx="2"/>
+<rect class="dg-pe--a" x="396" y="286" width="14" height="14" rx="2"/>
+<rect class="dg-pe--b" x="414" y="286" width="14" height="14" rx="2"/>
+<rect class="dg-pe--b" x="432" y="286" width="14" height="14" rx="2"/>
+<rect class="dg-pe--b" x="450" y="286" width="14" height="14" rx="2"/>
+<rect class="dg-pe--b" x="468" y="286" width="14" height="14" rx="2"/>
+<rect class="dg-pe--b" x="486" y="286" width="14" height="14" rx="2"/>
+<rect class="dg-pe--b" x="504" y="286" width="14" height="14" rx="2"/>
+<rect class="dg-pe--free" x="522" y="286" width="14" height="14" rx="2"/>
+<rect class="dg-pe--free" x="540" y="286" width="14" height="14" rx="2"/>
+<rect class="dg-pe--free" x="558" y="286" width="14" height="14" rx="2"/>
+<rect class="dg-pe--free" x="576" y="286" width="14" height="14" rx="2"/>
+<rect class="dg-pe--free" x="594" y="286" width="14" height="14" rx="2"/>
+<rect class="dg-pe--free" x="612" y="286" width="14" height="14" rx="2"/>
+<rect class="dg-pe--free" x="630" y="286" width="14" height="14" rx="2"/>
+<rect class="dg-pe--free" x="648" y="286" width="14" height="14" rx="2"/>
+<rect class="dg-pe--free" x="666" y="286" width="14" height="14" rx="2"/>
+<rect class="dg-pe--free" x="684" y="286" width="14" height="14" rx="2"/>
+<rect class="dg-pe--free" x="702" y="286" width="14" height="14" rx="2"/>
+<rect class="dg-mask" x="132" y="336" width="288" height="56" rx="6"/><rect class="dg-box" x="132" y="336" width="288" height="56" rx="6"/>
+<text class="dg-name" x="276" y="360" text-anchor="middle">PV：/dev/loop10</text><text class="dg-sub" x="276" y="378" text-anchor="middle">約 1008 MiB 可用</text>
+<rect class="dg-mask" x="436" y="336" width="288" height="56" rx="6"/><rect class="dg-box" x="436" y="336" width="288" height="56" rx="6"/>
+<text class="dg-name" x="580" y="360" text-anchor="middle">PV：/dev/loop11</text><text class="dg-sub" x="580" y="378" text-anchor="middle">約 1008 MiB 可用</text>
+<rect class="dg-mask" x="132" y="416" width="288" height="56" rx="6"/><rect class="dg-store" x="132" y="416" width="288" height="56" rx="6"/>
+<text class="dg-name" x="276" y="440" text-anchor="middle">磁碟 1（1 GB）</text><text class="dg-sub" x="276" y="458" text-anchor="middle">/dev/loop10，實機如 /dev/sdb</text>
+<rect class="dg-mask" x="436" y="416" width="288" height="56" rx="6"/><rect class="dg-store" x="436" y="416" width="288" height="56" rx="6"/>
+<text class="dg-name" x="580" y="440" text-anchor="middle">磁碟 2（1 GB）</text><text class="dg-sub" x="580" y="458" text-anchor="middle">/dev/loop11，實機如 /dev/sdc</text>
+</svg>
+          </div>
+          <figcaption>圖 1　由下往上建：磁碟先變成 PV，兩個 PV 合成一個 VG 儲存池；VG 切成一格一格的 PE，LV 就是「拿了幾格」。綠色是 lvweb 用掉的 PE，灰色是 lvswap，空格是還沒分配、可以拿來加大的空間。</figcaption>
+        </figure>
+        <p>VG 以 <strong>PE（physical extent）</strong>為單位分配空間，預設 4 MiB。LV 的大小一定是 PE 的整數倍：PE 是 16 MiB 時，要 100 MiB 會被進位成 112 MiB。題目指定 PE 大小時，在 <code>vgcreate -s</code> 設定，VG 建好後就不方便改了。</p>
+        <p>LV 建好後會出現兩個名字，指的是同一個裝置：<code>/dev/<em>VG名</em>/<em>LV名</em></code> 與 <code>/dev/mapper/<em>VG名</em>-<em>LV名</em></code>。寫 fstab 時兩種都可以，用 UUID 也可以。</p>
+
+        <h2 id="commands">3. 常用指令與設定檔</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th>要做的事</th><th>指令（通用）</th></tr></thead>
+          <tbody>
+            <tr><td>看有哪些磁碟</td><td><code>lsblk</code>、<code>lsblk -f</code>（含檔案系統與 UUID）</td></tr>
+            <tr><td>初始化 PV</td><td><code>pvcreate /dev/sdb /dev/sdc</code></td></tr>
+            <tr><td>建立 VG（可指定 PE）</td><td><code>vgcreate -s 16M vgdata /dev/sdb /dev/sdc</code></td></tr>
+            <tr><td>建立 LV：指定大小</td><td><code>lvcreate -n lvweb -L 500M vgdata</code></td></tr>
+            <tr><td>建立 LV：指定 PE 數或比例</td><td><code>lvcreate -n lvlog -l 50 vgdata</code>、<code>-l 100%FREE</code></td></tr>
+            <tr><td>加大 LV（連檔案系統一起）</td><td><code>lvextend -r -L +200M /dev/vgdata/lvweb</code></td></tr>
+            <tr><td>縮小 LV（只有 ext4 能縮，先卸載）</td><td><code>lvreduce -r -L 300M /dev/vgdata/lvweb</code></td></tr>
+            <tr><td>VG 加入新磁碟</td><td><code>vgextend vgdata /dev/sdd</code></td></tr>
+            <tr><td>把資料搬離一顆 PV、再移出 VG</td><td><code>pvmove /dev/sdb</code>（同一個 VG 的其他 PV 要有足夠空間）→ <code>vgreduce vgdata /dev/sdb</code> → <code>pvremove /dev/sdb</code></td></tr>
+            <tr><td>查看（簡表／詳細）</td><td><code>pvs vgs lvs</code>／<code>pvdisplay vgdisplay lvdisplay</code></td></tr>
+            <tr><td>刪除（由上往下）</td><td>先 <code>umount</code>、刪掉 fstab 那一行，再 <code>lvremove</code> → <code>vgremove</code> → <code>pvremove</code>（fstab 留著不存在的 LV，下次開機會出錯）</td></tr>
+          </tbody>
+        </table></div>
+        <p>設定檔：<code>/etc/fstab</code>（開機自動掛載）。LVM 本身的設定在 <code>/etc/lvm/lvm.conf</code>，考試幾乎用不到；PV、VG、LV 的資訊存在磁碟上，不需要另外存檔。</p>
+
+        <h2 id="steps">4. 實作步驟</h2>
+        <p>下面用本站練習機的兩顆練習磁碟 <code>/dev/loop10</code>、<code>/dev/loop11</code>（各 1 GB）示範；真實主機上換成 <code>lsblk</code> 看到的新磁碟，例如 <code>/dev/sdb</code>。全部以 root 執行（先 <code>sudo -i</code>）。</p>
+        <figure class="fig">
+          <div class="fig__wrap">
+<svg viewBox="0 0 736 316" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="lvm-flow-title lvm-flow-desc">
+<title id="lvm-flow-title">LVM 建置流程：從新磁碟到開機自動掛載</title>
+<desc id="lvm-flow-desc">依序執行 pvcreate、vgcreate、lvcreate、mkfs，把掛載寫進 /etc/fstab 後用 mount -a 試掛載；有錯誤就修正 fstab 再試，沒有錯誤才算完成，之後空間不夠用 lvextend -r 線上加大。</desc>
+<defs><marker id="lvm-flow-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head" points="0 0, 8 3, 0 6"/></marker></defs>
+<line class="dg-line" x1="160" y1="52" x2="190" y2="52" marker-end="url(#lvm-flow-arrow)"/>
+<line class="dg-line" x1="352" y1="52" x2="382" y2="52" marker-end="url(#lvm-flow-arrow)"/>
+<line class="dg-line" x1="544" y1="52" x2="574" y2="52" marker-end="url(#lvm-flow-arrow)"/>
+<line class="dg-line" x1="656" y1="80" x2="656" y2="134" marker-end="url(#lvm-flow-arrow)"/>
+<line class="dg-line" x1="576" y1="164" x2="546" y2="164" marker-end="url(#lvm-flow-arrow)"/>
+<line class="dg-line" x1="384" y1="164" x2="330" y2="164" marker-end="url(#lvm-flow-arrow)"/>
+<line class="dg-line" x1="216" y1="164" x2="162" y2="164" marker-end="url(#lvm-flow-arrow)"/>
+<line class="dg-line" x1="272" y1="200" x2="272" y2="242" marker-end="url(#lvm-flow-arrow)"/>
+<path class="dg-line" d="M352 272 H456 Q464 272 464 264 V194" marker-end="url(#lvm-flow-arrow)"/>
+<rect class="dg-mask" x="172" y="142" width="32" height="16" rx="2"/><text class="dg-label" x="188" y="155" text-anchor="middle">沒有</text>
+<rect class="dg-mask" x="280" y="214" width="20" height="16" rx="2"/><text class="dg-label" x="290" y="227" text-anchor="middle">有</text>
+<rect class="dg-mask" x="376" y="250" width="56" height="16" rx="2"/><text class="dg-label" x="404" y="263" text-anchor="middle">再試一次</text>
+<rect class="dg-mask" x="0" y="24" width="160" height="56" rx="6"/><rect class="dg-box" x="0" y="24" width="160" height="56" rx="6"/>
+<text class="dg-name" x="80" y="48" text-anchor="middle">1 磁碟變成 PV</text><text class="dg-sub" x="80" y="66" text-anchor="middle">pvcreate</text>
+<rect class="dg-mask" x="192" y="24" width="160" height="56" rx="6"/><rect class="dg-box" x="192" y="24" width="160" height="56" rx="6"/>
+<text class="dg-name" x="272" y="48" text-anchor="middle">2 合成 VG</text><text class="dg-sub" x="272" y="66" text-anchor="middle">vgcreate -s 16M</text>
+<rect class="dg-mask" x="384" y="24" width="160" height="56" rx="6"/><rect class="dg-box" x="384" y="24" width="160" height="56" rx="6"/>
+<text class="dg-name" x="464" y="48" text-anchor="middle">3 切出 LV</text><text class="dg-sub" x="464" y="66" text-anchor="middle">lvcreate -n -L</text>
+<rect class="dg-mask" x="576" y="24" width="160" height="56" rx="6"/><rect class="dg-box" x="576" y="24" width="160" height="56" rx="6"/>
+<text class="dg-name" x="656" y="48" text-anchor="middle">4 格式化</text><text class="dg-sub" x="656" y="66" text-anchor="middle">mkfs.ext4</text>
+<rect class="dg-mask" x="576" y="136" width="160" height="56" rx="6"/><rect class="dg-box" x="576" y="136" width="160" height="56" rx="6"/>
+<text class="dg-name" x="656" y="160" text-anchor="middle">5 寫進 fstab</text><text class="dg-sub" x="656" y="178" text-anchor="middle">/etc/fstab</text>
+<rect class="dg-mask" x="384" y="136" width="160" height="56" rx="6"/><rect class="dg-focal" x="384" y="136" width="160" height="56" rx="6"/>
+<text class="dg-name" x="464" y="160" text-anchor="middle">6 試掛載</text><text class="dg-sub" x="464" y="178" text-anchor="middle">mount -a</text>
+<polygon class="dg-mask" points="216,164 272,128 328,164 272,200"/><polygon class="dg-box" points="216,164 272,128 328,164 272,200"/>
+<text class="dg-name" x="272" y="168" text-anchor="middle">有錯誤訊息？</text>
+<rect class="dg-mask" x="192" y="244" width="160" height="56" rx="6"/><rect class="dg-box" x="192" y="244" width="160" height="56" rx="6"/>
+<text class="dg-name" x="272" y="268" text-anchor="middle">修正 fstab</text><text class="dg-sub" x="272" y="286" text-anchor="middle">看錯誤指出哪一行</text>
+<rect class="dg-mask" x="0" y="136" width="160" height="56" rx="20"/><rect class="dg-box" x="0" y="136" width="160" height="56" rx="20"/>
+<text class="dg-name" x="80" y="160" text-anchor="middle">完成</text><text class="dg-sub" x="80" y="178" text-anchor="middle">重開機也會掛上</text>
+<text class="dg-note" x="496" y="244">之後空間不夠：</text><text class="dg-sub" x="496" y="264">lvextend -r -L +200M</text><text class="dg-note" x="496" y="284">不用卸載，檔案系統一起加大</text>
+</svg>
+          </div>
+          <figcaption>圖 2　建置流程。第 6 步最常被省略：寫完 fstab 一定先 <code>mount -a</code>，沒有錯誤訊息才算完成，否則重開機可能卡在緊急模式。</figcaption>
+        </figure>
+        <h3>4-1 建立 PV、VG、LV，格式化並掛載</h3>
+<pre data-run><code>pvcreate /dev/loop10 /dev/loop11
+vgcreate -s 16M vgdata /dev/loop10 /dev/loop11
+lvcreate -n lvweb -L 400M vgdata
+mkfs.ext4 -q /dev/vgdata/lvweb
+mkdir -p /srv/web
+<span class="c"># 寫進 fstab，重開機才會自動掛上；寫完先用 mount -a 試，有錯當場就看得到</span>
+echo '/dev/vgdata/lvweb /srv/web ext4 defaults 0 2' &gt;&gt; /etc/fstab
+systemctl daemon-reload
+mount -a
+findmnt /srv/web</code></pre>
+        <p>確認結果。<code>df</code> 看到的大小會比 LV 小一點（400 MiB 的 LV 約顯示 359M），差的是 ext4 自己的管理資料，不是做錯：</p>
+<pre data-run><code>pvs
+vgs -o vg_name,vg_extent_size,vg_size,vg_free vgdata
+lvs vgdata
+df -h /srv/web</code></pre>
+        <h3>4-2 線上加大（不用卸載）</h3>
+        <p><code>-r</code>（<code>--resizefs</code>）會在加大 LV 之後順便把檔案系統撐大。忘了加的話，<code>lvs</code> 看到 LV 變大了，<code>df</code> 卻沒變。</p>
+<pre data-run><code>lvextend -r -L +200M /dev/vgdata/lvweb
+df -h /srv/web</code></pre>
+        <p>實際執行會看到 <code>Rounding size to boundary between physical extents: 208.00 MiB</code>：這個 VG 的 PE 是 16 MiB，200 不是 16 的倍數，所以進位成 208，LV 從 400 MiB 變成 608 MiB。PE 用預設的 4 MiB 就不會有這個進位。</p>
+        <h3>4-3 用剩下的空間再切一個 LV 當 swap</h3>
+<pre data-run><code>lvcreate -n lvswap -L 128M vgdata
+mkswap /dev/vgdata/lvswap
+echo '/dev/vgdata/lvswap none swap defaults 0 0' &gt;&gt; /etc/fstab
+systemctl daemon-reload
+swapon -a
+swapon --show</code></pre>
+        <h3>4-4 縮小（只有 ext4 可以，xfs 不能縮）</h3>
+        <p>縮小要先卸載，而且要先縮檔案系統、再縮 LV，順序反了資料就壞了。<code>-r</code> 會照正確順序一起做（先 <code>fsck</code> 檢查、再 <code>resize2fs</code>、最後縮 LV），<code>-y</code> 是先回答「確定要縮」。同樣因為 PE 是 16 MiB，300M 會變成 304 MiB。縮完記得掛回去。</p>
+<pre data-run><code>umount /srv/web
+lvreduce -y -r -L 300M /dev/vgdata/lvweb
+mount -a
+df -h /srv/web</code></pre>
+        <h3>4-5 xfs 的做法（RHEL 系預設、題目也常指定）</h3>
+        <p>xfs 只能加大、不能縮小，而且 Ubuntu 24.04 的 xfsprogs 6.6 不讓你建立小於 300 MB 的 xfs（實測 200M 會出現 <code>Filesystem must be larger than 300MB</code>）。加大一樣用 <code>lvextend -r</code>；如果忘了 <code>-r</code>，補做的指令是 <code>xfs_growfs 掛載點</code>（注意給的是掛載點，不是裝置）。</p>
+<pre data-run><code>lvcreate -n lvdata -L 320M vgdata
+mkfs.xfs -q /dev/vgdata/lvdata
+mkdir -p /srv/data
+mount /dev/vgdata/lvdata /srv/data
+lvextend -r -L +112M /dev/vgdata/lvdata
+df -hT /srv/data
+umount /srv/data</code></pre>
+        <div class="box box--tip"><span class="box__label">大小的寫法</span><p><code>-L 500M</code> 是「變成 500 MiB」，<code>-L +200M</code> 是「再加 200 MiB」；<code>-l 100%FREE</code> 是「VG 剩下的全部」，<code>-l +50%FREE</code> 是「剩下的一半」。題目寫 MiB／GiB 就照填 M／G，LVM 的 M 是 MiB。</p></div>
+
+        <h2 id="persist">5. 讓設定撐過重開機</h2>
+        <ul>
+          <li>PV、VG、LV 本身寫在磁碟上，開機會自動啟用，不用另外存檔。</li>
+          <li><strong>掛載一定要寫進 <code>/etc/fstab</code></strong>，swap 也一樣。只用 <code>mount</code> 掛上去，重開機就不見了。</li>
+          <li>改完 fstab 一定先跑 <code>mount -a</code>（swap 用 <code>swapon -a</code>）；沒有任何輸出才代表沒寫錯。也可以用 <code>findmnt --verify</code> 檢查整份 fstab。</li>
+          <li>Ubuntu 用 systemd 管開機掛載，它讀的是 fstab 轉出來的設定。改完 fstab 要 <code>systemctl daemon-reload</code>，不然 <code>findmnt --verify</code> 會警告「systemd still uses the old version」。</li>
+          <li>fstab 寫錯（打錯裝置名、掛載點不存在）時，重開機可能卡在緊急模式。實考是批改前重開機，等於整份考卷都受影響，所以這一步不能省。</li>
+        </ul>
+        <p>題目要求「用 UUID 掛載」時，先查 UUID，fstab 第一欄寫 <code>UUID=查到的值</code>；換磁碟順序或裝置名稱改變也不會掛錯：</p>
+<pre data-run><code>blkid -s UUID -o value /dev/vgdata/lvweb
+lsblk -f /dev/vgdata/lvweb</code></pre>
+<pre data-run><code>findmnt --verify
+<span class="c"># 模擬重開機前的檢查：先卸載，再照 fstab 全部掛回來</span>
+umount /srv/web &amp;&amp; mount -a &amp;&amp; findmnt /srv/web</code></pre>
+
+        <h2 id="trouble">6. 常見錯誤</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th>現象</th><th>原因與處理</th></tr></thead>
+          <tbody>
+            <tr><td><code>lvs</code> 變大了，<code>df -h</code> 還是舊大小</td><td>加大時沒加 <code>-r</code>。補做：ext4 用 <code>resize2fs /dev/vgdata/lvweb</code>，xfs 用 <code>xfs_growfs /掛載點</code>。</td></tr>
+            <tr><td><code>pvcreate</code> 問 <code>WARNING: ... signature detected. Wipe it?</code></td><td>磁碟上有舊的檔案系統或分割表。確定不要了就回 <code>y</code>，或先 <code>wipefs -a /dev/sdb</code>。</td></tr>
+            <tr><td><code>Insufficient free space</code></td><td>VG 剩下的不夠。用 <code>vgs</code> 看 <code>VFree</code>；不夠就 <code>vgextend</code> 加磁碟，或改用 <code>-l 100%FREE</code>。</td></tr>
+            <tr><td>大小跟題目差一點（例如要 100M 變 112M）</td><td>PE 大小造成的進位。題目若同時指定 PE 與大小，通常會給整數倍；不然就用 <code>-l</code> 指定 PE 數。</td></tr>
+            <tr><td>xfs 要縮小</td><td>xfs 不支援縮小。只能備份、刪掉重建、還原；題目要求可縮小時應選 ext4。</td></tr>
+            <tr><td>重開機後進入 emergency mode</td><td>fstab 有錯。能進救援 shell 時用 <code>journalctl -xb</code> 找是哪一行，改好 <code>/etc/fstab</code> 後 <code>systemctl daemon-reload</code>、<code>mount -a</code>，再重開機。但 Ubuntu 預設沒有設定 root 密碼，常會看到 <code>root account is locked</code> 而進不去 shell，只能從開機選單救（見 O5）。所以改 fstab 後一定先 <code>mount -a</code> 驗證；不影響開機的資料碟可以在選項加 <code>nofail</code>，掛不上也不會卡住開機。</td></tr>
+          </tbody>
+        </table></div>
+
+        <h2 id="docs">7. 考場上查哪裡</h2>
+        <ul>
+          <li><code>man lvm</code>：列出所有 LVM 指令，忘了指令名稱時先看這頁。</li>
+          <li><code>man lvcreate</code>、<code>man lvextend</code>、<code>man vgcreate</code>：每頁最後都有 EXAMPLES，<code>-L</code>／<code>-l</code>／<code>-s</code> 的寫法照抄就好。</li>
+          <li><code>man fstab</code>：六個欄位的意思；<code>man swapon</code>：swap 寫法。</li>
+          <li><code>lvcreate --help</code>：只要快速看選項時比 man 快。</li>
+        </ul>
+        <h3>延伸閱讀（考試時不能用，平常學習用）</h3>
+        <ul>
+          <li><a href="https://ubuntu.com/server/docs/explanation/storage/about-lvm/" target="_blank" rel="noopener">Ubuntu Server 文件：關於 LVM（邏輯卷管理）</a></li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man8/lvm.8.html" target="_blank" rel="noopener">Ubuntu man page：lvm(8) 所有 LVM 指令總覽</a></li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man8/lvcreate.8.html" target="_blank" rel="noopener">Ubuntu man page：lvcreate(8) 建立邏輯卷</a></li>
+        </ul>
+
+        <h2 id="rhel">8. RHEL 系差異</h2>
+        <div class="box box--rhel"><span class="box__label">RHEL／Rocky／Alma 9 跟 Ubuntu 不一樣的地方</span>
+          <ul>
+            <li>LVM 指令完全相同（都是 lvm2）。</li>
+            <li>RHEL 9 預設開啟 LVM 的裝置清單檔 <code>/etc/lvm/devices/system.devices</code>，只有列在清單裡的磁碟 LVM 才看得到；<code>pvcreate</code> 會自動加進去，但從別台搬來的磁碟要用 <code>vgimportdevices</code> 加入。Ubuntu 24.04 預設沒開這個機制（<code>lvmconfig devices/use_devicesfile</code> 是 0），不用管它。</li>
+            <li>RHEL 安裝時預設的檔案系統是 xfs（不能縮小）；Ubuntu 預設 ext4。</li>
+            <li>RHEL 教材常先用 <code>gdisk</code>／<code>fdisk</code> 切分割區、把類型設成 Linux LVM 再 <code>pvcreate</code>；直接用整顆磁碟當 PV 也可以，題目沒要求分割區就不必切。</li>
+          </ul>
+        </div>
+
+        <h2 id="quiz">9. 自我檢查</h2>
+        <div class="quiz">
+          <details><summary>VG 的 PE 是 32 MiB，<code>lvcreate -L 100M</code> 會得到多大的 LV？</summary><p>128 MiB。LV 一定是 PE 的整數倍，100 不是 32 的倍數，會進位到 4 個 PE。</p></details>
+          <details><summary>用 <code>lvextend -L +1G</code> 加大後，<code>df -h</code> 沒變，怎麼補救？</summary><p>檔案系統還沒撐大。ext4 執行 <code>resize2fs /dev/VG/LV</code>，xfs 執行 <code>xfs_growfs /掛載點</code>。下次直接加 <code>-r</code>。</p></details>
+          <details><summary>題目要求「重開機後仍要掛著」，除了寫 fstab，還該做什麼？</summary><p>寫完先 <code>mount -a</code>（swap 用 <code>swapon -a</code>）確認沒有錯誤，必要時 <code>findmnt --verify</code>。fstab 寫錯會讓整台機器開不了機。</p></details>
+        </div>
+
+        <h2 id="practice">10. 去練習</h2>
+        <p>下面的題目會開一台有兩顆練習磁碟的 Ubuntu，照實考的方式驗收（含重開機後檢查）。</p>
+        <div class="related" id="related"></div>
+        <div class="note__next" id="note-next"></div>
+      </article>
+    </div>
+  </main>
+
+  <footer class="footer">
+    <div class="footer__inner">
+      本筆記依 lvm2 2.03.16（Ubuntu 24.04）的 man page 與實機操作撰寫，2026-12-09 在 Ubuntu 24.04 測試機執行過全部標示的指令。本站為個人練習用途，與 Linux Foundation、Canonical、Red Hat 無關。
+    </div>
+  </footer>
+</body>
+</html>

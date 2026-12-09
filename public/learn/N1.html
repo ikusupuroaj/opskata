@@ -1,0 +1,284 @@
+<!doctype html>
+<!-- 學習筆記 N1：IPv4／IPv6 與主機名稱解析。指令區塊標 data-run 的會由 scripts/run-note.js 抽出來在 Ubuntu 24.04 測試機上實際執行。 -->
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>N1 IPv4／IPv6 與主機名稱解析｜基礎學習｜opskata 維運修煉場</title>
+  <link rel="icon" href="../assets/img/terminal-window.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../assets/css/style.css">
+  <script src="../assets/js/theme.js"></script>
+  <script src="../assets/js/lfcs.js" defer></script>
+  <script src="../assets/js/progress.js" defer></script>
+  <script src="../assets/js/note.js" defer></script>
+</head>
+<body>
+  <header class="nav">
+    <div class="nav__inner">
+      <a class="nav__brand" href="../"><span class="nav__dot" aria-hidden="true"></span>opskata 維運修煉場</a>
+      <span class="pill">預覽版</span>
+      <nav class="nav__menu" aria-label="主選單">
+        <a class="nav__link" href="./" aria-current="page">基礎學習</a>
+        <a class="nav__link" href="../practice.html">題目練習</a>
+        <a class="nav__link" href="../exam.html">模擬考</a>
+      </nav>
+      <span class="nav__spacer"></span>
+    </div>
+  </header>
+
+  <main class="page">
+    <div class="note-layout">
+      <nav class="note-toc" id="note-toc" aria-label="本頁目錄"></nav>
+      <article class="note" data-comp="N1">
+        <p class="note__crumb"><a href="./">基礎學習</a> › 網路</p>
+        <h1 class="note__title">設定固定 IP（IPv4／IPv6）與主機名稱解析</h1>
+        <p class="note__en">N1 · Configure IPv4 and IPv6 networking and hostname resolution</p>
+        <div class="note__meta"><span class="pill">網路・權重 25%</span><span class="pill">Ubuntu 24.04 實測</span><span class="pill">約 15 分鐘</span></div>
+
+        <h2 id="exam">1. 這項能力考什麼</h2>
+        <p>典型題目：「給第二張網卡設定固定的 IPv4 與 IPv6 位址，DNS 伺服器用某個位址、搜尋網域用某個網域」「讓這台主機能用名稱 <code>db01</code> 找到某個 IP」「把主機名稱改成某個名字」，最後一句幾乎都是「設定要撐過重開機」。看到下列字眼就是這一項：</p>
+        <ul>
+          <li><code>static IP address</code>、<code>IPv6 address</code>、<code>prefix</code>／<code>netmask</code>、<code>gateway</code></li>
+          <li><code>DNS server</code>、<code>search domain</code>、<code>name resolution</code></li>
+          <li><code>/etc/hosts</code>、<code>hostname</code>、<code>FQDN</code></li>
+          <li><code>persistent</code>、<code>survive a reboot</code></li>
+        </ul>
+        <p>題目常會提醒「不要動某張網卡」：那是你連線用的網卡，改壞了就斷線，整題甚至整場都做不下去。</p>
+
+        <h2 id="concept">2. 觀念</h2>
+        <h3>Ubuntu 的網路設定分三層</h3>
+        <div class="table-wrap"><table>
+          <thead><tr><th>層</th><th>是什麼</th><th>你會碰到的東西</th></tr></thead>
+          <tbody>
+            <tr><td>設定檔</td><td>netplan：用 YAML 寫「這張網卡要什麼位址、DNS」</td><td><code>/etc/netplan/*.yaml</code>、<code>netplan apply</code></td></tr>
+            <tr><td>實際執行</td><td>netplan 把 YAML 轉給背後的程式執行：Server 版是 systemd-networkd，Desktop 版是 NetworkManager</td><td>平常不用直接改它們的設定</td></tr>
+            <tr><td>當下狀態</td><td>核心裡目前生效的位址與路由</td><td><code>ip addr</code>、<code>ip route</code>（只改當下，重開機就沒了）</td></tr>
+          </tbody>
+        </table></div>
+        <figure class="fig">
+          <div class="fig__wrap">
+<svg viewBox="0 0 736 408" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="n1-stack-title n1-stack-desc">
+<title id="n1-stack-title">Ubuntu 網路設定的分層：YAML、netplan、後端、核心</title>
+<desc id="n1-stack-desc">netplan 的 YAML 經 netplan apply 交給 systemd-networkd 或 NetworkManager 寫進核心，ip 指令則只改最下層的核心狀態，重開機後就消失。</desc>
+<defs><marker id="n1-stack-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head" points="0 0, 8 3, 0 6"/></marker></defs>
+<line class="dg-rule" x1="0" y1="324" x2="736" y2="324"/>
+<line class="dg-rule" x1="0" y1="244" x2="736" y2="244"/>
+<line class="dg-rule" x1="0" y1="164" x2="736" y2="164"/>
+<line class="dg-rule" x1="0" y1="84" x2="736" y2="84"/>
+<line class="dg-line dg-line--accent" x1="276" y1="72" x2="276" y2="94" marker-end="url(#n1-stack-arrow)"/>
+<line class="dg-line dg-line--accent" x1="276" y1="152" x2="276" y2="174" marker-end="url(#n1-stack-arrow)"/>
+<path class="dg-line" d="M420 124 H572 Q580 124 580 132 V174" marker-end="url(#n1-stack-arrow)"/>
+<line class="dg-line" x1="276" y1="232" x2="276" y2="254" marker-end="url(#n1-stack-arrow)"/>
+<line class="dg-line" x1="580" y1="232" x2="580" y2="254" marker-end="url(#n1-stack-arrow)"/>
+<line class="dg-line" x1="276" y1="336" x2="276" y2="314" stroke-dasharray="5 4" marker-end="url(#n1-stack-arrow)"/>
+<text class="dg-name" x="0" y="40" text-anchor="start">設定檔</text>
+<text class="dg-sub" x="0" y="58" text-anchor="start">重開機後還在</text>
+<text class="dg-name" x="0" y="120" text-anchor="start">套用</text>
+<text class="dg-sub" x="0" y="138" text-anchor="start">netplan apply</text>
+<text class="dg-name" x="0" y="200" text-anchor="start">後端程式</text>
+<text class="dg-sub" x="0" y="218" text-anchor="start">實際去設定</text>
+<text class="dg-name" x="0" y="280" text-anchor="start">核心</text>
+<text class="dg-sub" x="0" y="298" text-anchor="start">ip addr 看得到</text>
+<text class="dg-name" x="0" y="360" text-anchor="start">臨時修改</text>
+<text class="dg-sub" x="0" y="378" text-anchor="start">重開機就沒了</text>
+<rect class="dg-mask" x="132" y="16" width="288" height="56" rx="6"/><rect class="dg-focal" x="132" y="16" width="288" height="56" rx="6"/>
+<text class="dg-name" x="276" y="38" text-anchor="middle">netplan 設定檔（YAML）</text><text class="dg-sub" x="276" y="56" text-anchor="middle">/etc/netplan/*.yaml</text>
+<rect class="dg-mask" x="132" y="96" width="288" height="56" rx="6"/><rect class="dg-box" x="132" y="96" width="288" height="56" rx="6"/>
+<text class="dg-name" x="276" y="118" text-anchor="middle">套用設定</text><text class="dg-sub" x="276" y="136" text-anchor="middle">netplan apply</text>
+<rect class="dg-mask" x="132" y="176" width="288" height="56" rx="6"/><rect class="dg-box" x="132" y="176" width="288" height="56" rx="6"/>
+<text class="dg-name" x="276" y="198" text-anchor="middle">systemd-networkd</text><text class="dg-sub" x="276" y="216" text-anchor="middle">Server 版</text>
+<rect class="dg-mask" x="436" y="176" width="288" height="56" rx="6"/><rect class="dg-opt" x="436" y="176" width="288" height="56" rx="6"/>
+<text class="dg-name" x="580" y="198" text-anchor="middle">NetworkManager</text><text class="dg-sub" x="580" y="216" text-anchor="middle">Desktop 版</text>
+<rect class="dg-mask" x="132" y="256" width="592" height="56" rx="6"/><rect class="dg-store" x="132" y="256" width="592" height="56" rx="6"/>
+<text class="dg-name" x="428" y="278" text-anchor="middle">核心目前生效的位址與路由</text><text class="dg-sub" x="428" y="296" text-anchor="middle">ip addr、ip route 看到的就是這一層</text>
+<rect class="dg-mask" x="132" y="336" width="288" height="56" rx="6"/><rect class="dg-box" x="132" y="336" width="288" height="56" rx="6"/>
+<text class="dg-name" x="276" y="358" text-anchor="middle">ip 指令</text><text class="dg-sub" x="276" y="376" text-anchor="middle">ip addr add …</text>
+<rect class="dg-mask" x="436" y="336" width="288" height="56" rx="6"/><rect class="dg-opt" x="436" y="336" width="288" height="56" rx="6"/>
+<text class="dg-name" x="580" y="358" text-anchor="middle">重開機之後</text><text class="dg-sub" x="580" y="376" text-anchor="middle">這一層清空，照 YAML 重建</text>
+<rect class="dg-mask" x="284" y="75" width="60" height="18"/><text class="dg-label" x="288" y="88" text-anchor="start">寫好之後</text>
+<rect class="dg-mask" x="284" y="155" width="60" height="18"/><text class="dg-label" x="288" y="168" text-anchor="start">轉給後端</text>
+<rect class="dg-mask" x="284" y="319" width="73" height="18"/><text class="dg-label" x="288" y="332" text-anchor="start">只改這一層</text>
+</svg>
+          </div>
+          <figcaption>圖 1　設定檔在最上面、核心在最下面：寫在 YAML 裡的會一路套用下去，重開機後也在；用 ip 指令只改最下面那一層，重開機就消失。</figcaption>
+        </figure>
+        <p>所以「臨時試一下」用 <code>ip</code> 指令，「要撐過重開機」就寫 netplan 的 YAML。</p>
+        <h3>名稱是怎麼查到 IP 的</h3>
+        <ol>
+          <li>程式要查 <code>db01</code> 時，先看 <code>/etc/nsswitch.conf</code> 的 <code>hosts:</code> 那一行，Ubuntu Server 24.04 實測是 <code>files dns</code>：先查檔案、再問 DNS（Desktop 版還會多 mdns 之類的項目，以 <code>cat /etc/nsswitch.conf</code> 為準）。</li>
+          <li><code>files</code> 就是 <code>/etc/hosts</code>：一行一筆「IP 名稱 別名…」。DNS 還沒登記的主機，題目通常要你寫在這裡。</li>
+          <li><code>dns</code> 交給 systemd-resolved：<code>/etc/resolv.conf</code> 是連到 <code>/run/systemd/resolve/stub-resolv.conf</code> 的連結，裡面只寫 <code>nameserver 127.0.0.53</code>（本機的 resolved），真正的 DNS 伺服器是各網卡設定的（用 <code>resolvectl</code> 看）。所以 <strong>不要直接改 <code>/etc/resolv.conf</code></strong>，會被蓋掉；DNS 寫在 netplan 裡。</li>
+        </ol>
+        <figure class="fig">
+          <div class="fig__wrap">
+<svg viewBox="0 0 736 456" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="n1-resolve-title n1-resolve-desc">
+<title id="n1-resolve-title">名稱查詢的順序：hosts 檔、再到 DNS</title>
+<desc id="n1-resolve-desc">程式用 getent 查名稱時，依 nsswitch.conf 先查 /etc/hosts，查到就結束；查不到才交給 systemd-resolved，再問各網卡設定的 DNS 伺服器，dig 則直接走 DNS 那條。</desc>
+<defs><marker id="n1-resolve-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head" points="0 0, 8 3, 0 6"/></marker></defs>
+<line class="dg-line" x1="204" y1="72" x2="204" y2="94" marker-end="url(#n1-resolve-arrow)"/>
+<line class="dg-line" x1="204" y1="152" x2="204" y2="174" marker-end="url(#n1-resolve-arrow)"/>
+<line class="dg-line" x1="348" y1="220" x2="446" y2="220" marker-end="url(#n1-resolve-arrow)"/>
+<line class="dg-line" x1="204" y1="264" x2="204" y2="302" marker-end="url(#n1-resolve-arrow)"/>
+<line class="dg-line" x1="204" y1="360" x2="204" y2="382" marker-end="url(#n1-resolve-arrow)"/>
+<line class="dg-line" x1="446" y1="332" x2="350" y2="332" stroke-dasharray="5 4" marker-end="url(#n1-resolve-arrow)"/>
+
+<rect class="dg-mask" x="60" y="16" width="288" height="56" rx="6"/><rect class="dg-box" x="60" y="16" width="288" height="56" rx="6"/>
+<text class="dg-name" x="204" y="38" text-anchor="middle">程式查名稱</text><text class="dg-sub" x="204" y="56" text-anchor="middle">getent hosts db01</text>
+<rect class="dg-mask" x="60" y="96" width="288" height="56" rx="6"/><rect class="dg-box" x="60" y="96" width="288" height="56" rx="6"/>
+<text class="dg-name" x="204" y="118" text-anchor="middle">照順序查：/etc/nsswitch.conf</text><text class="dg-sub" x="204" y="136" text-anchor="middle">hosts: files dns</text>
+<polygon class="dg-mask" points="60,220 204,176 348,220 204,264"/><polygon class="dg-focal" points="60,220 204,176 348,220 204,264"/>
+<text class="dg-name" x="204" y="218" text-anchor="middle">/etc/hosts 有 db01 嗎？</text><text class="dg-sub" x="204" y="236" text-anchor="middle">files 這一步</text>
+<rect class="dg-mask" x="448" y="192" width="272" height="56" rx="6"/><rect class="dg-box" x="448" y="192" width="272" height="56" rx="6"/>
+<text class="dg-name" x="584" y="214" text-anchor="middle">結束，回傳 IP</text><text class="dg-sub" x="584" y="232" text-anchor="middle">不會再問 DNS</text>
+<rect class="dg-mask" x="60" y="304" width="288" height="56" rx="6"/><rect class="dg-box" x="60" y="304" width="288" height="56" rx="6"/>
+<text class="dg-name" x="204" y="326" text-anchor="middle">systemd-resolved</text><text class="dg-sub" x="204" y="344" text-anchor="middle">127.0.0.53（本機）</text>
+<rect class="dg-mask" x="60" y="384" width="288" height="56" rx="6"/><rect class="dg-store" x="60" y="384" width="288" height="56" rx="6"/>
+<text class="dg-name" x="204" y="406" text-anchor="middle">各網卡設定的 DNS 伺服器</text><text class="dg-sub" x="204" y="424" text-anchor="middle">netplan 寫的，resolvectl 看得到</text>
+<rect class="dg-mask" x="448" y="304" width="272" height="56" rx="6"/><rect class="dg-opt" x="448" y="304" width="272" height="56" rx="6"/>
+<text class="dg-name" x="584" y="326" text-anchor="middle">dig／nslookup</text><text class="dg-sub" x="584" y="344" text-anchor="middle">只走 DNS，看不到 /etc/hosts</text>
+<rect class="dg-mask" x="212" y="155" width="112" height="18"/><text class="dg-label" x="216" y="168" text-anchor="start">files 先查</text>
+<rect class="dg-mask" x="385" y="197" width="24" height="18"/><text class="dg-label" x="397" y="210" text-anchor="middle">是</text>
+<rect class="dg-mask" x="212" y="277" width="125" height="18"/><text class="dg-label" x="216" y="290" text-anchor="start">否，才輪到 dns</text>
+<rect class="dg-mask" x="357" y="309" width="84" height="18"/><text class="dg-label" x="399" y="322" text-anchor="middle">直接問 DNS</text>
+</svg>
+          </div>
+          <figcaption>圖 2　程式查名稱的路徑：先看 /etc/hosts，查到就結束，查不到才問 DNS。dig 和 nslookup 只走右邊那條，所以看不到 hosts 檔的內容；要確認實際結果用 getent hosts。</figcaption>
+        </figure>
+        <p>查名稱要用 <code>getent hosts 名稱</code>，它和一般程式走同一條路（會看 <code>/etc/hosts</code>）。<code>dig</code>、<code>nslookup</code> 只問 DNS，看不到 <code>/etc/hosts</code> 的內容。</p>
+
+        <h2 id="commands">3. 常用指令與設定檔</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th>要做的事</th><th>指令</th></tr></thead>
+          <tbody>
+            <tr><td>看網卡與位址（簡表）</td><td><code>ip -br addr</code>、<code>ip -br link</code>（通用）</td></tr>
+            <tr><td>看路由（IPv4／IPv6）</td><td><code>ip route</code>、<code>ip -6 route</code>（通用）</td></tr>
+            <tr><td>臨時加／刪位址</td><td><code>ip addr add 10.0.0.5/24 dev ens4</code>、<code>ip addr del …</code>（通用，重開機就沒了）</td></tr>
+            <tr><td>看 netplan 目前合併後的設定</td><td><code>netplan get</code></td></tr>
+            <tr><td>檢查 YAML、套用、試套用</td><td><code>netplan generate</code>、<code>netplan apply</code>、<code>netplan try</code>（120 秒內沒按 Enter 就自動還原）</td></tr>
+            <tr><td>看各網卡的狀態與 DNS</td><td><code>netplan status ens4</code>、<code>resolvectl status ens4</code></td></tr>
+            <tr><td>查名稱（含 /etc/hosts）</td><td><code>getent hosts db01</code>、<code>getent ahosts db01</code>（含 IPv6）</td></tr>
+            <tr><td>主機名稱</td><td><code>hostnamectl</code>、<code>hostnamectl set-hostname web01</code>（通用，systemd 系統）</td></tr>
+          </tbody>
+        </table></div>
+        <p>設定檔：<code>/etc/netplan/*.yaml</code>（依檔名順序合併，數字大的後讀）、<code>/etc/hosts</code>、<code>/etc/hostname</code>、<code>/etc/nsswitch.conf</code>、<code>/etc/systemd/resolved.conf</code>（全系統的 DNS 預設值，一般不用改）。</p>
+
+        <h2 id="steps">4. 實作步驟</h2>
+        <p>下面以第二張網卡 <code>ens4</code> 為例（本站網路題的練習機就是這樣）。<code>eth0</code> 是連線用的網卡，全程不碰它。全部以 root 執行（先 <code>sudo -i</code>）。</p>
+        <h3>4-1 先看現況</h3>
+<pre data-run><code>ip -br addr
+ip route
+ls -l /etc/netplan/
+resolvectl status ens4</code></pre>
+        <h3>4-2 臨時加一個位址（重開機就沒了，用來試）</h3>
+<pre data-run><code>ip addr add 10.99.0.5/24 dev ens4
+ip -br addr show ens4
+ip addr del 10.99.0.5/24 dev ens4</code></pre>
+        <h3>4-3 用 netplan 設定固定 IPv4、IPv6 與 DNS</h3>
+        <p>新開一個檔案，不要改原本的 <code>50-cloud-init.yaml</code>（那是 eth0 的設定）。YAML 只能用空白縮排、不能用 Tab，同一層要對齊。IPv6 位址含冒號，用引號包起來最保險。</p>
+<pre data-run><code>cat &gt; /etc/netplan/60-ens4.yaml &lt;&lt;'EOF'
+network:
+  version: 2
+  ethernets:
+    ens4:
+      addresses:
+        - 192.168.60.11/24
+        - "fd00:60::11/64"
+      nameservers:
+        addresses: [192.168.60.53]
+        search: [lab.example]
+EOF
+<span class="c"># netplan 要求設定檔只有 root 能讀寫，權限太開會一直出警告</span>
+chmod 600 /etc/netplan/60-ens4.yaml
+netplan generate
+netplan apply</code></pre>
+        <p>確認位址與 DNS 都套上了：</p>
+<pre data-run><code>ip -br addr show ens4
+ip -6 addr show dev ens4 scope global
+ping -6 -c 1 fd00:60::11
+resolvectl dns ens4
+resolvectl domain ens4</code></pre>
+        <p>沒寫 <code>dhcp4</code>／<code>dhcp6</code> 時預設就是關閉；題目明確要求「不要用 DHCP」時，也可以寫上 <code>dhcp4: false</code>、<code>dhcp6: false</code> 讓意思更清楚。</p>
+        <div class="box box--tip"><span class="box__label">要設預設閘道時</span><p>寫成 <code>routes:</code> 底下一筆 <code>- to: default</code>、<code>via: 192.168.60.1</code>（IPv6 是 <code>to: "::/0"</code>）。舊寫法 <code>gateway4</code> 已經不建議用，<code>netplan generate</code> 會警告。題目說「不要在這張網卡設閘道」時，就一筆 routes 都不要寫，不然會跟連線用網卡的預設路由打架。</p></div>
+        <h3>4-4 用 /etc/hosts 讓名稱對到 IP</h3>
+<pre data-run><code>echo '192.168.60.20 db01.lab.example db01' &gt;&gt; /etc/hosts
+getent hosts db01
+getent hosts db01.lab.example</code></pre>
+        <h3>4-5 改主機名稱</h3>
+        <p><code>hostnamectl set-hostname</code> 會同時改當下的名稱和 <code>/etc/hostname</code>。Ubuntu 的慣例是在 <code>/etc/hosts</code> 也放一行 <code>127.0.1.1 主機名稱</code>，不然 <code>sudo</code> 每次都會去問 DNS 自己的名稱。題目要求完整網域名稱（FQDN）時，寫成 <code>127.0.1.1 web01.lab.example web01</code>：FQDN 在前、短名在後，<code>hostname -f</code> 才會顯示完整名稱。</p>
+<pre data-run><code>hostnamectl set-hostname web01
+sed -i 's/^127\.0\.1\.1 .*/127.0.1.1 web01/' /etc/hosts
+grep -q '^127\.0\.1\.1 ' /etc/hosts || echo '127.0.1.1 web01' &gt;&gt; /etc/hosts
+hostnamectl --static
+getent hosts web01</code></pre>
+
+        <h2 id="persist">5. 讓設定撐過重開機</h2>
+        <ul>
+          <li><strong>位址、DNS、路由</strong>：寫在 <code>/etc/netplan/*.yaml</code> 才會留下來；只用 <code>ip addr add</code> 加的，重開機就沒了。</li>
+          <li><strong>主機名稱</strong>：<code>hostnamectl set-hostname</code> 已寫進 <code>/etc/hostname</code>；實測 Multipass 的 Ubuntu 24.04 重開機後仍是新名稱。</li>
+          <li><strong>/etc/hosts</strong>：沒開 cloud-init <code>manage_etc_hosts</code> 的機器會保留你的修改。雲端或 Multipass 這類用 cloud-init 開的機器，常設了 <code>manage_etc_hosts: true</code>，每次開機都用範本 <code>/etc/cloud/templates/hosts.debian.tmpl</code> 重寫 <code>/etc/hosts</code>。實測 Multipass 開的 Ubuntu 24.04 重開機後，<code>db01</code> 那一行不見了，<code>127.0.1.1</code> 也被改回原本的主機名稱。這種機器要改範本，或在 <code>/etc/cloud/cloud.cfg.d/</code> 加一個檔案寫 <code>manage_etc_hosts: false</code> 關掉它。用 <code>sudo grep -r manage_etc_hosts /etc/cloud /var/lib/cloud/instance/</code> 可以看是不是這種機器。（本站練習機已經關掉，你改的 /etc/hosts 會留著。）</li>
+          <li>做完先自己確認一次：<code>netplan get</code> 看設定、<code>ip -br addr</code> 看現況、<code>getent hosts</code> 查名稱，三者要一致。</li>
+        </ul>
+
+        <h2 id="trouble">6. 常見錯誤</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th>現象</th><th>原因與處理</th></tr></thead>
+          <tbody>
+            <tr><td><code>netplan apply</code> 出現 <code>Error in network definition</code> 或 <code>expected ...</code></td><td>YAML 縮排錯、用了 Tab、冒號後面少空白。<code>netplan generate</code> 會指出第幾行。</td></tr>
+            <tr><td>每次執行 netplan 都出現 <code>Permissions ... are too open</code></td><td>設定檔權限要 600：<code>chmod 600 /etc/netplan/*.yaml</code>。</td></tr>
+            <tr><td>套用後終端機斷線</td><td>改到連線用的網卡。遠端改主要網卡時用 <code>netplan try</code>，沒按 Enter 確認就會自動還原。</td></tr>
+            <tr><td>位址有了，<code>resolvectl</code> 看不到 DNS</td><td><code>nameservers</code> 寫錯層級（要在該網卡底下，和 <code>addresses</code> 同一層）。</td></tr>
+            <tr><td>改了 <code>/etc/resolv.conf</code>，過一陣子又變回去</td><td>它是 systemd-resolved 管的連結，會被重寫。DNS 要寫在 netplan。</td></tr>
+            <tr><td><code>sudo</code> 變得很慢，或出現 <code>unable to resolve host</code></td><td><code>/etc/hosts</code> 沒有本機名稱，sudo 去問 DNS，而 DNS 剛好連不到。補一行 <code>127.0.1.1 主機名稱</code>。</td></tr>
+            <tr><td><code>ping db01</code> 可以，<code>dig db01</code> 查不到</td><td>正常：<code>dig</code> 只問 DNS，不看 <code>/etc/hosts</code>。驗證 /etc/hosts 用 <code>getent hosts</code>。</td></tr>
+          </tbody>
+        </table></div>
+
+        <h2 id="docs">7. 考場上查哪裡</h2>
+        <ul>
+          <li><code>/usr/share/doc/netplan/examples/</code>：各種情境的 YAML 範例，固定 IP 看 <code>static.yaml</code>、多個位址看 <code>static_multiaddress.yaml</code>、路由看 <code>static-routes.yaml</code>，直接複製改。</li>
+          <li><code>man 5 netplan</code>：YAML 每個欄位的完整說明（<code>addresses</code>、<code>nameservers</code>、<code>routes</code>）。</li>
+          <li><code>man hosts</code>、<code>man nsswitch.conf</code>、<code>man resolvectl</code>、<code>man hostnamectl</code>。</li>
+          <li><code>man ip-address</code>、<code>man ip-route</code>：<code>ip</code> 指令的寫法。</li>
+        </ul>
+        <h3>延伸閱讀（考試時不能用，平常學習用）</h3>
+        <ul>
+          <li><a href="https://ubuntu.com/server/docs/explanation/networking/configuring-networks/" target="_blank" rel="noopener">Ubuntu Server 文件：設定網路（含 netplan 與 ip 指令）</a></li>
+          <li><a href="https://ubuntu.com/server/docs/explanation/networking/about-netplan/" target="_blank" rel="noopener">Ubuntu Server 文件：關於 Netplan</a></li>
+          <li><a href="https://netplan.readthedocs.io/en/stable/netplan-yaml/" target="_blank" rel="noopener">Netplan 官方文件：YAML 設定欄位說明</a></li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man5/nsswitch.conf.5.html" target="_blank" rel="noopener">Ubuntu man page：nsswitch.conf（名稱查詢順序）</a></li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man1/resolvectl.1.html" target="_blank" rel="noopener">Ubuntu man page：resolvectl（查看 systemd-resolved 的 DNS 設定）</a></li>
+        </ul>
+
+        <h2 id="rhel">8. RHEL 系差異</h2>
+        <div class="box box--rhel"><span class="box__label">RHEL／Rocky／Alma 9 跟 Ubuntu 不一樣的地方</span>
+          <ul>
+            <li>沒有 netplan，網路由 NetworkManager 管，用 <code>nmcli</code> 或文字介面 <code>nmtui</code> 設定。例：<code>nmcli con mod ens4 ipv4.method manual ipv4.addresses 192.168.60.11/24 ipv4.dns 192.168.60.53 ipv4.dns-search lab.example</code>，再 <code>nmcli con up ens4</code>；IPv6 用 <code>ipv6.method manual ipv6.addresses …</code>。</li>
+            <li>RHEL 9 的連線設定存在 <code>/etc/NetworkManager/system-connections/*.nmconnection</code>；舊教材的 <code>/etc/sysconfig/network-scripts/ifcfg-*</code> 已不建議使用。</li>
+            <li>DNS 由 NetworkManager 直接寫進 <code>/etc/resolv.conf</code>（預設沒有 systemd-resolved 的 127.0.0.53）。</li>
+            <li><code>ip</code>、<code>hostnamectl</code>、<code>/etc/hosts</code>、<code>getent</code> 的用法相同。</li>
+            <li>Ubuntu 也可以用 nmcli：Desktop 版或把 netplan 的 <code>renderer</code> 設成 <code>NetworkManager</code> 時才有作用；Server 版預設是 networkd，nmcli 不管用。</li>
+          </ul>
+        </div>
+
+        <h2 id="quiz">9. 自我檢查</h2>
+        <div class="quiz">
+          <details><summary>用 <code>ip addr add</code> 設好位址，題目也驗過了，為什麼重開機後就不算？</summary><p><code>ip</code> 只改核心當下的狀態，不會寫進任何設定檔。要寫在 <code>/etc/netplan/</code> 的 YAML，再 <code>netplan apply</code>。</p></details>
+          <details><summary>題目要 DNS 伺服器是 192.168.60.53，可以直接改 <code>/etc/resolv.conf</code> 嗎？</summary><p>不行。Ubuntu 的 <code>/etc/resolv.conf</code> 是 systemd-resolved 管的，會被重寫。寫在 netplan 該網卡的 <code>nameservers: addresses:</code>，用 <code>resolvectl dns ens4</code> 確認。</p></details>
+          <details><summary>在 <code>/etc/hosts</code> 加了一行，怎麼確認系統真的查得到？</summary><p>用 <code>getent hosts 名稱</code>。<code>dig</code>／<code>nslookup</code> 只問 DNS，看不到 /etc/hosts。</p></details>
+        </div>
+
+        <h2 id="practice">10. 去練習</h2>
+        <p>下面的題目會開一台多接一張網卡 <code>ens4</code> 的 Ubuntu，驗收時會重開機，確認設定撐得過重開機。</p>
+        <div class="related" id="related"></div>
+        <div class="note__next" id="note-next"></div>
+      </article>
+    </div>
+  </main>
+
+  <footer class="footer">
+    <div class="footer__inner">
+      本筆記依 netplan 1.1.2（Ubuntu 24.04）的 man page、<code>/usr/share/doc/netplan/examples</code> 與實機操作撰寫，2026-12-09 在 Ubuntu 24.04 測試機執行過全部標示的指令並重開機確認。本站為個人練習用途，與 Linux Foundation、Canonical、Red Hat 無關。
+    </div>
+  </footer>
+</body>
+</html>

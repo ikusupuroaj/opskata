@@ -1,49 +1,60 @@
 <!doctype html>
-<!-- opskata 入口頁。由 server/server.js 提供，需在本機後端下開啟。 -->
+<!-- opskata 首頁：網站介紹，分成基礎學習、題目練習、模擬考試三個入口。由 server/server.js 提供，需在本機後端下開啟。 -->
 <html lang="zh-Hant-TW">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>LFCS 練習入口｜opskata 維運修煉場</title>
+  <title>LFCS 學習與練習｜opskata 維運修煉場</title>
   <link rel="icon" href="assets/img/terminal-window.svg" type="image/svg+xml">
   <link rel="stylesheet" href="assets/css/style.css">
   <script src="assets/js/theme.js"></script>
+  <script src="assets/js/lfcs.js" defer></script>
   <script src="assets/js/progress.js" defer></script>
-  <script src="assets/js/portal.js" defer></script>
+  <script src="assets/js/home.js" defer></script>
 </head>
 <body>
   <header class="nav">
     <div class="nav__inner">
-      <a class="nav__brand" href="./"><span class="nav__dot" aria-hidden="true"></span>opskata 維運修煉場</a>
+      <a class="nav__brand" href="./" aria-current="page"><span class="nav__dot" aria-hidden="true"></span>opskata 維運修煉場</a>
       <span class="pill">預覽版</span>
+      <nav class="nav__menu" aria-label="主選單">
+        <a class="nav__link" href="learn/">基礎學習</a>
+        <a class="nav__link" href="practice.html">題目練習</a>
+        <a class="nav__link" href="exam.html">模擬考</a>
+      </nav>
       <span class="nav__spacer"></span>
-      <a class="nav__link" href="exam.html">模擬考</a>
-      <a class="nav__link" href="#rules">實考規則</a>
-      <a class="nav__link" href="#domains">考試範圍</a>
     </div>
   </header>
 
   <main class="page">
     <section class="hero" aria-labelledby="hero-title">
       <p class="hero__eyebrow">LFCS · Linux Foundation Certified System Administrator</p>
-      <h1 class="hero__title" id="hero-title">LFCS 練習入口</h1>
-      <p class="hero__lead">LFCS 是實作型考試：在真的 Linux 終端機裡把題目要求做出來，系統自動檢查結果。這裡依官方考試範圍拆成 34 項能力，每一題配一台真的 Ubuntu 練習機：先看英文實考題型試著獨立完成，卡住再看步驟與提示，最後按下驗證。</p>
+      <h1 class="hero__title" id="hero-title">先學會，再練熟，<br>最後照實考規則考一次</h1>
+      <p class="hero__lead">LFCS 是實作型考試：在真的 Linux 終端機裡把題目要求做出來，系統只檢查結果。這裡依官方考試範圍拆成 34 項能力，每一項都有學習筆記、配一台真的練習機的實作題，以及隨機抽題的模擬考。</p>
     </section>
 
-    <section class="warmup" id="warmup" aria-labelledby="warmup-title" hidden>
-      <div class="warmup__text">
-        <h2 class="warmup__title" id="warmup-title">第一次來？先做 5 分鐘暖身題</h2>
-        <p class="warmup__lead">建立練習機、在終端機打指令、按驗證看結果。三個小步驟，每步都有完整解答，做一次就知道怎麼練。</p>
-      </div>
-      <a class="btn btn--primary" id="warmup-go" href="#"><span class="icon icon--play" aria-hidden="true"></span>開始暖身</a>
-    </section>
-
-    <section class="examlink" aria-labelledby="examlink-title">
-      <div class="warmup__text">
-        <h2 class="warmup__title" id="examlink-title">練得差不多了？照實考規則考一次</h2>
-        <p class="warmup__lead">隨機抽題、只給英文題目、計時不暫停，交卷後看各領域得分。正式版 2 小時、短版 40 分鐘。</p>
-      </div>
-      <a class="btn" href="exam.html"><span class="icon icon--play" aria-hidden="true"></span>模擬考</a>
+    <section class="paths" aria-label="三個入口">
+      <a class="path" href="learn/">
+        <span class="path__step">第 1 步</span>
+        <h2 class="path__title">LFCS 基礎學習</h2>
+        <p class="path__desc">每項能力一份筆記：考什麼、觀念、常用指令與設定檔、可照著打的步驟、怎麼讓設定撐過重開機、考場上能查哪個 man。以 Ubuntu 為主，附 RHEL 系差異。</p>
+        <p class="path__meta" id="path-learn">基礎篇 6 項＋考試範圍 34 項</p>
+        <span class="path__go">開始學習<span class="icon icon--play" aria-hidden="true"></span></span>
+      </a>
+      <a class="path" href="practice.html">
+        <span class="path__step">第 2 步</span>
+        <h2 class="path__title">LFCS 題目練習</h2>
+        <p class="path__desc">選一題，系統開出真的 Linux 虛擬機，故障已經預先埋好。在瀏覽器的終端機動手做，按「驗證」逐步批改；卡住依序看「方向 → 指令 → 完整做法」三層提示。</p>
+        <p class="path__meta" id="path-practice">34 項能力，每項至少一題</p>
+        <span class="path__go">開始練習<span class="icon icon--play" aria-hidden="true"></span></span>
+      </a>
+      <a class="path" href="exam.html">
+        <span class="path__step">第 3 步</span>
+        <h2 class="path__title">LFCS 模擬考試</h2>
+        <p class="path__desc">照實考規則：隨機抽題、只給英文題目、計時不暫停、每次數字不同。交卷後看總分、各領域弱點，以及每一題每一步的對錯，再回頭複習對應的筆記。</p>
+        <p class="path__meta">正式版 21 題 2 小時・短版 6 題 40 分鐘</p>
+        <span class="path__go">進入模擬考<span class="icon icon--play" aria-hidden="true"></span></span>
+      </a>
     </section>
 
     <section class="facts" aria-label="考試基本資訊">
@@ -61,15 +72,15 @@
       <div class="rules">
         <div class="rules__item">
           <h3 class="rules__title">先確認自己在對的主機上</h3>
-          <p class="rules__text">每題會指定一台主機，要從起點主機 <code>base</code> 用 <code>ssh</code> 過去，做完 <code>exit</code> 回來，不能在主機之間再 ssh。做在錯的主機上，整題 0 分。</p>
+          <p class="rules__text">每題會指定一台主機，要從起點主機 <code>base</code> 用 <code>ssh</code> 過去，做完 <code>exit</code> 回來，不能在主機之間再 ssh。做在錯的主機上，那一題就是零分。</p>
         </div>
         <div class="rules__item">
           <h3 class="rules__title">設定要能撐過重開機</h3>
-          <p class="rules__text">掛載寫進 <code>/etc/fstab</code>、核心參數寫進 <code>/etc/sysctl.d/</code>、服務記得 <code>enable</code>、防火牆規則要存檔。只在當下生效的設定，常常就是失分原因。</p>
+          <p class="rules__text">掛載寫進 <code>/etc/fstab</code>、核心參數寫進 <code>/etc/sysctl.d/</code>、服務記得 <code>enable</code>、防火牆規則要存檔。只在當下生效的設定，常常在批改前的重開機後就不見了。</p>
         </div>
         <div class="rules__item">
           <h3 class="rules__title">只能查 man 和 /usr/share 文件</h3>
-          <p class="rules__text">考試不能上網。練習時也盡量只用 <code>man</code>、<code>--help</code>、<code>man -k</code>（apropos）找答案，提示看越少越好。</p>
+          <p class="rules__text">考試不能上網。練習時也盡量只用 <code>man</code>、<code>--help</code>、<code>man -k</code>（apropos）找答案，提示看越少越好。每份學習筆記最後都會寫「考場上查哪裡」。</p>
         </div>
         <div class="rules__item">
           <h3 class="rules__title">一題不要卡太久</h3>
@@ -78,20 +89,8 @@
       </div>
     </section>
 
-    <section class="section" id="domains" aria-labelledby="domains-title">
-      <div class="section__head">
-        <h2 class="section__title" id="domains-title">考試範圍與練習</h2>
-        <p class="section__note">領域、權重與能力項目依 LFOSSA LFCS 考試頁（2026-12-03 查證）；中文為本站翻譯</p>
-      </div>
-      <div class="progress" id="progress" hidden>
-        <p class="progress__text"><span class="progress__count" id="progress-count"></span><span class="progress__note">進度只存在這台電腦的這個瀏覽器；換電腦、換瀏覽器或清除瀏覽資料就不見了。</span></p>
-        <button class="btn btn--ghost" id="progress-clear" type="button"><span class="icon icon--trash" aria-hidden="true"></span>清除進度</button>
-      </div>
-      <div class="domains" id="domain-grid" aria-live="polite"></div>
-    </section>
-
     <section class="section" aria-label="說明">
-      <p class="callout">34 項能力都已有練習（共 35 題）。練習機使用 Ubuntu 24.04，只有 SELinux 題使用 Fedora；官方表示考試與發行版無關，實考版本未確認。</p>
+      <p class="callout">練習機使用 Ubuntu 24.04，只有 SELinux 題使用 Fedora；官方表示考試與發行版無關，實考版本未確認。學習筆記以 Ubuntu 的做法為主，指令盡量寫成各發行版通用，RHEL 系不同的地方另外標出。</p>
     </section>
   </main>
 
