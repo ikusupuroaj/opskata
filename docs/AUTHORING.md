@@ -57,7 +57,8 @@ node scripts/selftest-lab.js <題目 id> --rounds 3   # 在練習主機上：開
 4. 實機檢查：`scripts/note-vm.sh <帳號@練習主機> public/learn/S1.html --disks 1G,1G --after-reboot 'findmnt /srv/web'` 會開一台全新的 Ubuntu 24.04 測試機、準備環境、依序執行所有 `data-run` 區塊（任何一行失敗就停）、需要時重開機再檢查，最後刪掉測試機。`--disks` 建練習磁碟（loop10 起，和練習機同一段程式，開機自動接回），`--prelude` 加其他準備指令（現有 `note-preludes/dummy-ens4.sh` 假網卡），`--keep` 保留測試機。底層是 `scripts/run-note.js`（只把指令抽成腳本）。每題該用哪些選項見 `NOTE_PRODUCTION.md` 第 5 節。圖的檢查：`python3 scripts/check-diagrams.py public/learn/*.html`。
 5. 內容以 Ubuntu 為主、指令盡量通用，RHEL 系的不同寫在「RHEL 系差異」框。參考書籍只當題材，不複製原文與範例。
 6. 圖解：抽象的觀念（分層、流程、判斷）每份至少 1～2 張，照 diagram-design skill 的規範畫成內嵌 SVG（`<figure class="fig"><div class="fig__wrap"><svg viewBox="0 0 736 高度">`，下方 `<figcaption>圖 N　說明</figcaption>`）。顏色與字型只用 style.css「筆記圖解」那組 class（`.dg-box`、`.dg-focal`、`.dg-line`、`.dg-name`、`.dg-sub`…），不寫死顏色，深淺色模式才會跟著切換；每張圖要有 `<title>` 與 `<desc>`，id 用筆記代號當前綴（例如 `lvm-`、`n1-`）。範本見 S1.html 的兩張圖。
-7. 延伸閱讀：放在第 7 段後面（`<h3>`，不要新增 `<h2>`），只連官方或權威文件（Ubuntu Server 文件、manpages.ubuntu.com、man7.org；RHEL 文件不放），每個連結都要實際打開確認；不嵌入別人的圖片或文字。
+7. 讀者與文字：讀者設定為不懂 Linux 的人，名詞第一次出現就用白話解釋、先講為什麼再講怎麼做；寫完用 speak-human-tw 去 AI 味（直接改，程式碼、指令、數字、連結不動）。細節見 NOTE_PRODUCTION.md 原則 8、9。
+8. 延伸閱讀：放在第 7 段後面（`<h3>`，不要新增 `<h2>`），只連官方或權威文件（Ubuntu Server 文件、manpages.ubuntu.com、man7.org；RHEL 文件不放），每個連結都要實際打開確認；不嵌入別人的圖片或文字。
 
 ## 程式結構
 

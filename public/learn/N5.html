@@ -1,0 +1,413 @@
+<!doctype html>
+<!-- 學習筆記 N5：封包過濾、埠轉址與 NAT。指令區塊標 data-run 的會由 scripts/run-note.js 抽出來在 Ubuntu 24.04 測試機上實際執行。 -->
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>N5 封包過濾、埠轉址與 NAT｜基礎學習｜opskata 維運修煉場</title>
+  <link rel="icon" href="../assets/img/terminal-window.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../assets/css/style.css">
+  <script src="../assets/js/theme.js"></script>
+  <script src="../assets/js/lfcs.js" defer></script>
+  <script src="../assets/js/progress.js" defer></script>
+  <script src="../assets/js/note.js" defer></script>
+</head>
+<body>
+  <header class="nav">
+    <div class="nav__inner">
+      <a class="nav__brand" href="../"><span class="nav__dot" aria-hidden="true"></span>opskata 維運修煉場</a>
+      <span class="pill">預覽版</span>
+      <nav class="nav__menu" aria-label="主選單">
+        <a class="nav__link" href="./" aria-current="page">基礎學習</a>
+        <a class="nav__link" href="../practice.html">題目練習</a>
+        <a class="nav__link" href="../exam.html">模擬考</a>
+      </nav>
+      <span class="nav__spacer"></span>
+    </div>
+  </header>
+
+  <main class="page">
+    <div class="note-layout">
+      <nav class="note-toc" id="note-toc" aria-label="本頁目錄"></nav>
+      <article class="note" data-comp="N5">
+        <p class="note__crumb"><a href="./">基礎學習</a> › 網路</p>
+        <h1 class="note__title">封包過濾、埠轉址與 NAT：讓 node01 當閘道</h1>
+        <p class="note__en">N5 · Configure packet filtering, port redirection, and NAT</p>
+        <div class="note__meta"><span class="pill">網路・權重 25%</span><span class="pill">Ubuntu 24.04 實測</span><span class="pill">約 45 分鐘</span></div>
+
+        <h2 id="exam">1. 這項能力考什麼</h2>
+        <p>伺服器常常要當「閘道」：外面的人只連得到它，它再把請求轉給後面的內部主機。同時它自己也要有基本的防護，不讓人連到不該開放的服務。這項能力包含三件相關的事：封包過濾（決定哪些網路封包放行、哪些丟掉）、埠轉址（把連到這台的某個埠的請求，轉給另一台機器的某個埠）、NAT（Network Address Translation，網路位址轉換，在封包經過時改寫它上面的位址）。</p>
+        <p><strong>實考是三台主機</strong>：<code>base</code> 是你坐的起點機（用來測試），<code>node01</code> 是閘道（所有設定都在這台做），<code>node02</code> 是後面的內部網站（80 埠）。典型題目有三件事，最後一句通常是「重開機後都要有效」：</p>
+        <ul>
+          <li>開啟 node01 的 IPv4 轉送（IP forwarding）。</li>
+          <li>把 node01 的某個埠（例如 8080）轉到 node02 的 80 埠，讓 base 執行 <code>curl http://node01:8080/</code> 拿到 node02 的網頁。</li>
+          <li>擋掉別台主機連到 node01 的 8000 埠（那是內部管理服務），但服務本身要繼續執行，而且不能擋到 SSH（22 埠）。</li>
+        </ul>
+        <p>看到下列字眼就是這一項：</p>
+        <ul>
+          <li><code>firewall</code>、<code>packet filtering</code>、<code>block</code>、<code>drop</code>、<code>reject</code></li>
+          <li><code>port forwarding</code>、<code>redirect</code>、<code>DNAT</code>、<code>SNAT</code>、<code>masquerade</code>、<code>NAT</code></li>
+          <li><code>IP forwarding</code>、<code>ip_forward</code>、<code>nftables</code>、<code>iptables</code>、<code>firewalld</code>、<code>ufw</code></li>
+        </ul>
+        <p>這些名詞的白話意思如下：</p>
+        <ul>
+          <li>封包（packet）：網路上傳送資料時切成的小包裹，每個包裹上都寫著「從哪個位址的哪個埠，送到哪個位址的哪個埠」。</li>
+          <li>防火牆：依規則檢查封包，決定放行還是丟掉的機制。在 Linux 裡，真正做事的是核心裡的 netfilter，<code>nftables</code>、<code>iptables</code>、<code>ufw</code> 都只是用來寫規則的不同工具。</li>
+          <li>DNAT（Destination NAT，目的地位址轉換）：改封包上的「目的地」。埠轉址就是 DNAT：寫著「送到 node01:8080」的封包，被改成「送到 node02:80」。</li>
+          <li>masquerade（偽裝，SNAT 的一種）：改封包上的「來源」，把它換成閘道自己的位址，這樣 node02 的回覆才會送回閘道。</li>
+          <li>IP forwarding（IP 轉送）：允許這台機器幫別人轉送封包（收到不是給自己的封包時，往下一站送出去）。</li>
+        </ul>
+        <p><strong>誰在哪一台做什麼</strong>：</p>
+        <div class="table-wrap"><table>
+          <thead><tr><th>在哪台</th><th>要做的事</th></tr></thead>
+          <tbody>
+            <tr><td>node01（閘道）</td><td>開 IP 轉送；寫過濾與 NAT 規則；讓規則開機自動載入。全部在這台做。</td></tr>
+            <tr><td>base（起點機）</td><td>只用來測試：<code>curl http://node01:8080/</code>、<code>curl http://node01:8000/</code></td></tr>
+            <tr><td>node02（內部網站）</td><td>已經準備好，不用動</td></tr>
+          </tbody>
+        </table></div>
+        <p><strong>本篇的示範方式</strong>：為了一台機器就能練習，下面用 network namespace（網路命名空間，可以想成把一台電腦隔成幾間獨立的房間，每間有自己的網卡與位址）做出另外兩台：<code>web</code> 房間扮演 node02，<code>base</code> 房間扮演 base，這台機器本身扮演 node01，房間之間用 veth（虛擬網路線）接起來。位址如下：</p>
+        <div class="table-wrap"><table>
+          <thead><tr><th>角色</th><th>在示範裡是</th><th>位址</th></tr></thead>
+          <tbody>
+            <tr><td>base</td><td><code>base</code> 房間</td><td>10.60.0.2</td></tr>
+            <tr><td>node01 面向 base 的網卡</td><td>這台機器的 <code>vb0</code></td><td>10.60.0.1</td></tr>
+            <tr><td>node01 面向 node02 的網卡</td><td>這台機器的 <code>vw0</code></td><td>10.50.0.1</td></tr>
+            <tr><td>node02（80 埠網站）</td><td><code>web</code> 房間</td><td>10.50.0.2</td></tr>
+          </tbody>
+        </table></div>
+        <p>指令和實考一樣，只是位址不同。實考的位址用 <code>getent hosts node02</code> 查（本站練習題的解答也是這樣做）。</p>
+
+        <h2 id="concept">2. 觀念</h2>
+        <h3>封包經過閘道的路徑</h3>
+        <p>封包進到 node01 後，不是一次就處理完，而是依序經過幾個「檢查點」（netfilter 叫它 hook，掛鉤）。每個檢查點可以掛規則。看下面這張圖，注意兩個綠色的檢查點：</p>
+        <figure class="fig">
+          <div class="fig__wrap">
+<svg viewBox="0 0 736 350" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="n5-path-title n5-path-desc">
+<title id="n5-path-title">封包經過閘道 node01 時的路徑</title>
+<desc id="n5-path-desc">從 base 來的封包先經過 prerouting 把目的地改成 node02 的 80 埠，再由路由判斷是給本機還是給別台；給別台的走轉送，經 postrouting 把來源改成 node01 後送到 node02；給本機的先經過 input 規則，8000 埠被丟掉。</desc>
+<defs><marker id="n5-path-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head" points="0 0, 8 3, 0 6"/></marker></defs>
+<line class="dg-line" x1="104" y1="72" x2="104" y2="120" marker-end="url(#n5-path-arrow)"/>
+<line class="dg-line" x1="208" y1="148" x2="264" y2="148" marker-end="url(#n5-path-arrow)"/>
+<line class="dg-line" x1="472" y1="148" x2="528" y2="148" marker-end="url(#n5-path-arrow)"/>
+<line class="dg-line" x1="632" y1="176" x2="632" y2="250" marker-end="url(#n5-path-arrow)"/>
+<line class="dg-line" x1="368" y1="192" x2="368" y2="250" marker-end="url(#n5-path-arrow)"/>
+<line class="dg-line" x1="264" y1="278" x2="208" y2="278" marker-end="url(#n5-path-arrow)"/>
+<rect class="dg-mask" x="0" y="16" width="208" height="56" rx="6"/><rect class="dg-box" x="0" y="16" width="208" height="56" rx="6"/>
+<text class="dg-name" x="104" y="38" text-anchor="middle">base 的封包</text><text class="dg-sub" x="104" y="56" text-anchor="middle">curl node01:8080</text>
+<rect class="dg-mask" x="0" y="120" width="208" height="56" rx="6"/><rect class="dg-focal" x="0" y="120" width="208" height="56" rx="6"/>
+<text class="dg-name" x="104" y="142" text-anchor="middle">prerouting</text><text class="dg-sub" x="104" y="160" text-anchor="middle">DNAT：改目的地</text>
+<polygon class="dg-mask" points="264,148 368,104 472,148 368,192"/><polygon class="dg-box" points="264,148 368,104 472,148 368,192"/>
+<text class="dg-name" x="368" y="146" text-anchor="middle">路由判斷</text><text class="dg-sub" x="368" y="163" text-anchor="middle">封包要給誰？</text>
+<rect class="dg-mask" x="528" y="120" width="208" height="56" rx="6"/><rect class="dg-focal" x="528" y="120" width="208" height="56" rx="6"/>
+<text class="dg-name" x="632" y="142" text-anchor="middle">postrouting</text><text class="dg-sub" x="632" y="160" text-anchor="middle">masquerade：改來源</text>
+<rect class="dg-mask" x="528" y="250" width="208" height="56" rx="6"/><rect class="dg-box" x="528" y="250" width="208" height="56" rx="6"/>
+<text class="dg-name" x="632" y="272" text-anchor="middle">node02</text><text class="dg-sub" x="632" y="290" text-anchor="middle">80 埠的網站</text>
+<rect class="dg-mask" x="264" y="250" width="208" height="56" rx="6"/><rect class="dg-box" x="264" y="250" width="208" height="56" rx="6"/>
+<text class="dg-name" x="368" y="272" text-anchor="middle">input</text><text class="dg-sub" x="368" y="290" text-anchor="middle">tcp dport 8000 drop</text>
+<rect class="dg-mask" x="0" y="250" width="208" height="56" rx="6"/><rect class="dg-store" x="0" y="250" width="208" height="56" rx="6"/>
+<text class="dg-name" x="104" y="272" text-anchor="middle">本機服務</text><text class="dg-sub" x="104" y="290" text-anchor="middle">8000 埠 lab-admin</text>
+<rect class="dg-mask" x="483.5" y="127" width="33" height="16" rx="2"/><text class="dg-label" x="500" y="140" text-anchor="middle">轉送</text>
+<rect class="dg-mask" x="372" y="213" width="45.5" height="16" rx="2"/><text class="dg-label" x="376" y="226" text-anchor="start">給本機</text>
+<rect class="dg-mask" x="219.5" y="257" width="33" height="16" rx="2"/><text class="dg-label" x="236" y="270" text-anchor="middle">放行</text>
+<text class="dg-note" x="0" y="334" text-anchor="start">連 8080：目的地被改成 node02:80，走轉送。連 8000：給本機，在 input 被丟掉。</text>
+</svg>
+          </div>
+          <figcaption>圖 1　封包走的路。綠色兩處是你要設定的地方：prerouting 改目的地（埠轉址），postrouting 改來源（讓 node02 的回覆走回 node01）。連 8000 埠的封包是給本機的，在 input 這一關被擋。</figcaption>
+        </figure>
+        <ol>
+          <li><code>prerouting</code>（路由之前）：封包剛進來，還沒決定要送去哪。DNAT 在這裡改目的地。</li>
+          <li>路由判斷：核心看目的地位址，決定這個封包是給本機自己的，還是要轉給別台。</li>
+          <li>給本機的走 <code>input</code>：過濾規則（例如擋 8000 埠）在這裡。給別台的走 <code>forward</code>（轉送），再經過 <code>postrouting</code>（路由之後），masquerade 在這裡改來源。</li>
+        </ol>
+        <p>為什麼埠轉址要「兩條規則加一個開關」才會通？一條一條看：</p>
+        <ul>
+          <li><strong>DNAT 規則</strong>：把送到 8080 的封包目的地改成 node02:80。沒有它，8080 沒人在聽，<code>curl</code> 會立刻報 <code>Couldn't connect to server</code>。</li>
+          <li><strong>IP 轉送開關</strong>：Linux 預設不幫別人轉送封包，實測全新機器 <code>net.ipv4.ip_forward = 0</code>。沒開的話，DNAT 改完目的地也送不出去，<code>curl</code> 會卡住逾時。</li>
+          <li><strong>masquerade 規則</strong>：base 的封包送到 node02 時，來源位址還是 base 的。node02 不知道怎麼回給 base（它的路由表裡沒有 base 那個網段），回覆就掉了。masquerade 把來源改成 node01 的位址，node02 就會回給 node01，node01 再依記錄改回去送給 base。實測少了它，<code>curl</code> 同樣逾時。</li>
+        </ul>
+        <p>本站練習題的標準解答也有加 masquerade，所以考試時照加。</p>
+        <h3>nftables 的結構</h3>
+        <p>nftables 的規則是三層：table（表，用來分組，要指定位址家族，<code>ip</code> 是 IPv4、<code>ip6</code> 是 IPv6、<code>inet</code> 同時管兩者）、chain（鏈，掛在某個檢查點，要寫 <code>type</code>、<code>hook</code>、<code>priority</code> 和預設動作 <code>policy</code>）、rule（規則，一條一條比對封包）。鏈上這四項的白話意思：<code>type</code> 是這條鏈做什麼用（<code>filter</code> 是過濾、<code>nat</code> 是改位址）；<code>hook</code> 是掛在上面說的哪個檢查點（<code>prerouting</code>、<code>input</code>、<code>forward</code>、<code>postrouting</code>）；<code>priority</code> 是同一個檢查點掛了好幾條鏈時誰先跑，數字小的先跑，<code>dstnat</code>（等於 -100）、<code>srcnat</code>（等於 100）是 nftables 幫常用數字取的名字，意思是「改目的地的 NAT 排在前面」「改來源的 NAT 排在後面」；<code>policy</code> 是封包沒被任何規則命中時的預設動作，<code>accept</code> 放行、<code>drop</code> 丟掉。</p>
+        <p>Ubuntu 24.04 的現況（都是實測）：</p>
+        <ul>
+          <li><code>iptables</code> 指令還在，但它是 <code>iptables v1.8.10 (nf_tables)</code>，也就是新後端，用它加的規則，<code>nft list ruleset</code> 看得到。</li>
+          <li><code>nftables.service</code> 預設是關的（<code>disabled</code>、<code>inactive</code>）；它啟動時會載入 <code>/etc/nftables.conf</code>（<code>ExecStart</code> 與 <code>ExecReload</code> 都是 <code>nft -f /etc/nftables.conf</code>），停止時會把所有規則清空（<code>ExecStop</code> 是 <code>nft flush ruleset</code>）。</li>
+          <li>預設的 <code>/etc/nftables.conf</code> 只有一個 <code>table inet filter</code>，三條鏈都是空的，檔案開頭有 <code>flush ruleset</code>（先清掉現有的規則再載入，所以這份檔案是「整個規則集」的唯一來源）。</li>
+        </ul>
+        <figure class="fig">
+          <div class="fig__wrap">
+<svg viewBox="0 0 736 330" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="n5-steps-title n5-steps-desc">
+<title id="n5-steps-title">設定閘道的步驟</title>
+<desc id="n5-steps-desc">先開啟 IP 轉送並寫進 sysctl.d，再把過濾與 NAT 規則寫進 /etc/nftables.conf，用 nft -c 檢查語法，啟用 nftables 服務，最後從 base 測試並在重開機後再測一次。</desc>
+<defs><marker id="n5-steps-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head" points="0 0, 8 3, 0 6"/></marker></defs>
+<line class="dg-line" x1="208" y1="52" x2="264" y2="52" marker-end="url(#n5-steps-arrow)"/>
+<line class="dg-line" x1="472" y1="52" x2="528" y2="52" marker-end="url(#n5-steps-arrow)"/>
+<line class="dg-line" x1="632" y1="80" x2="632" y2="150" marker-end="url(#n5-steps-arrow)"/>
+<line class="dg-line" x1="528" y1="178" x2="472" y2="178" marker-end="url(#n5-steps-arrow)"/>
+<line class="dg-line" x1="264" y1="178" x2="208" y2="178" marker-end="url(#n5-steps-arrow)"/>
+<rect class="dg-mask" x="0" y="24" width="208" height="56" rx="6"/><rect class="dg-focal" x="0" y="24" width="208" height="56" rx="6"/>
+<text class="dg-name" x="104" y="46" text-anchor="middle">1 開 IP 轉送</text><text class="dg-sub" x="104" y="64" text-anchor="middle">sysctl.d 寫成檔案</text>
+<rect class="dg-mask" x="264" y="24" width="208" height="56" rx="6"/><rect class="dg-focal" x="264" y="24" width="208" height="56" rx="6"/>
+<text class="dg-name" x="368" y="46" text-anchor="middle">2 寫規則</text><text class="dg-sub" x="368" y="64" text-anchor="middle">/etc/nftables.conf</text>
+<rect class="dg-mask" x="528" y="24" width="208" height="56" rx="6"/><rect class="dg-box" x="528" y="24" width="208" height="56" rx="6"/>
+<text class="dg-name" x="632" y="46" text-anchor="middle">3 檢查語法</text><text class="dg-sub" x="632" y="64" text-anchor="middle">nft -c -f</text>
+<rect class="dg-mask" x="528" y="150" width="208" height="56" rx="6"/><rect class="dg-box" x="528" y="150" width="208" height="56" rx="6"/>
+<text class="dg-name" x="632" y="172" text-anchor="middle">4 啟用服務</text><text class="dg-sub" x="632" y="190" text-anchor="middle">enable --now nftables</text>
+<rect class="dg-mask" x="264" y="150" width="208" height="56" rx="6"/><rect class="dg-box" x="264" y="150" width="208" height="56" rx="6"/>
+<text class="dg-name" x="368" y="172" text-anchor="middle">5 從 base 測試</text><text class="dg-sub" x="368" y="190" text-anchor="middle">curl 8080、curl 8000</text>
+<rect class="dg-mask" x="0" y="150" width="208" height="56" rx="6"/><rect class="dg-box" x="0" y="150" width="208" height="56" rx="6"/>
+<text class="dg-name" x="104" y="172" text-anchor="middle">6 重開機再測</text><text class="dg-sub" x="104" y="190" text-anchor="middle">規則、轉送都還在</text>
+<text class="dg-note" x="0" y="250" text-anchor="start">實考的 node01 是真的一台主機，不用建示範環境。</text>
+<text class="dg-note" x="0" y="272" text-anchor="start">每改一次規則，都用 nft list ruleset 看計數，確認封包真的有命中。</text>
+</svg>
+          </div>
+          <figcaption>圖 2　設定順序：轉送、規則、檢查、啟用、測試。第 1、2 步最容易漏，也是重開機後會消失的原因。</figcaption>
+        </figure>
+
+        <h2 id="commands">3. 常用指令與設定檔</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th>要做的事</th><th>指令</th></tr></thead>
+          <tbody>
+            <tr><td>看全部規則（含計數）</td><td><code>nft list ruleset</code>；只看一個表：<code>nft list table ip nat</code>；顯示編號：<code>nft -a list ruleset</code></td></tr>
+            <tr><td>檢查規則檔語法（不套用）</td><td><code>nft -c -f /etc/nftables.conf</code>（沒輸出就是正確）</td></tr>
+            <tr><td>載入規則檔</td><td><code>nft -f /etc/nftables.conf</code>；或 <code>systemctl reload nftables</code>（實際做的事一樣）</td></tr>
+            <tr><td>開機自動載入</td><td><code>systemctl enable --now nftables</code>；看 <code>systemctl is-enabled nftables</code></td></tr>
+            <tr><td>臨時加規則</td><td><code>nft add table ip nat</code>、<code>nft add chain …</code>、<code>nft add rule …</code>（只在當下有效，重開機就沒了）</td></tr>
+            <tr><td>刪一條規則</td><td><code>nft -a list chain …</code> 找到 <code># handle 編號</code>，再 <code>nft delete rule 家族 表 鏈 handle 編號</code></td></tr>
+            <tr><td>清空所有規則</td><td><code>nft flush ruleset</code>（所有規則全部清掉，包含別的工具建的。清完後沒有任何規則，封包全部放行，所以不會因此斷線；真正會斷線的是載入了 <code>policy drop</code> 卻沒放行 22 埠的規則，見 4-6）</td></tr>
+            <tr><td>看／開 IP 轉送</td><td><code>sysctl net.ipv4.ip_forward</code>；永久：寫進 <code>/etc/sysctl.d/60-ip-forward.conf</code>，再 <code>sysctl -p 檔案</code></td></tr>
+            <tr><td>測試連線</td><td>在 base 用 <code>curl -sS -m 3 網址</code>（<code>-m 3</code> 最多等 3 秒）</td></tr>
+          </tbody>
+        </table></div>
+        <p>常用的規則寫法（寫在 <code>/etc/nftables.conf</code> 的 chain 裡）：</p>
+        <ul>
+          <li>擋掉某埠：<code>tcp dport 8000 drop</code>（丟掉，不回應，對方會卡住逾時）或 <code>tcp dport 8000 reject</code>（丟掉並回「拒絕」，對方立刻失敗）。實測 <code>drop</code> 時 <code>curl</code> 逾時，<code>reject</code> 時立刻報 <code>Couldn't connect to server</code>。</li>
+          <li>埠轉址：<code>tcp dport 8080 dnat to 10.50.0.2:80</code>（鏈要是 <code>type nat hook prerouting</code>）。</li>
+          <li>偽裝：<code>ip daddr 10.50.0.2 tcp dport 80 masquerade</code>（鏈要是 <code>type nat hook postrouting</code>）。</li>
+          <li>加上 <code>counter</code> 可以記錄命中了幾個封包，排錯很有用。</li>
+        </ul>
+        <p>用舊的 <code>iptables</code> 寫同樣的事，等價的指令如下。實測這幾行在 24.04 上跑得通，效果和 nftables 一樣；但它們只在當下有效，要永久保存得另外裝 <code>iptables-persistent</code>（實測預設沒有裝）。同一台機器上不要兩套工具混著用：實測 <code>nft list ruleset</code> 會在 iptables 建的表前面印出 <code># Warning: table ip nat is managed by iptables-nft, do not touch!</code>。</p>
+<pre>iptables -t nat -A PREROUTING -p tcp --dport 8080 -j DNAT --to-destination 10.50.0.2:80
+iptables -t nat -A POSTROUTING -d 10.50.0.2 -p tcp --dport 80 -j MASQUERADE
+iptables -A INPUT -p tcp --dport 8000 -j DROP</pre>
+
+        <h2 id="steps">4. 實作步驟</h2>
+        <p>全部以 root 執行，先打 <code>sudo -i</code> 切換成 root。</p>
+        <h3>4-1 先看現況</h3>
+        <p>六行依序是：IP 轉送開關、nftables 服務是否開機啟動與是否在跑、預設的規則檔、目前核心裡的規則、<code>iptables</code> 的版本、官方附的範例規則檔放在哪。這一段只是查看。</p>
+<pre data-run><code>sysctl net.ipv4.ip_forward
+systemctl is-enabled nftables || true
+systemctl is-active nftables || true
+cat /etc/nftables.conf
+nft list ruleset
+iptables --version
+ls /usr/share/doc/nftables/examples/</code></pre>
+        <p>成功的樣子：<code>net.ipv4.ip_forward = 0</code>；<code>disabled</code>、<code>inactive</code>；規則檔只有三條空鏈；<code>nft list ruleset</code> 沒有輸出（目前沒有任何規則）；<code>iptables v1.8.10 (nf_tables)</code>；最後列出 <code>nat.nft</code>、<code>inet-filter.nft</code> 等範例檔。</p>
+        <h3>4-2 建立示範環境（實考時不用這一步）</h3>
+        <p>實考有三台真的主機，這一步只是在一台機器上做出替身。先把建環境的指令存成一個腳本 <code>/usr/local/sbin/lab-netns.sh</code>，因為示範環境重開機就會消失，之後要重新建。腳本做的事：建兩個房間 <code>web</code>、<code>base</code>；用 veth 把它們各接到這台機器；給每個網卡位址並啟用；<code>base</code> 房間用這台機器當預設閘道；在 <code>web</code> 房間開一個 80 埠的網站（用 <code>systemd-run</code>：它叫 systemd 把一個指令當成背景服務跑起來，<code>--unit=lab-web-ns</code> 是替這個服務取名字，之後可以用 <code>systemctl stop lab-web-ns</code> 停掉）。注意 <code>web</code> 房間<strong>故意沒有設預設閘道</strong>，這樣它就和真實的 node02 一樣，不知道怎麼回給別的網段。</p>
+<pre data-run><code>cat &gt; /usr/local/sbin/lab-netns.sh &lt;&lt;'EOF'
+#!/usr/bin/env bash
+# 重建示範用的兩個 network namespace（重開機後會消失）
+set -e
+ip netns add web
+ip netns add base
+ip link add vw0 type veth peer name vw1
+ip link set vw1 netns web
+ip addr add 10.50.0.1/24 dev vw0
+ip link set vw0 up
+ip netns exec web ip addr add 10.50.0.2/24 dev vw1
+ip netns exec web ip link set vw1 up
+ip netns exec web ip link set lo up
+ip link add vb0 type veth peer name vb1
+ip link set vb1 netns base
+ip addr add 10.60.0.1/24 dev vb0
+ip link set vb0 up
+ip netns exec base ip addr add 10.60.0.2/24 dev vb1
+ip netns exec base ip link set vb1 up
+ip netns exec base ip link set lo up
+ip netns exec base ip route add default via 10.60.0.1
+mkdir -p /srv/www
+echo 'LAB-N5 welcome from node02' &gt; /srv/www/index.html
+systemd-run --unit=lab-web-ns --quiet ip netns exec web python3 -m http.server 80 --bind 10.50.0.2 --directory /srv/www
+EOF
+chmod 755 /usr/local/sbin/lab-netns.sh
+/usr/local/sbin/lab-netns.sh
+ip netns list
+ip netns exec web ss -ltn</code></pre>
+        <p>再建一個 node01 自己的內部管理服務：用 Python 內建的簡易網站在 8000 埠對外聽，註冊成 systemd 服務（<code>enable --now</code> 是開機自動啟動並且現在就啟動）。題目說這個服務「不能停，只能擋」。</p>
+<pre data-run><code>mkdir -p /srv/admin
+echo 'node01 internal admin console' &gt; /srv/admin/index.html
+cat &gt; /etc/systemd/system/lab-admin.service &lt;&lt;'EOF'
+[Unit]
+Description=lab internal admin service (port 8000)
+After=network.target
+
+[Service]
+ExecStart=/usr/bin/python3 -m http.server 8000 --bind 0.0.0.0 --directory /srv/admin
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
+EOF
+systemctl daemon-reload
+systemctl enable --now lab-admin
+sleep 1
+ss -ltn 'sport = :8000'</code></pre>
+        <p>成功的樣子：<code>ip netns list</code> 列出 <code>base</code> 與 <code>web</code>；<code>web</code> 房間裡 <code>10.50.0.2:80</code> 在聽；8000 埠在 <code>0.0.0.0</code> 聽。</p>
+        <h3>4-3 還沒設定時的症狀</h3>
+        <p>在 base 房間（<code>ip netns exec base</code> 的意思是「在 base 房間裡執行」）用 <code>curl</code> 連 node01 的 8080 與 8000：</p>
+<pre data-run><code>ip netns exec base curl -sS -m 3 http://10.60.0.1:8080/ || true
+ip netns exec base curl -sS -m 3 http://10.60.0.1:8000/ || true</code></pre>
+        <p>第一個應該立刻失敗：<code>curl: (7) Failed to connect to 10.60.0.1 port 8080 … Couldn't connect to server</code>（8080 沒人在聽，也還沒有轉址）。第二個印出 <code>node01 internal admin console</code>：管理服務對外開放，這就是要擋的東西。</p>
+        <h3>4-4 先寫 DNAT 規則（還沒開 IP 轉送）</h3>
+        <p><strong>真機上先別照抄這段：</strong>下面用 <code>cat &gt; /etc/nftables.conf</code> 把整個檔案換掉，而且檔頭有 <code>flush ruleset</code>（載入時先清光現有的規則）。這台是全新機器沒有東西可清，真機可能已經有規則（包含 ufw、Docker 建的），整檔取代會把它們一起洗掉。真機的做法：先 <code>nft list ruleset</code> 看現況、<code>cp /etc/nftables.conf /etc/nftables.conf.bak</code> 備份原檔，已有的規則要併進新檔裡，不要整檔取代。</p>
+        <p>寫規則檔：只有一張 NAT 表，一條 prerouting 鏈，一條規則把 8080 轉到 node02 的 80。<code>flush ruleset</code> 放在最前面，每次載入都從乾淨狀態開始。<code>nft -c -f</code> 只檢查不套用，<code>nft -f</code> 才套用。再連一次看會怎樣：</p>
+<pre data-run><code>cat &gt; /etc/nftables.conf &lt;&lt;'EOF'
+#!/usr/sbin/nft -f
+flush ruleset
+
+table ip nat {
+  chain prerouting {
+    type nat hook prerouting priority dstnat; policy accept;
+    tcp dport 8080 counter dnat to 10.50.0.2:80
+  }
+}
+EOF
+nft -c -f /etc/nftables.conf
+nft -f /etc/nftables.conf
+nft list ruleset
+ip netns exec base curl -sS -m 3 http://10.60.0.1:8080/ || true</code></pre>
+        <p>成功的樣子：<code>nft -c</code> 沒輸出；<code>nft list ruleset</code> 列出剛才那條規則，後面有 <code>counter packets 0 bytes 0</code>（計數從 0 開始，連線試過之後才會增加）；但 <code>curl</code> 卡 3 秒後報 <code>(28) Connection timed out</code>：目的地改了，可是 IP 轉送還沒開，封包出不去。</p>
+        <h3>4-5 開啟 IP 轉送（永久）</h3>
+        <p>只用 <code>sysctl -w net.ipv4.ip_forward=1</code> 只會改當下，重開機就變回 0。要寫進 <code>/etc/sysctl.d/</code> 底下的檔案（開機時 systemd 會讀）。<code>sysctl -p 檔案</code> 是立刻載入那個檔案。再連一次：</p>
+<pre data-run><code>echo 'net.ipv4.ip_forward = 1' &gt; /etc/sysctl.d/60-ip-forward.conf
+sysctl -p /etc/sysctl.d/60-ip-forward.conf
+sysctl net.ipv4.ip_forward
+ip netns exec base curl -sS -m 3 http://10.60.0.1:8080/ || true</code></pre>
+        <p>成功的樣子：兩次都顯示 <code>net.ipv4.ip_forward = 1</code>，但 <code>curl</code> 還是逾時。這次的原因是 node02 不知道怎麼回覆給 base，要加 masquerade。</p>
+        <h3>4-6 加上 masquerade 與擋 8000 埠，並設成開機載入</h3>
+        <p>這一步一樣是整檔覆寫，真機的注意事項見 4-4 的警告（先 <code>nft list ruleset</code>、備份原檔、已有的規則併進來）。改寫規則檔成完整版：</p>
+        <ul>
+          <li><code>table inet filter</code> 的 <code>input</code> 鏈：<code>tcp dport 8000 counter drop</code>，擋掉所有連到 node01 本機 8000 埠的封包。預設動作 <code>policy accept</code>，所以其他（包括 22 埠）都放行，不會把 SSH 擋掉。<strong>如果之後想把 <code>policy</code> 改成 <code>drop</code>（預設全丟），改之前規則裡一定要先有 <code>tcp dport 22 accept</code>。</strong>實測：<code>input</code> 鏈 <code>policy drop</code> 加上 <code>tcp dport 22 accept</code> 時，新開的 ssh 連線照常能進，之後 <code>nft flush ruleset</code> 清掉也沒斷線（沒有規則就是全放行）；改成 <code>policy drop</code> 但沒有放行 22 時，新開的連線直接逾時連不上。</li>
+          <li><code>table ip nat</code> 的 <code>postrouting</code> 鏈：<code>ip daddr 10.50.0.2 tcp dport 80 counter masquerade</code>，只對送往 node02 的 80 埠封包改來源。</li>
+        </ul>
+        <p>寫好先檢查語法，沒問題才 <code>systemctl enable --now nftables</code>（開機自動載入，而且現在就載入），最後從 base 測試：</p>
+<pre data-run><code>cat &gt; /etc/nftables.conf &lt;&lt;'EOF'
+#!/usr/sbin/nft -f
+flush ruleset
+
+table inet filter {
+  chain input {
+    type filter hook input priority filter; policy accept;
+    tcp dport 8000 counter drop
+  }
+}
+
+table ip nat {
+  chain prerouting {
+    type nat hook prerouting priority dstnat; policy accept;
+    tcp dport 8080 counter dnat to 10.50.0.2:80
+  }
+  chain postrouting {
+    type nat hook postrouting priority srcnat; policy accept;
+    ip daddr 10.50.0.2 tcp dport 80 counter masquerade
+  }
+}
+EOF
+nft -c -f /etc/nftables.conf
+systemctl enable --now nftables
+systemctl is-enabled nftables
+systemctl is-active nftables
+ip netns exec base curl -sS -m 3 http://10.60.0.1:8080/
+ip netns exec base curl -sS -m 3 http://10.60.0.1:8000/ || true
+systemctl is-active lab-admin
+ss -ltn 'sport = :8000'</code></pre>
+        <p>成功的樣子：<code>enabled</code>、<code>active</code>；第一個 <code>curl</code> 印出 <code>LAB-N5 welcome from node02</code>（轉址成功）；第二個 <code>curl</code> 卡住後逾時（8000 被擋）；管理服務仍是 <code>active</code>，而且 <code>ss</code> 仍看到它在 <code>0.0.0.0:8000</code> 聽：服務沒有停，只是外面進不來。</p>
+        <h3>4-7 看計數，確認封包真的命中</h3>
+        <p>每條規則後面的 <code>counter packets N</code> 會隨命中增加。再看一次完整規則，三條規則的計數都應該大於 0。如果某條是 0，代表封包沒走到那條規則，要回頭檢查規則內容（埠號、位址是否寫對）。</p>
+<pre data-run><code>nft list ruleset</code></pre>
+        <h3>4-8 一個常見的陷阱：在 node01 自己測試</h3>
+        <p>很多人改完規則後，直接在 node01 本機 <code>curl localhost:8080</code> 測試，結果失敗，以為沒設好。原因是 DNAT 掛在 <code>prerouting</code>，只處理「從網路進來」的封包；本機自己發出的連線不會經過它。測試一定要從別台（這裡是 base 房間）。順便看擋 8000 的規則也會影響本機自己：</p>
+<pre data-run><code>curl -sS -m 3 http://127.0.0.1:8080/ || true
+curl -sS -m 3 http://127.0.0.1:8000/ || true</code></pre>
+        <p>第一個應該立刻 <code>Couldn't connect to server</code>；第二個逾時，因為這條 <code>drop</code> 沒有限制來源，連本機自己都擋了。如果想只擋外面、不擋本機，在規則加上 <code>iifname != "lo"</code>（進來的網卡不是回送介面）：<code>iifname != "lo" tcp dport 8000 drop</code>。實測這樣寫之後，本機 <code>curl 127.0.0.1:8000</code> 能拿到網頁，從 base 房間連仍然逾時。實考的驗收是從 base 連，兩種寫法都會通過。</p>
+
+        <h2 id="persist">5. 讓設定撐過重開機</h2>
+        <p>這題最大的陷阱就在這裡：用指令臨時加的東西，重開機都會消失。</p>
+        <ul>
+          <li><strong>IP 轉送</strong>：<code>sysctl -w</code> 只改當下；要寫進 <code>/etc/sysctl.d/*.conf</code>（或 <code>/etc/sysctl.conf</code>）。</li>
+          <li><strong>nftables 規則</strong>：<code>nft add rule</code> 加的規則只在核心裡。要寫進 <code>/etc/nftables.conf</code>，而且 <code>nftables.service</code> 要是 <code>enabled</code>（實測預設是 <code>disabled</code>，沒 enable 的話寫了檔案也不會在開機時載入）。</li>
+          <li><strong>注意 <code>systemctl stop nftables</code></strong>：實測會把所有規則清空（<code>ExecStop</code> 是 <code>nft flush ruleset</code>）。要重新載入請用 <code>reload</code> 或 <code>restart</code>。</li>
+          <li><strong>規則檔開頭的 <code>flush ruleset</code></strong>：載入時會先清掉所有現有規則。如果同一台機器上還有別的工具（例如 ufw、Docker）建的規則，它們也會被清掉，所以考試時只留一種防火牆工具。</li>
+          <li><strong>示範環境本身</strong>（network namespace、veth）重開機會消失，這是本篇示範才有的，實考的真實主機沒有這個問題。重開機後要先重跑 <code>/usr/local/sbin/lab-netns.sh</code> 才能從 base 房間測試。</li>
+          <li>做完先自己確認：<code>sysctl net.ipv4.ip_forward</code>、<code>systemctl is-enabled nftables</code>、<code>nft list ruleset</code>。本篇的自動測試會在重開機後確認這三項，並重建示範環境再從 base 房間連一次。</li>
+        </ul>
+
+        <h2 id="trouble">6. 常見錯誤</h2>
+        <p>下面的訊息都是在 Ubuntu 24.04 測試機上實際弄出來的。</p>
+        <div class="table-wrap"><table>
+          <thead><tr><th>現象</th><th>原因與處理</th></tr></thead>
+          <tbody>
+            <tr><td>從 base <code>curl node01:8080</code> 卡住，<code>(28) Connection timed out</code></td><td>封包送出去了但沒回來。依序查：<code>sysctl net.ipv4.ip_forward</code> 是不是 1；有沒有 masquerade（回覆路徑）；node02 的網站有沒有在聽；node02 或 node01 的 forward 有沒有被別的規則丟掉。實測只缺 IP 轉送、或只缺 masquerade，都是逾時。</td></tr>
+            <tr><td><code>curl: (7) Failed to connect … Couldn't connect to server</code>（立刻失敗）</td><td>node01 的 8080 沒有被轉走，被當成本機的埠，而本機沒人在聽。查 DNAT 規則的埠號寫對沒、規則有沒有載入（<code>nft list ruleset</code>）。實測規則寫成別的埠（9999）時就是這樣，而且那條規則的 <code>counter packets</code> 是 0。</td></tr>
+            <tr><td>規則的 <code>counter packets</code> 一直是 0</td><td>封包沒有命中這條規則：埠號、位址、方向寫錯，或測試的連線沒經過這個檢查點（見下一列）。</td></tr>
+            <tr><td>在 node01 自己 <code>curl localhost:8080</code> 失敗</td><td>正常。DNAT 掛在 <code>prerouting</code>，本機自己發出的連線不經過它（實測會立刻 <code>Couldn't connect to server</code>）。要從別台機器測試。</td></tr>
+            <tr><td><code>nft -c -f</code> 印出 <code>Error: syntax error, unexpected …</code></td><td>規則檔語法錯，訊息會指出檔案、行號與出錯的位置（有 <code>^</code> 標記）。例如把 <code>dport</code> 打成 <code>dprt</code>，會說 <code>unexpected string</code>；<code>dnat to</code> 後面少了位址，會說 <code>unexpected newline</code>。修好才可以載入。</td></tr>
+            <tr><td>重開機後規則不見了、轉址失效</td><td>規則只用 <code>nft add</code> 加過，沒寫進 <code>/etc/nftables.conf</code>，或服務沒 <code>enable</code>；或 IP 轉送只用 <code>sysctl -w</code>。</td></tr>
+            <tr><td>停了 <code>nftables</code> 服務後，所有規則都不見了</td><td><code>stop</code> 會 <code>flush ruleset</code>（實測規則數從 1 變 0）。<code>start</code> 或 <code>reload</code> 才會重新載入。</td></tr>
+            <tr><td>擋了 8000 埠，結果 SSH 也斷了</td><td>規則寫得太寬，例如把 <code>input</code> 鏈的 <code>policy</code> 改成 <code>drop</code> 卻沒放行 22 埠（實測新連線會逾時）。注意 <code>nft flush ruleset</code> 本身不會斷線，它清完是全放行。這題只需要一條 <code>tcp dport 8000 drop</code>，預設動作保持 <code>accept</code>。改防火牆前，先確認自己有另一條路能進去（例如另開一個連線）。</td></tr>
+            <tr><td><code>nft list ruleset</code> 印出 <code># Warning: table ip nat is managed by iptables-nft, do not touch!</code></td><td>那張表是用 <code>iptables</code> 指令建的。不要同時用兩套工具管同一組規則；選一套用，另一套的規則先清掉。</td></tr>
+          </tbody>
+        </table></div>
+
+        <h2 id="docs">7. 考場上查哪裡</h2>
+        <ul>
+          <li><code>man nft</code>：nftables 指令與規則語法，內容很長，用 <code>/關鍵字</code> 搜尋（例如 <code>/dnat</code>、<code>/masquerade</code>）。</li>
+          <li><code>man sysctl</code>、<code>man sysctl.d</code>：永久設定核心參數的寫法。</li>
+          <li><code>/etc/nftables.conf</code> 檔案本身：預設的骨架，可以直接在裡面加。</li>
+          <li><code>/usr/share/doc/nftables/examples/</code>：官方附的範例規則檔，實測 24.04 上有 <code>nat.nft</code>、<code>ipv4-nat.nft</code>、<code>inet-filter.nft</code>、<code>README</code> 等，可以直接複製來改。</li>
+          <li><code>man iptables-extensions</code>：舊工具 <code>DNAT</code>、<code>MASQUERADE</code> 的參數說明。</li>
+        </ul>
+        <h3>延伸閱讀（考試時不能用，平常學習用）</h3>
+        <ul>
+          <li><a href="https://wiki.nftables.org/wiki-nftables/index.php/Performing_Network_Address_Translation_(NAT)" target="_blank" rel="noopener">nftables wiki：做 NAT（DNAT、SNAT、masquerade）</a></li>
+          <li><a href="https://wiki.nftables.org/wiki-nftables/index.php/Quick_reference-nftables_in_10_minutes" target="_blank" rel="noopener">nftables wiki：十分鐘快速入門</a></li>
+          <li><a href="https://documentation.ubuntu.com/server/how-to/security/firewalls/" target="_blank" rel="noopener">Ubuntu Server 文件：防火牆（ufw、iptables）</a></li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man8/nft.8.html" target="_blank" rel="noopener">Ubuntu man page：nft</a></li>
+          <li><a href="https://www.kernel.org/doc/html/latest/networking/ip-sysctl.html" target="_blank" rel="noopener">Linux 核心文件：IP 的 sysctl 參數（含 ip_forward）</a></li>
+        </ul>
+
+        <h2 id="rhel">8. RHEL 系差異</h2>
+        <div class="box box--rhel"><span class="box__label">RHEL／Rocky／Alma 9 跟 Ubuntu 不一樣的地方</span>
+          <ul>
+            <li><code>sysctl</code>、<code>nft</code> 的語法相同（同一個核心功能）；<code>/etc/sysctl.d/*.conf</code> 寫法一樣。</li>
+            <li>RHEL 系預設用 <code>firewalld</code> 管防火牆，指令是 <code>firewall-cmd</code>：偽裝用 <code>firewall-cmd --permanent --add-masquerade</code>，埠轉址用 <code>--add-forward-port=port=8080:proto=tcp:toaddr=10.50.0.2:toport=80</code>，擋埠用 rich rule（<code>--add-rich-rule</code>），改完 <code>firewall-cmd --reload</code>。Ubuntu 的 <code>ufw</code> 則沒有簡單的埠轉址指令。Fedora 45 實測：這三種寫法都回 <code>success</code>，<code>--reload</code> 後 <code>firewall-cmd --list-all</code> 的 <code>masquerade: yes</code>、<code>forward-ports</code>、<code>rich rules</code> 三欄都出現對應內容；而且 firewalld 每次重新載入都把 <code>net.ipv4.ip_forward</code> 設成 1，拿掉偽裝也一樣，不用另外寫 sysctl。RHEL 9 的 firewalld 版本較舊，IP 轉送的行為依官方文件。</li>
+            <li>RHEL 系的 <code>nftables.service</code> 讀的是 <code>/etc/sysconfig/nftables.conf</code>（Ubuntu 是 <code>/etc/nftables.conf</code>），停止服務時會執行 <code>nft flush ruleset</code>。Fedora 45 實測：設定檔位置如上，範例規則放在 <code>/etc/nftables/</code>。firewalld 把自己的表標成只有自己能刪，所以啟動、停止 nftables 服務，甚至手動 <code>nft flush ruleset</code>，都清不掉 firewalld 的規則。但兩套規則會同時生效，封包要兩邊都放行才通，排查時很難看懂，所以還是只選一套。</li>
+            <li>RHEL 系預設是 SELinux 啟用，埠轉址的目標服務若聽在非標準埠，服務本身要先用 <code>semanage port</code> 登記才起得來（Fedora 45 實測的例子見 <a href="N3.html#rhel">N3</a>）。</li>
+          </ul>
+        </div>
+
+        <h2 id="quiz">9. 自我檢查</h2>
+        <div class="quiz">
+          <details><summary>DNAT 規則寫了，<code>nft list ruleset</code> 看得到它而且 <code>counter packets</code> 大於 0，但 <code>curl</code> 還是逾時。還可能缺什麼？</summary><p>兩樣：<code>net.ipv4.ip_forward</code> 要是 1（否則封包轉不出去），以及 masquerade（否則 node02 的回覆不知道怎麼回到 base）。實測少任何一樣，<code>curl</code> 都會卡住逾時。</p></details>
+          <details><summary>題目要「擋掉連到 8000 埠的封包，但服務要繼續執行」，為什麼不能用 <code>systemctl stop</code>？怎麼確認服務還活著？</summary><p>用防火牆規則（例如 <code>tcp dport 8000 drop</code>）擋的是外面進來的封包，服務本身不受影響；<code>stop</code> 會讓服務停掉，題目不允許。確認：<code>systemctl is-active 服務</code> 是 <code>active</code>，<code>ss -ltn 'sport = :8000'</code> 仍看到它在聽。</p></details>
+          <details><summary>設完之後重開機，轉址失效了，最可能漏了哪兩件事？</summary><p>一是 IP 轉送只用 <code>sysctl -w</code>，沒寫進 <code>/etc/sysctl.d/</code>；二是規則只用 <code>nft add</code> 加過，沒寫進 <code>/etc/nftables.conf</code>，或是 <code>nftables.service</code> 沒有 <code>enable</code>。</p></details>
+        </div>
+
+        <h2 id="practice">10. 去練習</h2>
+        <p>下面的題目是三台 Ubuntu：<code>base</code>（起點機）、<code>node01</code>（閘道，要設定的就是這台）、<code>node02</code>（內部網站）。驗收時會重開所有主機，再從 base 檢查轉址與阻擋。</p>
+
+        <div class="related" id="related"></div>
+        <div class="note__next" id="note-next"></div>
+      </article>
+    </div>
+  </main>
+
+  <footer class="footer">
+    <div class="footer__inner">
+      本筆記依 nftables 1.0.9、iptables 1.8.10（nf_tables 後端，Ubuntu 24.04）的 man page 與實機操作撰寫，2026-12-10 在 Ubuntu 24.04 測試機執行過全部標示的指令並重開機確認。實考是三台主機，本篇用一台機器加兩個 network namespace 示範。 本站為個人練習用途，與 Linux Foundation、Canonical、Red Hat 無關。
+    </div>
+  </footer>
+</body>
+</html>

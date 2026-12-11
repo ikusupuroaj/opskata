@@ -1,0 +1,320 @@
+<!doctype html>
+<!-- 學習筆記 S4：遠端檔案系統。指令區塊標 data-run 的會由 scripts/run-note.js 抽出來在 Ubuntu 24.04 測試機上實際執行。 -->
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>S4 遠端檔案系統｜基礎學習｜opskata 維運修煉場</title>
+  <link rel="icon" href="../assets/img/terminal-window.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../assets/css/style.css">
+  <script src="../assets/js/theme.js"></script>
+  <script src="../assets/js/lfcs.js" defer></script>
+  <script src="../assets/js/progress.js" defer></script>
+  <script src="../assets/js/note.js" defer></script>
+</head>
+<body>
+  <header class="nav">
+    <div class="nav__inner">
+      <a class="nav__brand" href="../"><span class="nav__dot" aria-hidden="true"></span>opskata 維運修煉場</a>
+      <span class="pill">預覽版</span>
+      <nav class="nav__menu" aria-label="主選單">
+        <a class="nav__link" href="./" aria-current="page">基礎學習</a>
+        <a class="nav__link" href="../practice.html">題目練習</a>
+        <a class="nav__link" href="../exam.html">模擬考</a>
+      </nav>
+      <span class="nav__spacer"></span>
+    </div>
+  </header>
+
+  <main class="page">
+    <div class="note-layout">
+      <nav class="note-toc" id="note-toc" aria-label="本頁目錄"></nav>
+      <article class="note" data-comp="S4">
+        <p class="note__crumb"><a href="./">基礎學習</a> › 儲存</p>
+        <h1 class="note__title">遠端檔案系統：NFS 與網路區塊裝置 NBD</h1>
+        <p class="note__en">S4 · Use remote filesystems and network block devices</p>
+        <div class="note__meta"><span class="pill">儲存・權重 20%</span><span class="pill">Ubuntu 24.04 實測</span><span class="pill">約 20 分鐘</span></div>
+
+        <h2 id="exam">1. 這項能力考什麼</h2>
+        <p>公司裡常常把檔案集中放在一台伺服器，其他電腦透過網路來使用，就像在自己電腦上開資料夾一樣。這一項考兩種做法：<strong>NFS</strong>（Network File System，網路檔案系統）分享的是「資料夾」，<strong>NBD</strong>（Network Block Device，網路區塊裝置）分享的是「一整顆磁碟」。</p>
+        <p>實考通常是兩台主機：一台已經設定好的伺服器，加上讓你操作的用戶端（client，使用別人服務的那一台）。題目是英文，大概長這樣：</p>
+        <ul>
+          <li>「把 <code>node02</code> 分享的 <code>/srv/nfs/projects</code> 掛到 <code>/mnt/nfs</code>，重開機後也要自動掛上」。</li>
+          <li>「把 <code>node02</code> 提供的 NBD 磁碟 <code>backup</code> 接成 <code>/dev/nbd0</code>，以唯讀方式掛到 <code>/mnt/nbd</code>」。</li>
+          <li>也可能反過來考伺服器端：「把 <code>/srv/nfs/projects</code> 分享出去」。</li>
+        </ul>
+        <p>看到下列字眼就是這一項：</p>
+        <ul>
+          <li><code>NFS</code>、<code>export</code>、<code>share</code>、<code>/etc/exports</code>（分享出去，與分享清單檔）</li>
+          <li><code>mount</code>、<code>persistent</code>、<code>_netdev</code>（掛載、撐過重開機、等網路好了再掛）</li>
+          <li><code>NBD</code>、<code>nbd-client</code>、<code>/dev/nbd0</code>、<code>read-only</code></li>
+        </ul>
+        <p>批改只看結果：掛載點上讀得到對方的檔案、fstab 有設定、重開機後還在；NBD 那題看的是 <code>/dev/nbd0</code> 有接上、有以唯讀掛載。</p>
+        <p>本筆記為了讓你一個人就能練習，把兩台主機合成一台：同一台機器自己當伺服器，再用 <code>localhost</code>（代表「這台機器自己」的名稱）當作伺服器的位址來掛載。實考時只要把指令裡的 <code>localhost</code> 換成題目給的伺服器名稱（例如 <code>node02</code>）就行，伺服器端的準備工作實考多半已經有人做好了。</p>
+
+        <h2 id="concept">2. 觀念</h2>
+        <p>兩者最大的差別，是「分享的單位」不同：</p>
+        <div class="table-wrap"><table>
+          <thead><tr><th></th><th>NFS</th><th>NBD</th></tr></thead>
+          <tbody>
+            <tr><td>分享的是</td><td>資料夾與檔案（檔案層級）</td><td>一整顆磁碟，沒有檔案概念（區塊層級，區塊就是磁碟上的一小塊固定大小的空間）</td></tr>
+            <tr><td>用戶端拿到的</td><td>直接掛載就能用，檔案怎麼存是伺服器的事</td><td>一顆假的本機磁碟 <code>/dev/nbd0</code>，裡面有沒有檔案系統、怎麼掛載，都由用戶端自己決定</td></tr>
+            <tr><td>多台同時使用</td><td>可以，這是它的主要用途</td><td>同時只能一台用讀寫方式使用。多台一起寫會把檔案系統弄壞，所以備份映像常以唯讀掛載</td></tr>
+            <tr><td>用到的網路埠</td><td>TCP 2049（NFSv4）</td><td>TCP 10809（預設）</td></tr>
+            <tr><td>伺服器端的設定</td><td><code>/etc/exports</code></td><td><code>/etc/nbd-server/config</code></td></tr>
+            <tr><td>用戶端要裝的套件</td><td><code>nfs-common</code></td><td><code>nbd-client</code></td></tr>
+          </tbody>
+        </table></div>
+        <figure class="fig">
+          <div class="fig__wrap">
+<svg viewBox="0 0 736 232" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="rfs-map-title rfs-map-desc">
+<title id="rfs-map-title">NFS 與 NBD 的差別</title>
+<desc id="rfs-map-desc">NFS 把伺服器上的資料夾分享出去，用戶端掛載到 /mnt/nfs；NBD 把伺服器上的磁碟映像檔分享出去，用戶端先接成 /dev/nbd0 這顆假磁碟，再以唯讀掛載到 /mnt/nbd。</desc>
+<defs><marker id="rfs-map-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head" points="0 0, 8 3, 0 6"/></marker></defs>
+<line class="dg-line" x1="148" y1="60" x2="194" y2="60" marker-end="url(#rfs-map-arrow)"/>
+<line class="dg-line" x1="344" y1="60" x2="390" y2="60" marker-end="url(#rfs-map-arrow)"/>
+<line class="dg-line" x1="148" y1="164" x2="194" y2="164" marker-end="url(#rfs-map-arrow)"/>
+<line class="dg-line" x1="344" y1="164" x2="390" y2="164" marker-end="url(#rfs-map-arrow)"/>
+<line class="dg-line" x1="540" y1="164" x2="586" y2="164" marker-end="url(#rfs-map-arrow)"/>
+<text class="dg-label" x="0" y="20">伺服器（node02）</text><text class="dg-label" x="196" y="20">網路</text><text class="dg-label" x="392" y="20">用戶端（node01）</text>
+<rect class="dg-mask" x="0" y="32" width="148" height="56" rx="6"/><rect class="dg-box" x="0" y="32" width="148" height="56" rx="6"/>
+<text class="dg-name" x="74" y="56" text-anchor="middle">/srv/nfs/projects</text><text class="dg-sub" x="74" y="74" text-anchor="middle">分享出去的資料夾</text>
+<rect class="dg-mask" x="196" y="32" width="148" height="56" rx="6"/><rect class="dg-store" x="196" y="32" width="148" height="56" rx="6"/>
+<text class="dg-name" x="270" y="56" text-anchor="middle">NFS</text><text class="dg-sub" x="270" y="74" text-anchor="middle">TCP 2049</text>
+<rect class="dg-mask" x="392" y="32" width="148" height="56" rx="6"/><rect class="dg-focal" x="392" y="32" width="148" height="56" rx="6"/>
+<text class="dg-name" x="466" y="56" text-anchor="middle">/mnt/nfs</text><text class="dg-sub" x="466" y="74" text-anchor="middle">掛載點</text>
+<rect class="dg-mask" x="0" y="136" width="148" height="56" rx="6"/><rect class="dg-box" x="0" y="136" width="148" height="56" rx="6"/>
+<text class="dg-name" x="74" y="160" text-anchor="middle">backup.img</text><text class="dg-sub" x="74" y="178" text-anchor="middle">整顆磁碟的映像檔</text>
+<rect class="dg-mask" x="196" y="136" width="148" height="56" rx="6"/><rect class="dg-store" x="196" y="136" width="148" height="56" rx="6"/>
+<text class="dg-name" x="270" y="160" text-anchor="middle">NBD</text><text class="dg-sub" x="270" y="178" text-anchor="middle">TCP 10809</text>
+<rect class="dg-mask" x="392" y="136" width="148" height="56" rx="6"/><rect class="dg-box" x="392" y="136" width="148" height="56" rx="6"/>
+<text class="dg-name" x="466" y="160" text-anchor="middle">/dev/nbd0</text><text class="dg-sub" x="466" y="178" text-anchor="middle">看起來像本機磁碟</text>
+<rect class="dg-mask" x="588" y="136" width="148" height="56" rx="6"/><rect class="dg-focal" x="588" y="136" width="148" height="56" rx="6"/>
+<text class="dg-name" x="662" y="160" text-anchor="middle">/mnt/nbd</text><text class="dg-sub" x="662" y="178" text-anchor="middle">唯讀掛載</text>
+<text class="dg-note" x="0" y="220">NFS 傳的是檔案的操作；NBD 傳的是磁碟區塊，用戶端要自己掛載。</text>
+</svg>
+          </div>
+          <figcaption>圖 1　兩種做法在用戶端的樣子。NFS 掛上去就是一個資料夾；NBD 要先接出 <code>/dev/nbd0</code> 這顆假磁碟，再用一般的 <code>mount</code> 掛載。</figcaption>
+        </figure>
+        <p>NFS 有三個名詞要先弄懂：</p>
+        <ul>
+          <li><strong>分享叫 export</strong>：伺服器在 <code>/etc/exports</code> 寫「哪個資料夾、分享給誰、用什麼權限」，用戶端只能掛載有被列出來的資料夾。</li>
+          <li><strong>root_squash</strong>：預設情況下，用戶端上的 root（系統管理員）去伺服器上寫東西，會被當成沒有權限的 <code>nobody</code>。這是為了避免任何一台用戶端的管理員就能掌控伺服器上的檔案。實測：用戶端用 root 建的檔案，擁有者顯示成 <code>nobody</code>（編號 65534）。</li>
+          <li><strong>NFS 版本</strong>：Ubuntu 24.04 用戶端預設談成 NFSv4.2（實測 <code>vers=4.2</code>），只用一個埠（TCP 2049），比舊的 v3 好設定。</li>
+        </ul>
+
+        <h2 id="commands">3. 常用指令與設定檔</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th>要做的事</th><th>指令</th></tr></thead>
+          <tbody>
+            <tr><td>用戶端安裝 NFS 工具</td><td><code>apt install nfs-common</code>（沒裝的話 <code>mount -t nfs</code> 會出現 <code>bad option; … helper program</code>）</td></tr>
+            <tr><td>看伺服器分享了什麼</td><td><code>showmount -e 伺服器</code></td></tr>
+            <tr><td>臨時掛載 NFS</td><td><code>mount -t nfs 伺服器:/分享路徑 /掛載點</code></td></tr>
+            <tr><td>看掛載選項</td><td><code>findmnt /掛載點</code>、<code>nfsstat -m</code></td></tr>
+            <tr><td>永久掛載（fstab 一行）</td><td><code>伺服器:/分享路徑 /掛載點 nfs defaults,_netdev 0 0</code></td></tr>
+            <tr><td>伺服器端：安裝與啟動</td><td><code>apt install nfs-kernel-server</code>、<code>systemctl enable --now nfs-server</code></td></tr>
+            <tr><td>伺服器端：分享清單</td><td>編輯 <code>/etc/exports</code>，例如 <code>/srv/nfs/projects *(rw,sync,no_subtree_check)</code></td></tr>
+            <tr><td>伺服器端：套用與檢視</td><td><code>exportfs -ra</code>（重新讀 exports）、<code>exportfs -v</code>（看目前分享與選項）</td></tr>
+            <tr><td>用戶端安裝 NBD 工具</td><td><code>apt install nbd-client</code>，再 <code>modprobe nbd</code>（載入核心的 NBD 功能）</td></tr>
+            <tr><td>列出伺服器的 NBD 分享</td><td><code>nbd-client -l 伺服器</code></td></tr>
+            <tr><td>接上 NBD</td><td><code>nbd-client -N 分享名稱 伺服器 /dev/nbd0</code></td></tr>
+            <tr><td>斷開 NBD（先卸載）</td><td><code>nbd-client -d /dev/nbd0</code></td></tr>
+            <tr><td>伺服器端：NBD 設定</td><td>編輯 <code>/etc/nbd-server/config</code>，<code>systemctl restart nbd-server</code></td></tr>
+          </tbody>
+        </table></div>
+        <p>NFS 的 <code>/etc/exports</code> 常用選項：<code>rw</code>／<code>ro</code>（可讀寫／唯讀）、<code>sync</code>（寫入真的落到磁碟才回覆，較安全）、<code>no_subtree_check</code>（不檢查子目錄，現在的標準寫法）、<code>root_squash</code>（預設，root 降級成 nobody）、<code>no_root_squash</code>（讓用戶端 root 保持 root，不安全，少用）。主機欄的 <code>*</code> 代表任何主機，也可以寫特定主機名稱或網段（例如 <code>192.168.1.0/24</code>）。</p>
+        <p><code>_netdev</code> 是 fstab 的選項，告訴系統「這個掛載要等網路通了才做」。現在的 systemd 會從類型 <code>nfs</code> 自己判斷它是網路掛載，所以不寫通常也能運作，加上它是保險；題目要求就加。
+          持久掛載另外常見的選項：<code>nofail</code>（掛不上也不要卡住開機）、<code>nfsvers=4.2</code>（指定 NFS 版本）、<code>x-systemd.automount</code>（第一次存取才掛，和 S6 的 autofs 精神相同）。</p>
+
+        <h2 id="steps">4. 實作步驟</h2>
+        <p>下面全部以 root（系統管理員帳號）執行，先打 <code>sudo -i</code> 切換成 root。流程分成三塊：先把這台機器變成伺服器（實考不用做）、再當用戶端掛 NFS、最後接 NBD。</p>
+        <h3>4-1 準備伺服器端（練習用；實考的伺服器多半已經做好）</h3>
+        <p>先安裝四個套件：NFS 伺服器、NFS 用戶端、NBD 伺服器、NBD 用戶端。再建一個要分享的資料夾，放一個 README.txt（<code>chmod 777</code> 是把這個資料夾開放給所有人讀寫，練習方便才這樣做，正式環境要收緊），在 <code>/etc/exports</code> 寫一行分享規則，用 <code>exportfs -ra</code> 讓它生效，並設定開機自動啟動。<code>/etc/exports</code> 那一行的 <code>*</code> 是「允許任何主機」；寫在 <code>&lt;&lt;'EOF'</code> 與 <code>EOF</code> 之間的文字會原封不動寫進檔案（引號 <code>'EOF'</code> 表示裡面的符號不要被 shell 展開）。最後的 <code>showmount -e localhost</code> 列出分享清單，看到 <code>/srv/nfs/projects *</code> 就代表分享成功。</p>
+<pre data-run><code>apt update
+apt install -y nfs-kernel-server nfs-common nbd-server nbd-client
+mkdir -p /srv/nfs/projects
+echo 'hello from the NFS server' &gt; /srv/nfs/projects/README.txt
+chmod 777 /srv/nfs/projects
+echo '/srv/nfs/projects *(rw,sync,no_subtree_check)' &gt;&gt; /etc/exports
+exportfs -ra
+systemctl enable --now nfs-server
+exportfs -v
+showmount -e localhost</code></pre>
+        <p><code>exportfs -v</code> 的輸出裡可以看到實際生效的選項，包括預設就會加上的 <code>root_squash</code>。接著準備 NBD 的分享：做一個 64 MB 的映像檔（把它當成一顆磁碟），格式化成 ext4，放進一個檔案，再用設定檔把它分享出去，名稱叫 <code>backup</code>。<code>allowlist = true</code> 是允許用戶端用 <code>nbd-client -l</code> 列出有哪些分享。</p>
+<pre data-run><code>mkdir -p /srv/nbd
+truncate -s 64M /srv/nbd/backup.img
+mkfs.ext4 -q -F /srv/nbd/backup.img
+mount -o loop /srv/nbd/backup.img /mnt
+echo 'hello from the NBD image' &gt; /mnt/README.txt
+umount /mnt
+chown nbd:nbd /srv/nbd/backup.img
+cat &gt; /etc/nbd-server/config &lt;&lt;'EOF'
+[generic]
+    user = nbd
+    group = nbd
+    allowlist = true
+[backup]
+    exportname = /srv/nbd/backup.img
+EOF
+systemctl enable nbd-server
+systemctl restart nbd-server
+nbd-client -l localhost</code></pre>
+        <p>最後一行應該列出 <code>backup</code>。</p>
+        <h3>4-2 用戶端：掛載 NFS</h3>
+        <p>實考時，這一段與之後的才是你要做的。先看看伺服器分享了什麼，建立掛載點，掛載，確認讀得到檔案。<code>showmount -e</code> 要靠 rpcbind（埠 111）查詢，它失敗不代表 <code>mount</code> 一定不行，不確定時直接 <code>mount</code> 測試。<code>-t nfs</code> 指定類型是 NFS。成功的樣子：<code>cat</code> 印出 <code>hello from the NFS server</code>，<code>findmnt</code> 的 FSTYPE 顯示 <code>nfs4</code>（NFS 第 4 版）。</p>
+        <figure class="fig">
+          <div class="fig__wrap">
+<svg viewBox="0 0 736 288" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="rfs-flow-title rfs-flow-desc">
+<title id="rfs-flow-title">NFS 掛載不成功時的檢查順序</title>
+<desc id="rfs-flow-desc">先用 showmount 看伺服器有沒有分享；看不到就檢查伺服器端。看得到再 mount，失敗就依錯誤訊息處理；成功後重開機若沒掛上，就在 fstab 加 _netdev。</desc>
+<defs><marker id="rfs-flow-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head" points="0 0, 8 3, 0 6"/></marker></defs>
+<line class="dg-line" x1="152" y1="80" x2="202" y2="80" marker-end="url(#rfs-flow-arrow)"/>
+<line class="dg-line" x1="356" y1="80" x2="406" y2="80" marker-end="url(#rfs-flow-arrow)"/>
+<line class="dg-line" x1="560" y1="80" x2="606" y2="80" marker-end="url(#rfs-flow-arrow)"/>
+<line class="dg-line" x1="76" y1="120" x2="76" y2="174" marker-end="url(#rfs-flow-arrow)"/>
+<line class="dg-line" x1="280" y1="120" x2="280" y2="174" marker-end="url(#rfs-flow-arrow)"/>
+<line class="dg-line" x1="484" y1="120" x2="484" y2="174" marker-end="url(#rfs-flow-arrow)"/>
+<rect class="dg-mask" x="158" y="52" width="40" height="16" rx="2"/><text class="dg-label" x="178" y="65" text-anchor="middle">看得到</text>
+<rect class="dg-mask" x="370" y="52" width="24" height="16" rx="2"/><text class="dg-label" x="382" y="65" text-anchor="middle">成功</text>
+<rect class="dg-mask" x="574" y="52" width="24" height="16" rx="2"/><text class="dg-label" x="586" y="65" text-anchor="middle">還在</text>
+<rect class="dg-mask" x="84" y="140" width="40" height="16" rx="2"/><text class="dg-label" x="104" y="153" text-anchor="middle">看不到</text>
+<rect class="dg-mask" x="290" y="140" width="24" height="16" rx="2"/><text class="dg-label" x="302" y="153" text-anchor="middle">失敗</text>
+<rect class="dg-mask" x="492" y="140" width="40" height="16" rx="2"/><text class="dg-label" x="512" y="153" text-anchor="middle">不在了</text>
+<polygon class="dg-mask" points="0,80 76,40 152,80 76,120"/><polygon class="dg-box" points="0,80 76,40 152,80 76,120"/>
+<text class="dg-name" x="76" y="84" text-anchor="middle">看得到分享？</text>
+<polygon class="dg-mask" points="204,80 280,40 356,80 280,120"/><polygon class="dg-box" points="204,80 280,40 356,80 280,120"/>
+<text class="dg-name" x="280" y="84" text-anchor="middle">mount 成功？</text>
+<polygon class="dg-mask" points="408,80 484,40 560,80 484,120"/><polygon class="dg-box" points="408,80 484,40 560,80 484,120"/>
+<text class="dg-name" x="484" y="84" text-anchor="middle">重開機後還在？</text>
+<rect class="dg-mask" x="0" y="176" width="152" height="56" rx="6"/><rect class="dg-box" x="0" y="176" width="152" height="56" rx="6"/>
+<text class="dg-name" x="76" y="200" text-anchor="middle">查伺服器端</text><text class="dg-sub" x="76" y="218" text-anchor="middle">exportfs -v、網路</text>
+<rect class="dg-mask" x="204" y="176" width="152" height="56" rx="6"/><rect class="dg-box" x="204" y="176" width="152" height="56" rx="6"/>
+<text class="dg-name" x="280" y="200" text-anchor="middle">看錯誤訊息</text><text class="dg-sub" x="280" y="218" text-anchor="middle">denied、refused</text>
+<rect class="dg-mask" x="408" y="176" width="152" height="56" rx="6"/><rect class="dg-box" x="408" y="176" width="152" height="56" rx="6"/>
+<text class="dg-name" x="484" y="200" text-anchor="middle">fstab 加 _netdev</text><text class="dg-sub" x="484" y="218" text-anchor="middle">再重開機驗證</text>
+<rect class="dg-mask" x="608" y="52" width="128" height="56" rx="20"/><rect class="dg-focal" x="608" y="52" width="128" height="56" rx="20"/>
+<text class="dg-name" x="672" y="76" text-anchor="middle">完成</text><text class="dg-sub" x="672" y="94" text-anchor="middle">NFS 掛載 OK</text>
+<text class="dg-note" x="0" y="268">每次只往下查一關，不要一次改好幾個地方。</text>
+</svg>
+          </div>
+          <figcaption>圖 2　NFS 掛不上時的檢查順序。多半是伺服器端沒分享、網路不通，或是少裝了 <code>nfs-common</code>。</figcaption>
+        </figure>
+<pre data-run><code>showmount -e localhost
+mkdir -p /mnt/nfs
+mount -t nfs localhost:/srv/nfs/projects /mnt/nfs
+cat /mnt/nfs/README.txt
+findmnt /mnt/nfs
+nfsstat -m</code></pre>
+        <p><code>findmnt</code> 與 <code>nfsstat -m</code> 的輸出裡有一長串選項，重點看 <code>vers=4.2</code>（用 NFS 4.2 版）和 <code>hard</code>（伺服器暫時沒回應時一直重試，不放棄）。</p>
+        <p>接著在掛載的資料夾裡以 root 建立檔案，看看 root_squash 的效果。<code>ls -ln</code> 的 <code>-n</code> 讓它顯示擁有者的數字編號，檔案的擁有者是 65534（也就是 <code>nobody</code>），不是 0（root）：</p>
+<pre data-run><code>touch /mnt/nfs/by-root.txt
+ls -ln /mnt/nfs
+ls -l /srv/nfs/projects</code></pre>
+        <h3>4-3 讓 NFS 掛載撐過重開機</h3>
+        <p>先卸載剛才手動掛的，再把設定寫進 <code>/etc/fstab</code>，用 <code>mount -a</code> 驗證。fstab 的格式和一般磁碟一樣，只是第一欄是「伺服器:路徑」、類型寫 <code>nfs</code>，選項多一個 <code>_netdev</code>。</p>
+<pre data-run><code>umount /mnt/nfs
+echo 'localhost:/srv/nfs/projects /mnt/nfs nfs defaults,_netdev 0 0' &gt;&gt; /etc/fstab
+systemctl daemon-reload
+mount -a
+findmnt /mnt/nfs
+cat /mnt/nfs/README.txt</code></pre>
+        <h3>4-4 用戶端：接上 NBD，唯讀掛載</h3>
+        <p><code>modprobe nbd</code> 先載入核心的 NBD 功能（模組，核心可以隨時加掛的功能），<code>/dev/nbd0</code> 這個裝置才會出現。<code>nbd-client -l</code> 列出伺服器有哪些分享；<code>nbd-client -N backup localhost /dev/nbd0</code> 把名稱叫 <code>backup</code> 的那一個接成 <code>/dev/nbd0</code>，成功時會印出 <code>Connected /dev/nbd0</code>。接上後，<code>/dev/nbd0</code> 看起來就和一顆本機磁碟一樣，用 <code>mount -o ro</code> 以唯讀（read-only）掛載。最後那行故意想寫入，會看到 <code>Read-only file system</code>，代表唯讀生效。</p>
+<pre data-run><code>modprobe nbd
+udevadm settle
+nbd-client -l localhost
+nbd-client -N backup localhost /dev/nbd0
+mkdir -p /mnt/nbd
+mount -o ro /dev/nbd0 /mnt/nbd
+cat /mnt/nbd/README.txt
+findmnt /mnt/nbd
+touch /mnt/nbd/x || echo "→ 唯讀，寫不進去（預期的結果）"</code></pre>
+        <p>用完要拆掉：先卸載，再用 <code>nbd-client -d</code> 斷開連線（<code>-d</code> 是 disconnect）。順序反過來，掛載中的磁碟突然消失，會留下卡住的掛載。</p>
+<pre data-run><code>umount /mnt/nbd
+nbd-client -d /dev/nbd0</code></pre>
+
+        <h2 id="persist">5. 讓設定撐過重開機</h2>
+        <ul>
+          <li><strong>NFS 用戶端</strong>：寫進 <code>/etc/fstab</code>，選項加 <code>_netdev</code>。<code>systemctl daemon-reload</code> 之後先 <code>mount -a</code> 驗證。</li>
+          <li><strong>NFS 伺服器端</strong>：<code>/etc/exports</code> 本身會留著，但 NFS 服務要設成開機啟動（<code>systemctl enable --now nfs-server</code>），否則重開機後沒有人在分享。</li>
+          <li><strong>NBD</strong>：<code>nbd-client</code> 接上的連線，重開機就斷了。題目沒要求就不用處理（本站題目也寫「不必撐過重開機」）；要求永久的話，要另外設定開機時自動連線，實考比較少見。<code>nbd-client</code> 套件附了 <code>/etc/nbdtab</code>（格式：<code>裝置 伺服器 分享名稱 [選項]</code>，見 <code>man nbdtab</code>）與 <code>nbd@.service</code>：寫一行 <code>nbd0 localhost backup</code>，<code>systemctl enable --now nbd@nbd0</code> 可以接上 <code>/dev/nbd0</code>，但光這樣設定，重開機後 <code>nbd@nbd0</code> 的狀態是 <code>inactive</code>（實測）。查到的原因有兩個：一、<code>nbd@.service</code> 的 <code>[Install]</code> 區段只寫了 <code>RequiredBy=dev-nbd0.device</code>，沒有「開機時啟動我」的 <code>WantedBy=multi-user.target</code>，所以開機時沒有東西去叫它；二、<code>nbd</code> 這個核心模組（kernel module，核心的功能外掛）開機時不會自動載入，<code>/dev/nbd0</code> 根本不存在。先寫好 <code>/etc/nbdtab</code> 那一行，再照下面三步做，重開機兩次都成功，在全新測試機從頭照做一遍也通過（<code>systemctl is-active nbd@nbd0</code> 回 <code>active</code>，<code>nbd-client -c /dev/nbd0</code> 印出程序編號，<code>mount -o ro /dev/nbd0 /mnt</code> 讀得到檔案）：<pre><code>echo nbd &gt; /etc/modules-load.d/nbd.conf
+mkdir -p /etc/systemd/system/nbd@nbd0.service.d
+cat &gt; /etc/systemd/system/nbd@nbd0.service.d/boot.conf &lt;&lt;'EOF'
+[Unit]
+Wants=network-online.target
+After=nbd-server.service
+
+[Install]
+WantedBy=multi-user.target
+EOF
+systemctl daemon-reload
+systemctl enable nbd@nbd0</code></pre>第一個檔讓系統開機時載入 <code>nbd</code> 模組；第二個檔是給這個連線補上「開機時啟動」，其中 <code>After=nbd-server.service</code> 只在 NBD 伺服器和用戶端是同一台時才需要，伺服器在別台就拿掉這一行。兩步缺一不可：只做第二步，重開機後 <code>nbd@nbd0</code> 是 <code>failed</code>，日誌寫 <code>Failed to setup device, check dmesg</code>（模組來不及載入）；只做第一步，重開機後仍是 <code>inactive</code>。NBD 伺服器端的服務一樣用 <code>systemctl enable</code> 設成開機啟動。</li>
+          <li>伺服器比用戶端晚開機時，用戶端第一次掛載可能失敗。實考的批改會多等伺服器一小段時間，自己練習時如果重開機後沒掛上，隔幾十秒再 <code>mount -a</code> 看看。</li>
+        </ul>
+        <p>這一段的設定已經在重開機後檢查過：<code>/mnt/nfs</code> 自動掛上、讀得到 README.txt、NFS 與 NBD 服務都有自動啟動。</p>
+
+        <h2 id="trouble">6. 常見錯誤</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th>現象</th><th>原因與處理</th></tr></thead>
+          <tbody>
+            <tr><td><code>mount: … bad option; for several filesystems (e.g. nfs, cifs) you might need a /sbin/mount.&lt;type&gt; helper program</code></td><td>用戶端沒裝 <code>nfs-common</code>。<code>apt install nfs-common</code> 後重試。這是最常見的錯誤。</td></tr>
+            <tr><td><code>mount.nfs: access denied by server while mounting …</code></td><td>伺服器不讓你掛：路徑沒有被分享（路徑打錯也是這個訊息）、<code>/etc/exports</code> 沒包含你的主機。到伺服器用 <code>exportfs -v</code> 檢查，用戶端用 <code>showmount -e 伺服器</code> 看真正的分享路徑。</td></tr>
+            <tr><td><code>mount.nfs: Connection refused</code></td><td>連得到伺服器，但 NFS 服務沒開。伺服器上 <code>systemctl status nfs-server</code>，沒啟動就 <code>systemctl enable --now nfs-server</code>。</td></tr>
+            <tr><td><code>mount.nfs: Connection timed out</code>，或掛載指令卡很久</td><td>網路不通或被防火牆擋住（NFSv4 要開 TCP 2049）。先 <code>ping</code> 伺服器，再檢查防火牆。</td></tr>
+            <tr><td><code>mount.nfs: Failed to resolve server 主機名稱: Name or service not known</code>，或 <code>Resource temporarily unavailable for 主機名稱:…</code></td><td>找不到那個主機名稱（名稱打錯，或 DNS 沒有這筆）。實測：完整網域名稱會得到 <code>Failed to resolve server</code>，單純的短名稱則得到 <code>Resource temporarily unavailable</code>。改用 IP 位址驗證，或檢查 <code>/etc/hosts</code>。</td></tr>
+            <tr><td>在掛載的資料夾裡 <code>Permission denied</code>，或檔案擁有者變成 <code>nobody</code></td><td>root_squash 的正常行為。要讓 root 可寫，在伺服器端把那個資料夾的權限開給所有人，或改用有權限的一般帳號操作；<code>no_root_squash</code> 不安全，非必要別用。</td></tr>
+            <tr><td><code>Stale file handle</code></td><td>伺服器端的目錄被刪掉重建，或分享的來源（fsid）變動，用戶端手上的「把手」就過期了。先 <code>umount -f 掛載點</code>（<code>-f</code> 是強制卸載），不行再 <code>umount -l 掛載點</code>（<code>-l</code> 是 lazy，先把掛載從目錄上拆掉），然後重新掛載。</td></tr>
+            <tr><td>重開機後 NFS 沒掛上</td><td>fstab 沒寫、寫錯，或選項少了 <code>_netdev</code>，或伺服器還沒開好。用 <code>mount -a</code> 看有沒有錯誤訊息。</td></tr>
+            <tr><td><code>nbd-client</code>：<code>Failed to setup device, check dmesg</code>，或沒有 <code>/dev/nbd0</code></td><td>核心的 nbd 模組還沒載入。<code>modprobe nbd</code>，再等一下（<code>udevadm settle</code>）重試。</td></tr>
+            <tr><td><code>nbd-client</code>：<code>Unknown error returned by server</code></td><td>分享名稱（<code>-N</code> 後面那個）打錯。用 <code>nbd-client -l 伺服器</code> 列出正確名稱。</td></tr>
+            <tr><td><code>nbd-client</code>：<code>Socket failed: Connection refused</code></td><td>伺服器的 <code>nbd-server</code> 沒啟動，或位址／埠不對。</td></tr>
+          </tbody>
+        </table></div>
+
+        <h2 id="docs">7. 考場上查哪裡</h2>
+        <ul>
+          <li><code>man nfs</code>：NFS 的掛載選項（<code>hard</code>、<code>soft</code>、<code>vers=</code>、<code>_netdev</code> 等）和 fstab 寫法。</li>
+          <li><code>man exports</code>：伺服器端 <code>/etc/exports</code> 的寫法與選項。</li>
+          <li><code>man exportfs</code>、<code>man showmount</code>：套用分享與列出分享。</li>
+          <li><code>man nbd-client</code>、<code>man nbd-server</code>、<code>man 5 nbd-server</code>：NBD 的用戶端與伺服器端設定檔。</li>
+        </ul>
+        <h3>延伸閱讀（考試時不能用，平常學習用）</h3>
+        <ul>
+          <li><a href="https://documentation.ubuntu.com/server/how-to/networking/install-nfs/" target="_blank" rel="noopener">Ubuntu Server 文件：安裝與設定 NFS</a></li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man5/nfs.5.html" target="_blank" rel="noopener">Ubuntu man page：nfs(5) NFS 掛載選項與 fstab 寫法</a></li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man5/exports.5.html" target="_blank" rel="noopener">Ubuntu man page：exports(5) 伺服器端分享設定</a></li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man8/nbd-client.8.html" target="_blank" rel="noopener">Ubuntu man page：nbd-client(8) NBD 用戶端</a></li>
+        </ul>
+
+        <h2 id="rhel">8. RHEL 系差異</h2>
+        <div class="box box--rhel"><span class="box__label">RHEL／Rocky／Alma 9 跟 Ubuntu 不一樣的地方</span>
+          <ul>
+            <li>套件名稱不同：RHEL 系的 NFS 伺服器與用戶端都用 <code>nfs-utils</code> 一個套件（Ubuntu 分成 <code>nfs-kernel-server</code> 與 <code>nfs-common</code>），服務名稱同樣是 <code>nfs-server</code>。</li>
+            <li><code>/etc/exports</code>、<code>exportfs</code>、<code>showmount</code>、<code>mount -t nfs</code> 與 fstab 的寫法相同。</li>
+            <li>RHEL 預設開著防火牆（firewalld）與 SELinux：伺服器端要放行 NFS（<code>firewall-cmd --add-service=nfs --permanent</code>），SELinux 也可能需要調整，才讓用戶端讀寫。Ubuntu 預設沒有啟用防火牆，所以本筆記沒用到。</li>
+            <li>RHCSA 教材沒有 NBD，這個題型主要出現在 LFCS 的 Ubuntu 環境。</li>
+          </ul>
+        </div>
+
+        <h2 id="quiz">9. 自我檢查</h2>
+        <div class="quiz">
+          <details><summary>掛 NFS 時出現 <code>bad option; for several filesystems (e.g. nfs, cifs) you might need a /sbin/mount.&lt;type&gt; helper program</code>，最先該檢查什麼？</summary><p>用戶端有沒有安裝 <code>nfs-common</code>。這個訊息的意思是 mount 找不到處理 NFS 的輔助程式。</p></details>
+          <details><summary>fstab 的 NFS 那一行為什麼要加 <code>_netdev</code>？</summary><p>告訴系統這個掛載要等網路起來才做，避免開機時網路還沒好就去掛，失敗或拖慢開機。</p></details>
+          <details><summary>NFS 與 NBD 最大的差別是什麼？為什麼同一個 NBD 分享不該被兩台用戶端同時讀寫掛載？</summary><p>NFS 分享的是資料夾，由伺服器管理檔案，多台用戶端可以一起用；NBD 分享的是整顆磁碟，檔案系統在用戶端那邊運作。兩台各自維護同一顆磁碟的檔案系統，彼此不知道對方做了什麼，會把資料寫壞，所以備份映像這種用途會用唯讀掛載。</p></details>
+        </div>
+
+        <h2 id="practice">10. 去練習</h2>
+        <p>下面的題目有兩台主機：node02 是伺服器，你在 node01 掛載 NFS 目錄並撐過重開機，再接上 NBD 磁碟並以唯讀掛載。</p>
+        <div class="related" id="related"></div>
+        <div class="note__next" id="note-next"></div>
+      </article>
+    </div>
+  </main>
+
+  <footer class="footer">
+    <div class="footer__inner">
+      本筆記依 Ubuntu 24.04 的 nfs-utils 2.6.4 與 nbd 3.26.1 的 man page 及實機操作撰寫（NFS 實測連線為 NFSv4.2），2026-12-09 在 Ubuntu 24.04 測試機把同一台機器當伺服器、用 localhost 掛載，執行過全部標示的指令。 本站為個人練習用途，與 Linux Foundation、Canonical、Red Hat 無關。
+    </div>
+  </footer>
+</body>
+</html>

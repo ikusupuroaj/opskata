@@ -29,7 +29,7 @@
   <main class="page">
     <section class="hero" aria-labelledby="hero-title">
       <p class="hero__eyebrow">LFCS · Linux Foundation Certified System Administrator</p>
-      <h1 class="hero__title" id="hero-title">先學會，再練熟，<br>最後照實考規則考一次</h1>
+      <h1 class="hero__title" id="hero-title">先學會，再練熟，<br>最後考一次模擬考</h1>
       <p class="hero__lead">LFCS 是實作型考試：在真的 Linux 終端機裡把題目要求做出來，系統只檢查結果。這裡依官方考試範圍拆成 34 項能力，每一項都有學習筆記、配一台真的練習機的實作題，以及隨機抽題的模擬考。</p>
     </section>
 
@@ -64,29 +64,30 @@
       <div class="facts__item"><p class="facts__value">含一次重考</p><p class="facts__label">無先修，證照效期 2 年</p></div>
     </section>
 
-    <section class="section" id="rules" aria-labelledby="rules-title">
+    <section class="section" id="howto" aria-labelledby="howto-title">
       <div class="section__head">
-        <h2 class="section__title" id="rules-title">實考規則，練習時就照著做</h2>
-        <p class="section__note">依 LF「LFCS Important Instructions」與考生心得整理</p>
+        <h2 class="section__title" id="howto-title">這個網站怎麼用</h2>
+        <p class="section__note">照順序走一次就熟了；每一步都可以隨時回頭</p>
       </div>
-      <div class="rules">
-        <div class="rules__item">
-          <h3 class="rules__title">先確認自己在對的主機上</h3>
-          <p class="rules__text">每題會指定一台主機，要從起點主機 <code>base</code> 用 <code>ssh</code> 過去，做完 <code>exit</code> 回來，不能在主機之間再 ssh。做在錯的主機上，那一題就是零分。</p>
-        </div>
-        <div class="rules__item">
-          <h3 class="rules__title">設定要能撐過重開機</h3>
-          <p class="rules__text">掛載寫進 <code>/etc/fstab</code>、核心參數寫進 <code>/etc/sysctl.d/</code>、服務記得 <code>enable</code>、防火牆規則要存檔。只在當下生效的設定，常常在批改前的重開機後就不見了。</p>
-        </div>
-        <div class="rules__item">
-          <h3 class="rules__title">只能查 man 和 /usr/share 文件</h3>
-          <p class="rules__text">考試不能上網。練習時也盡量只用 <code>man</code>、<code>--help</code>、<code>man -k</code>（apropos）找答案，提示看越少越好。每份學習筆記最後都會寫「考場上查哪裡」。</p>
-        </div>
-        <div class="rules__item">
-          <h3 class="rules__title">一題不要卡太久</h3>
-          <p class="rules__text">實考 2 小時大約 17～20 題，平均每題 6 分鐘左右（本站模擬考正式版是 21 題）。卡住就先跳過，回頭再做。</p>
-        </div>
-      </div>
+      <ol class="howto">
+        <li class="howto__item">
+          <h3 class="howto__title">讀筆記</h3>
+          <p class="howto__text">進「基礎學習」，點開一個區塊，挑一份筆記讀。筆記裡標成指令區塊的內容可以照著打。讀完回到清單，在那一份旁邊勾「讀完了」，方便記得自己讀到哪裡。</p>
+        </li>
+        <li class="howto__item">
+          <h3 class="howto__title">開練習機做題目</h3>
+          <p class="howto__text">進「題目練習」，點開一個領域，選一題。按「建立練習環境」等一兩分鐘，頁面上就有一個連到真 Linux 的終端機。照題目要求動手做，做完按「驗證」看每一步對不對；卡住依序看「方向 → 指令 → 完整做法」三層提示。</p>
+        </li>
+        <li class="howto__item">
+          <h3 class="howto__title">做完記得結束</h3>
+          <p class="howto__text">題目通過後按「結束練習並刪除練習機」。忘了也沒關係：離開練習頁 2 分鐘、閒置 30 分鐘或連續開機 2 小時，練習機會自動關機或刪除，不會一直佔著電腦。</p>
+        </li>
+        <li class="howto__item">
+          <h3 class="howto__title">模擬考檢查實力</h3>
+          <p class="howto__text">練得差不多了，進「模擬考」選正式版或短版。題目隨機抽、只有英文、時間到自動交卷；交卷後看各領域得分和每一步的對錯，弱的地方回去讀對應的筆記。</p>
+        </li>
+      </ol>
+      <p class="howto__foot">讀完的勾選和練習進度存在這台電腦的瀏覽器裡，換電腦或清除瀏覽資料就不見了；模擬考成績存在主機上，保留最近 3 場正式版。</p>
     </section>
 
     <section class="section" aria-label="說明">

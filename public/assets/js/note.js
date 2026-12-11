@@ -1,4 +1,4 @@
-// 學習筆記單頁（learn/<編號>.html）共用：本頁目錄、相關練習題、上一篇／下一篇、已讀紀錄。
+// 學習筆記單頁（learn/<編號>.html）共用：本頁目錄、相關練習題、上一篇／下一篇。（讀完與否改由使用者在清單頁自己勾選）
 // 筆記內容寫在 HTML 裡（<article class="note" data-comp="S1">）；這支只補上會隨題庫變動的部分。
 "use strict";
 
@@ -38,18 +38,6 @@ document.addEventListener("DOMContentLoaded", async () => {
     };
     nav.append(i > 0 ? link(ready[i - 1], "上一篇") : el("span"));
     nav.append(i < ready.length - 1 ? link(ready[i + 1], "下一篇") : el("span"));
-  }
-
-  // 讀到「去練習」那一段就記成已讀（只存在這個瀏覽器）
-  const end = document.getElementById("practice");
-  if (end && "IntersectionObserver" in window) {
-    const io = new IntersectionObserver((es) => {
-      if (es.some((e) => e.isIntersecting)) {
-        L.markRead(id);
-        io.disconnect();
-      }
-    });
-    io.observe(end);
   }
 
   // 相關練習題：同能力代號的題目；基礎篇沒有自己的題目，改列 data-related 指定的能力的題目

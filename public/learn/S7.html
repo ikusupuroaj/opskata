@@ -1,0 +1,307 @@
+<!doctype html>
+<!-- 學習筆記 S7：儲存效能監控。指令區塊標 data-run 的會由 scripts/run-note.js 抽出來在 Ubuntu 24.04 測試機上實際執行。 -->
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>S7 儲存效能監控｜基礎學習｜opskata 維運修煉場</title>
+  <link rel="icon" href="../assets/img/terminal-window.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../assets/css/style.css">
+  <script src="../assets/js/theme.js"></script>
+  <script src="../assets/js/lfcs.js" defer></script>
+  <script src="../assets/js/progress.js" defer></script>
+  <script src="../assets/js/note.js" defer></script>
+</head>
+<body>
+  <header class="nav">
+    <div class="nav__inner">
+      <a class="nav__brand" href="../"><span class="nav__dot" aria-hidden="true"></span>opskata 維運修煉場</a>
+      <span class="pill">預覽版</span>
+      <nav class="nav__menu" aria-label="主選單">
+        <a class="nav__link" href="./" aria-current="page">基礎學習</a>
+        <a class="nav__link" href="../practice.html">題目練習</a>
+        <a class="nav__link" href="../exam.html">模擬考</a>
+      </nav>
+      <span class="nav__spacer"></span>
+    </div>
+  </header>
+
+  <main class="page">
+    <div class="note-layout">
+      <nav class="note-toc" id="note-toc" aria-label="本頁目錄"></nav>
+      <article class="note" data-comp="S7">
+        <p class="note__crumb"><a href="./">基礎學習</a> › 儲存</p>
+        <h1 class="note__title">儲存效能監控：找出是誰把磁碟寫得很忙</h1>
+        <p class="note__en">S7 · Monitor storage performance</p>
+        <div class="note__meta"><span class="pill">儲存・權重 20%</span><span class="pill">Ubuntu 24.04 實測</span><span class="pill">約 20 分鐘</span></div>
+
+        <h2 id="exam">1. 這項能力考什麼</h2>
+        <p>伺服器變慢、存檔很卡的時候，常見原因之一是磁碟太忙：某個程式一直在大量讀寫，把磁碟的處理能力占滿了，其他程式只能排隊。這一項考的是「怎麼查出來」：磁碟是不是真的很忙、是哪個程式造成的、它在讀寫哪個檔案，然後處理掉。</p>
+        <p>實考題目是英文，通常長這樣：</p>
+        <ul>
+          <li>「<code>node01</code> 的磁碟負載很高。找出寫入磁碟最多的程序，把名稱存到某個檔案」。</li>
+          <li>「找出它正在寫的檔案，把完整路徑存起來」。</li>
+          <li>「讓它停下來，而且重開機後不能再出現」。</li>
+        </ul>
+        <p>看到下列字眼就是這一項：</p>
+        <ul>
+          <li><code>disk I/O</code>、<code>iowait</code>、<code>utilization</code>、<code>throughput</code>（磁碟讀寫、等待磁碟的時間、使用率、傳輸量）</li>
+          <li><code>iostat</code>、<code>iotop</code>、<code>pidstat</code>、<code>vmstat</code>（量測工具）</li>
+          <li><code>which process</code>、<code>which file</code>（找出是哪個程序、哪個檔案）</li>
+          <li><code>stop</code>、<code>does not run again after a reboot</code>（停止，並且重開機後不會再跑起來）</li>
+        </ul>
+        <p>批改只看結果：存下來的程序名稱和檔案路徑對不對、程序有沒有停止、重開機後有沒有再出現。用什麼工具查都可以。</p>
+
+        <h2 id="concept">2. 觀念</h2>
+        <p>I/O 是 Input／Output 的縮寫，這裡指「讀寫磁碟」。要找到是誰造成的，不要一頭栽進單一個工具，而是由大到小，一層一層縮小範圍：</p>
+        <figure class="fig">
+          <div class="fig__wrap">
+<svg viewBox="0 0 736 376" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="iom-stack-title iom-stack-desc">
+<title id="iom-stack-title">磁碟讀寫的三個觀察層次</title>
+<desc id="iom-stack-desc">由上往下：程序層用 pidstat 與 iotop 看是誰在讀寫；檔案層用 /proc/PID/fd 與 lsof 看它在寫哪個檔案；裝置層用 iostat 與 vmstat 看整顆磁碟忙不忙；最底下是磁碟本身。</desc>
+<defs><marker id="iom-stack-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head" points="0 0, 8 3, 0 6"/></marker></defs>
+<line class="dg-line" x1="368" y1="72" x2="368" y2="110" marker-end="url(#iom-stack-arrow)"/>
+<line class="dg-line" x1="368" y1="168" x2="368" y2="206" marker-end="url(#iom-stack-arrow)"/>
+<line class="dg-line" x1="368" y1="264" x2="368" y2="302" marker-end="url(#iom-stack-arrow)"/>
+<rect class="dg-mask" x="0" y="16" width="736" height="56" rx="6"/><rect class="dg-box" x="0" y="16" width="736" height="56" rx="6"/>
+<text class="dg-name" x="368" y="40" text-anchor="middle">程序（誰在讀寫）</text><text class="dg-sub" x="368" y="58" text-anchor="middle">pidstat -d、iotop、/proc/PID/io</text>
+<rect class="dg-mask" x="0" y="112" width="736" height="56" rx="6"/><rect class="dg-box" x="0" y="112" width="736" height="56" rx="6"/>
+<text class="dg-name" x="368" y="136" text-anchor="middle">檔案（它在寫哪個檔案）</text><text class="dg-sub" x="368" y="154" text-anchor="middle">ls -l /proc/PID/fd、lsof -p PID</text>
+<rect class="dg-mask" x="0" y="208" width="736" height="56" rx="6"/><rect class="dg-focal" x="0" y="208" width="736" height="56" rx="6"/>
+<text class="dg-name" x="368" y="232" text-anchor="middle">裝置（整顆磁碟忙不忙）</text><text class="dg-sub" x="368" y="250" text-anchor="middle">iostat -x、vmstat、/proc/diskstats</text>
+<rect class="dg-mask" x="0" y="304" width="736" height="56" rx="6"/><rect class="dg-store" x="0" y="304" width="736" height="56" rx="6"/>
+<text class="dg-name" x="368" y="328" text-anchor="middle">磁碟本身</text><text class="dg-sub" x="368" y="346" text-anchor="middle">/dev/sda、/dev/vda 等</text>
+</svg>
+          </div>
+          <figcaption>圖 1　由上往下是「請求」的路徑：程序要讀寫某個檔案，經過檔案系統，最後落到磁碟。排查則反過來，先確認磁碟真的忙（最下面的裝置層），再往上找是誰、在寫什麼。</figcaption>
+        </figure>
+        <p>量測工具的輸出裡常見這幾個詞：</p>
+        <div class="table-wrap"><table>
+          <thead><tr><th>詞</th><th>白話意思</th><th>在哪裡看到</th></tr></thead>
+          <tbody>
+            <tr><td><code>%util</code></td><td>有讀寫在進行的時間比例。SSD 與虛擬磁碟可以同時處理很多請求，所以 100% 不一定代表已經滿載，要搭配 <code>await</code> 一起看。</td><td><code>iostat -x</code></td></tr>
+            <tr><td><code>w/s</code>、<code>wkB/s</code></td><td>每秒寫幾次、每秒寫多少 KB。</td><td><code>iostat -x</code></td></tr>
+            <tr><td><code>await</code>（<code>w_await</code>）</td><td>一個讀寫請求平均等多久才完成（毫秒）。數字大代表排隊、很慢。</td><td><code>iostat -x</code></td></tr>
+            <tr><td><code>kB_wr/s</code></td><td>這個程序每秒寫了多少 KB。</td><td><code>pidstat -d</code></td></tr>
+            <tr><td><code>bi</code>／<code>bo</code></td><td>每秒讀入／寫出磁碟的區塊數。</td><td><code>vmstat</code></td></tr>
+            <tr><td><code>wa</code></td><td>CPU 花多少比例在「等磁碟」，不是真的在算。偏高也是磁碟忙的線索。</td><td><code>vmstat</code>、<code>top</code></td></tr>
+          </tbody>
+        </table></div>
+        <p>兩個容易混淆的地方：</p>
+        <ul>
+          <li><strong>CPU 高和磁碟忙是兩回事</strong>：<code>top</code> 看的是 CPU，磁碟的讀寫量看不出來。程式一直寫磁碟但很少算東西，<code>top</code> 上可能完全不起眼。</li>
+          <li><strong>程序名稱不等於服務名稱</strong>：寫磁碟的程式叫 <code>cache-sync</code>，啟動它的服務可能叫 <code>metrics-agent</code>。要停掉它而且不再回來，必須找到服務、對服務下手，光是結束那個程序不夠（服務如果設了自動重啟，過幾秒就會被拉起來）。</li>
+        </ul>
+
+        <h2 id="commands">3. 常用指令與設定檔</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th>要做的事</th><th>指令</th></tr></thead>
+          <tbody>
+            <tr><td>安裝量測工具</td><td><code>apt install sysstat iotop</code>（<code>sysstat</code> 提供 <code>iostat</code>、<code>pidstat</code>、<code>sar</code>）</td></tr>
+            <tr><td>看每顆磁碟的忙碌程度</td><td><code>iostat -x 1 3</code>（每 1 秒一次、共 3 次，<code>-x</code> 是詳細欄位）、<code>iostat -xz</code>（<code>-z</code> 不列出完全沒動靜的磁碟）</td></tr>
+            <tr><td>看整體系統（含等磁碟的比例）</td><td><code>vmstat 1 3</code></td></tr>
+            <tr><td>看哪個程序在讀寫</td><td><code>pidstat -d 1 3</code>（<code>-d</code> 是磁碟讀寫）、<code>iotop -o</code>（只列有在讀寫的程序，要 root）</td></tr>
+            <tr><td>批次輸出 iotop</td><td><code>iotop -b -n 3 -d 1 -o</code>（<code>-b</code> 批次、<code>-n 3</code> 印三次、<code>-d 1</code> 間隔 1 秒；第一次沒有速度資料）</td></tr>
+            <tr><td>由名稱找程序編號（PID）</td><td><code>pgrep -f 關鍵字</code>、<code>ps aux | grep 關鍵字</code></td></tr>
+            <tr><td>看程序的詳細資料</td><td><code>ps -o pid,comm,args -p PID</code>（<code>comm</code> 是程序名稱，<code>args</code> 是完整指令列；兩欄的標題都會印成 COMMAND，前者是名稱、後者是完整指令列）</td></tr>
+            <tr><td>看它開著哪些檔案</td><td><code>ls -l /proc/PID/fd</code>、<code>lsof -p PID</code></td></tr>
+            <tr><td>看它累計讀寫了多少</td><td><code>cat /proc/PID/io</code>（<code>write_bytes</code> 是累計寫入的位元組數）</td></tr>
+            <tr><td>由 PID 反查屬於哪個服務</td><td><code>systemctl status PID</code>（第一行會有 <code>xxx.service</code>）</td></tr>
+            <tr><td>停止並且不再自動啟動</td><td><code>systemctl disable --now 服務名稱</code></td></tr>
+          </tbody>
+        </table></div>
+        <p>這一項沒有要寫的設定檔，重點是會讀工具的輸出。</p>
+
+        <h2 id="steps">4. 實作步驟</h2>
+        <p>下面全部以 root（系統管理員帳號）執行，先打 <code>sudo -i</code> 切換成 root。因為實考會事先放一個「吵鬧的程式」在系統裡讓你抓，練習時要先自己放一個：先安裝工具，再建立一個每秒寫約 4 MB 的程式，用服務的方式讓它在背景執行（服務名稱叫 <code>metrics-agent</code>，設了 <code>Restart=always</code>：被結束後兩秒會自動重新啟動）。實考這一段已經有人做好，你要做的是 4-2 之後。</p>
+        <p>先解釋幾個詞。<strong>服務</strong>（service）是交給 systemd 管理、在背景常駐執行的程式，用 <code>.service</code> 結尾的設定檔（unit 檔）描述。下面的 unit 檔分三段：<code>[Unit]</code> 寫名稱與說明，<code>[Service]</code> 寫要執行哪個程式、掛了要不要重啟，<code>[Install]</code> 寫要不要跟著開機啟動（<code>enable</code> 時用到）。另外 <strong>fd</strong>（file descriptor，檔案描述子）是程序每開啟一個檔案時拿到的編號，之後 4-4 會用它找出程式在寫哪個檔案。</p>
+        <h3>4-1 準備工具與練習用的吵鬧程式</h3>
+<pre data-run><code>apt update
+apt install -y sysstat iotop
+cat &gt; /usr/local/bin/cache-sync &lt;&lt;'EOF'
+#!/usr/bin/python3
+import os, time
+os.makedirs("/var/tmp/.sync", exist_ok=True)
+chunk = os.urandom(1024 * 1024)
+with open("/var/tmp/.sync/chunk.bin", "wb", buffering=0) as f:
+    while True:
+        for _ in range(64):
+            f.write(chunk)
+            os.fsync(f.fileno())
+            time.sleep(0.25)
+        f.seek(0)
+EOF
+chmod 755 /usr/local/bin/cache-sync
+cat &gt; /etc/systemd/system/metrics-agent.service &lt;&lt;'EOF'
+[Unit]
+Description=metrics-agent
+
+[Service]
+ExecStart=/usr/local/bin/cache-sync
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
+EOF
+systemctl daemon-reload
+systemctl enable --now metrics-agent
+systemctl is-active metrics-agent</code></pre>
+        <p>最後一行輸出 <code>active</code> 就是跑起來了。這個程式每 0.25 秒寫 1 MB 並強制存到磁碟（<code>fsync</code>），寫到 64 MB 就回頭覆蓋，所以磁碟不會被塞滿，但會一直很忙。</p>
+        <figure class="fig">
+          <div class="fig__wrap">
+<svg viewBox="0 0 736 288" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="iom-flow-title iom-flow-desc">
+<title id="iom-flow-title">磁碟很忙時的排查順序</title>
+<desc id="iom-flow-desc">先用 iostat 確認磁碟真的忙；不忙就改查 CPU 與記憶體。忙的話用 pidstat 找出寫入的程序；找不到就拉長觀察。找到後結束它，若會被自動拉起，就是服務，用 systemctl disable --now 停掉；不會回來就完成。</desc>
+<defs><marker id="iom-flow-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head" points="0 0, 8 3, 0 6"/></marker></defs>
+<line class="dg-line" x1="152" y1="80" x2="202" y2="80" marker-end="url(#iom-flow-arrow)"/>
+<line class="dg-line" x1="356" y1="80" x2="406" y2="80" marker-end="url(#iom-flow-arrow)"/>
+<line class="dg-line" x1="560" y1="80" x2="606" y2="80" marker-end="url(#iom-flow-arrow)"/>
+<line class="dg-line" x1="76" y1="120" x2="76" y2="174" marker-end="url(#iom-flow-arrow)"/>
+<line class="dg-line" x1="280" y1="120" x2="280" y2="174" marker-end="url(#iom-flow-arrow)"/>
+<line class="dg-line" x1="484" y1="120" x2="484" y2="174" marker-end="url(#iom-flow-arrow)"/>
+<rect class="dg-mask" x="166" y="52" width="24" height="16" rx="2"/><text class="dg-label" x="178" y="65" text-anchor="middle">是</text>
+<rect class="dg-mask" x="370" y="52" width="24" height="16" rx="2"/><text class="dg-label" x="382" y="65" text-anchor="middle">有</text>
+<rect class="dg-mask" x="574" y="52" width="24" height="16" rx="2"/><text class="dg-label" x="586" y="65" text-anchor="middle">不會</text>
+<rect class="dg-mask" x="86" y="140" width="24" height="16" rx="2"/><text class="dg-label" x="98" y="153" text-anchor="middle">否</text>
+<rect class="dg-mask" x="290" y="140" width="36" height="16" rx="2"/><text class="dg-label" x="308" y="153" text-anchor="middle">沒有</text>
+<rect class="dg-mask" x="494" y="140" width="24" height="16" rx="2"/><text class="dg-label" x="506" y="153" text-anchor="middle">會</text>
+<polygon class="dg-mask" points="0,80 76,40 152,80 76,120"/><polygon class="dg-box" points="0,80 76,40 152,80 76,120"/>
+<text class="dg-name" x="76" y="84" text-anchor="middle">磁碟真的忙？</text>
+<polygon class="dg-mask" points="204,80 280,40 356,80 280,120"/><polygon class="dg-box" points="204,80 280,40 356,80 280,120"/>
+<text class="dg-name" x="280" y="84" text-anchor="middle">找到程序了？</text>
+<polygon class="dg-mask" points="408,80 484,40 560,80 484,120"/><polygon class="dg-box" points="408,80 484,40 560,80 484,120"/>
+<text class="dg-name" x="484" y="84" text-anchor="middle">結束後又回來？</text>
+<rect class="dg-mask" x="0" y="176" width="152" height="56" rx="6"/><rect class="dg-box" x="0" y="176" width="152" height="56" rx="6"/>
+<text class="dg-name" x="76" y="200" text-anchor="middle">忙的不是磁碟</text><text class="dg-sub" x="76" y="218" text-anchor="middle">top、free</text>
+<rect class="dg-mask" x="204" y="176" width="152" height="56" rx="6"/><rect class="dg-box" x="204" y="176" width="152" height="56" rx="6"/>
+<text class="dg-name" x="280" y="200" text-anchor="middle">拉長觀察時間</text><text class="dg-sub" x="280" y="218" text-anchor="middle">pidstat -d 5、iotop</text>
+<rect class="dg-mask" x="408" y="176" width="152" height="56" rx="6"/><rect class="dg-focal" x="408" y="176" width="152" height="56" rx="6"/>
+<text class="dg-name" x="484" y="200" text-anchor="middle">它是服務</text><text class="dg-sub" x="484" y="218" text-anchor="middle">disable --now</text>
+<rect class="dg-mask" x="608" y="52" width="128" height="56" rx="20"/><rect class="dg-box" x="608" y="52" width="128" height="56" rx="20"/>
+<text class="dg-name" x="672" y="76" text-anchor="middle">完成</text><text class="dg-sub" x="672" y="94" text-anchor="middle">iostat 確認安靜</text>
+<text class="dg-note" x="0" y="268">第一關用 iostat -x 看 %util 與 w/s；第二關用 pidstat -d 看 kB_wr/s。</text>
+</svg>
+          </div>
+          <figcaption>圖 2　排查順序。多數題目的關鍵是最右邊那一關：程序結束了又會回來，代表背後有服務在重新啟動它，要停的是服務，不是程序。</figcaption>
+        </figure>
+        <h3>4-2 第一關：磁碟真的很忙嗎？</h3>
+        <p><code>iostat -x 1 3</code> 每 1 秒印一次，共印 3 次。第一份報告是「開機到現在的平均」，參考價值低，看第 2、第 3 份。磁碟那一列（練習機叫 <code>sda</code>，實機可能叫 <code>vda</code>、<code>nvme0n1</code>）要看 <code>w/s</code>、<code>wkB/s</code>（寫入量）和 <code>%util</code>。數字明顯比平常大，就是有東西在大量寫入。</p>
+<pre data-run><code>iostat -xz 1 3</code></pre>
+        <p><code>vmstat 1 3</code> 是另一種角度：<code>bo</code>（每秒寫出的區塊數）偏高，<code>wa</code>（CPU 在等磁碟的比例）也會偏高。</p>
+<pre data-run><code>vmstat 1 3</code></pre>
+        <h3>4-3 第二關：是哪個程序在寫？</h3>
+        <p><code>pidstat -d 1 3</code> 每 1 秒列出各個程序的磁碟讀寫量，印 3 次，最後多一份 <code>Average</code>（三次的平均）。看 <code>kB_wr/s</code> 欄（每秒寫多少 KB），數字最大的那個就是主角。下面第二行把 <code>Average</code> 那幾列依 <code>kB_wr/s</code> 由大到小排好，印出前三名；<code>sort -k5 -n -r</code> 的意思是依第 5 欄、當成數字、由大到小排序。</p>
+<pre data-run><code>pidstat -d 1 3
+pidstat -d 1 3 | grep '^Average' | sort -k5 -n -r | head -3</code></pre>
+        <p>輸出最後一欄 <code>Command</code> 是程序名稱，這裡是 <code>cache-sync</code>（另外兩個 <code>jbd2/…</code> 是檔案系統自己的日誌程序，寫得很少，可以略過）。也可以用 <code>iotop</code> 看：<code>-b</code> 批次輸出、<code>-o</code> 只列有在讀寫的程序、<code>-n 3 -d 1</code> 每秒一次共三次。第一次沒有速度資料（它要和下一次比較才算得出來），所以看後面幾次；它顯示的是完整指令列。要交「程序名稱」的題目，以 <code>ps -o comm</code> 的結果為準（下一步會做）。</p>
+<pre data-run><code>iotop -b -n 3 -d 1 -o | tail -6</code></pre>
+        <h3>4-4 第三關：它在寫哪個檔案？它屬於哪個服務？</h3>
+        <p>先拿到它的 PID（程序編號）。<code>pgrep -f</code> 用完整指令列比對，所以用關鍵字 <code>cache-sync</code> 找。<code>ps -o pid,comm,args</code> 顯示 PID、程序名稱、完整指令列。每個程序開著的檔案都列在 <code>/proc/PID/fd</code>，用 <code>ls -l</code> 看每個編號指向哪裡，指到 <code>/var/tmp/.sync/chunk.bin</code> 的就是它在寫的檔案（0、1、2 號通常是終端機或 <code>/dev/null</code>，可以略過）。<code>/proc/PID/io</code> 的 <code>write_bytes</code> 是它到目前為止累計寫了多少位元組。</p>
+<pre data-run><code>pid=$(pgrep -f cache-sync | head -1)
+echo "PID = $pid"
+ps -o pid,comm,args -p $pid
+ls -l /proc/$pid/fd
+grep write_bytes /proc/$pid/io</code></pre>
+        <p>用 <code>readlink</code> 把檔案路徑直接印出來（<code>readlink</code> 會顯示符號連結指向哪裡）。服務程序的 0 號指向 <code>/dev/null</code>，1、2 號指向 <code>socket:[…]</code>（接到系統日誌，實測如此），所以 <code>grep '^/'</code> 只留下以 <code>/</code> 開頭的真正路徑，濾掉 <code>socket:[…]</code>，再 <code>grep -v '^/dev/'</code> 去掉 <code>/dev/null</code> 這類裝置。把答案存起來，就是題目要的格式。接著用 <code>systemctl status</code> 加 PID，查它是由哪個服務啟動的，第一行就看得到服務名稱。</p>
+<pre data-run><code>mkdir -p /opt/answers
+ps -o comm= -p $pid | tee /opt/answers/io-process.txt
+readlink /proc/$pid/fd/* | grep '^/' | grep -v '^/dev/' | tee /opt/answers/io-file.txt
+systemctl status $pid | head -3</code></pre>
+        <h3>4-5 停下來，而且不再回來</h3>
+        <p>先試試「只結束程序」會怎樣：<code>kill</code> 把它結束，等 3 秒再找，會發現它已經以新的 PID 回來了，因為服務設了 <code>Restart=always</code>。正確做法是對服務下手：<code>systemctl disable --now</code> 一次做兩件事，<code>--now</code> 立刻停止，<code>disable</code> 取消開機自動啟動。</p>
+<pre data-run><code>kill $pid
+sleep 3
+echo "結束後 3 秒，新的 PID：$(pgrep -f cache-sync | head -1)"
+systemctl disable --now metrics-agent
+pgrep -f cache-sync || echo "→ 程序已經不在了"
+systemctl is-enabled metrics-agent || true
+systemctl is-active metrics-agent || true</code></pre>
+        <p><code>is-enabled</code> 顯示 <code>disabled</code>、<code>is-active</code> 顯示 <code>inactive</code>，兩個都符合才算處理乾淨。最後再用 <code>iostat</code> 確認磁碟安靜下來，<code>wkB/s</code> 與 <code>%util</code> 應該降到很低：</p>
+<pre data-run><code>iostat -xz 1 2</code></pre>
+
+        <h2 id="persist">5. 讓設定撐過重開機</h2>
+        <p>這一項要「撐過重開機」的是「它不會再出現」：</p>
+        <ul>
+          <li><code>kill</code>、<code>systemctl stop</code> 只管現在，重開機後如果服務還是 <code>enabled</code>，它又會跑起來。</li>
+          <li><code>systemctl disable --now 服務名稱</code> 同時處理「現在」與「開機」，一個指令就夠。</li>
+          <li>用 <code>systemctl is-enabled 服務名稱</code> 確認，答案要是 <code>disabled</code>。想連手動啟動都擋掉，可以用 <code>systemctl mask 服務名稱</code>。實測結果：它會在 <code>/etc/systemd/system/</code> 放一個指向 <code>/dev/null</code> 的連結，<code>is-enabled</code> 回 <code>masked</code>；之後 <code>systemctl start 服務名稱</code> 失敗，訊息是 <code>Failed to start 服務名稱.service: Unit 服務名稱.service is masked.</code>，<code>enable</code> 也會被擋（<code>Unit file /etc/systemd/system/服務名稱.service is masked.</code>）。如果另一個服務 B 用 <code>Requires=</code>（強依賴）寫了要先有它，啟動 B 也失敗，訊息是 <code>Failed to start B.service: Unit 服務名稱.service is masked.</code>；如果 B 寫的是 <code>Wants=</code>（弱依賴），被 mask 的那個直接被略過，B 照常啟動、沒有任何錯誤訊息。<code>systemctl unmask 服務名稱</code> 會刪掉那個連結，之後 <code>start</code> 恢復正常。<code>mask</code> 不會停掉已經在跑的服務，要一起停就用 <code>systemctl mask --now 服務名稱</code>。另外，如果服務的 unit 檔本來就放在 <code>/etc/systemd/system/</code>（自己寫的），<code>mask</code> 會失敗，訊息是 <code>File /etc/systemd/system/服務名稱.service already exists.</code>，要先把那個檔移走。</li>
+          <li>程式若是由排程啟動，用 <code>systemctl list-timers</code> 看有哪些 systemd 定時器（剛裝好的 Ubuntu 24.04 有十幾個，欄位依序是下次執行時間、還剩多久、上次執行時間、距今多久、定時器名稱、它會啟動的服務；實測節錄如下，沒跑過的「上次」欄位顯示 <code>-</code>），再用 <code>crontab -l</code>、<code>/etc/cron.d/</code> 查 cron。
+<pre><code>NEXT                            LEFT LAST PASSED UNIT                           ACTIVATES
+Thu 2026-12-10 09:20:00 CST  3min 5s -         - sysstat-collect.timer          sysstat-collect.service
+Thu 2026-12-10 09:30:08 CST    13min -         - systemd-tmpfiles-clean.timer   systemd-tmpfiles-clean.service
+Thu 2026-12-10 20:06:22 CST      10h -         - apt-daily.timer                apt-daily.service
+Fri 2026-12-11 00:00:00 CST      14h -         - logrotate.timer                logrotate.service
+…
+14 timers listed.
+Pass --all to see loaded but inactive timers, too.</code></pre>
+</li>
+          <li>如果找不到對應的 <code>.service</code>（程式是被別的機制拉起來，例如 cron、<code>/etc/rc.local</code>、別的程式），要找到那個啟動點才能真正移除；<code>systemctl status PID</code> 沒顯示服務時往這個方向查（本筆記沒有實測這類情況）。</li>
+        </ul>
+        <p>以上已經在重開機後檢查過：寫入程式沒有回來，<code>metrics-agent</code> 是 <code>disabled</code>，兩個答案檔還在。</p>
+
+        <h2 id="trouble">6. 常見錯誤</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th>現象</th><th>原因與處理</th></tr></thead>
+          <tbody>
+            <tr><td><code>iostat: command not found</code>、<code>pidstat: command not found</code></td><td>沒裝 <code>sysstat</code>。<code>apt install sysstat</code>。</td></tr>
+            <tr><td>用 <code>top</code> 看不出誰在寫磁碟</td><td><code>top</code> 預設看 CPU。要看磁碟讀寫改用 <code>pidstat -d</code> 或 <code>iotop</code>。</td></tr>
+            <tr><td><code>iostat</code> 第一份數字看起來很小</td><td>第一份是開機到現在的平均，不代表現在。看第二份以後的。</td></tr>
+            <tr><td><code>iotop</code> 說需要 root，或沒有任何輸出</td><td>要用 <code>sudo iotop</code>；加 <code>-o</code> 只顯示正在讀寫的程序，沒人在寫就是空的。</td></tr>
+            <tr><td><code>pidstat</code> 欄位對不上，<code>sort -k5</code> 排錯</td><td>每列開頭有時間。本站測試機的語系（C.UTF-8）下時間是 24 小時制的單一欄，<code>kB_wr/s</code> 在第 5 欄（<code>Average</code> 那幾列也是第 5 欄）；語系若是 12 小時制（時間後面多一個 AM／PM），欄位會多一欄。可以在指令前加 <code>LC_TIME=C</code> 固定格式，或照表頭數欄位。</td></tr>
+            <tr><td>結束程序後又出現了</td><td>它被服務自動重啟。用 <code>systemctl status PID</code> 找出服務，<code>systemctl disable --now 服務名稱</code>。</td></tr>
+            <tr><td>只 <code>systemctl stop</code>，重開機後又回來了</td><td>忘了 <code>disable</code>。用 <code>disable --now</code>。</td></tr>
+            <tr><td>程序名稱抓到的是 <code>python3</code>、<code>bash</code> 之類</td><td>有些程式的名稱就是直譯器本身（例如用 <code>python3 xxx.py</code> 啟動的，名稱會是 <code>python3</code>）。完整指令列用 <code>ps -o args -p PID</code> 看；題目要「程序名稱」就交 <code>ps -o comm</code> 的結果。</td></tr>
+            <tr><td><code>/proc/PID/fd</code>：<code>Permission denied</code></td><td>查別人的程序要 root。用 <code>sudo</code>。</td></tr>
+          </tbody>
+        </table></div>
+
+        <h2 id="docs">7. 考場上查哪裡</h2>
+        <ul>
+          <li><code>man iostat</code>：每個欄位的意思（找 <code>-x</code> 那段的欄位表）；<code>man pidstat</code>：<code>-d</code> 的欄位說明。</li>
+          <li><code>man vmstat</code>：<code>bi</code>、<code>bo</code>、<code>wa</code> 等欄位。</li>
+          <li><code>man iotop</code>：互動畫面的按鍵與 <code>-b -n -o</code> 選項。</li>
+          <li><code>man proc</code>：找 <code>/proc/[pid]/io</code>、<code>/proc/[pid]/fd</code> 的說明。</li>
+          <li><code>man systemctl</code>：<code>status</code>、<code>disable --now</code>、<code>is-enabled</code>。</li>
+          <li>工具沒裝時：考場通常已裝好；沒有的話 <code>apt install sysstat iotop</code>，網路不通時改用 <code>/proc</code> 底下的檔案查（<code>ls -l /proc/PID/fd</code>、<code>cat /proc/PID/io</code>）。</li>
+        </ul>
+        <h3>延伸閱讀（考試時不能用，平常學習用）</h3>
+        <ul>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man1/iostat.1.html" target="_blank" rel="noopener">Ubuntu man page：iostat(1) 磁碟與 CPU 統計</a></li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man1/pidstat.1.html" target="_blank" rel="noopener">Ubuntu man page：pidstat(1) 各程序的資源使用</a></li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man8/vmstat.8.html" target="_blank" rel="noopener">Ubuntu man page：vmstat(8) 虛擬記憶體與 I/O 統計</a></li>
+          <li><a href="https://man7.org/linux/man-pages/man5/proc_pid_io.5.html" target="_blank" rel="noopener">man7.org：proc_pid_io(5) /proc/PID/io 欄位說明</a></li>
+        </ul>
+
+        <h2 id="rhel">8. RHEL 系差異</h2>
+        <div class="box box--rhel"><span class="box__label">RHEL／Rocky／Alma 9 跟 Ubuntu 不一樣的地方</span>
+          <ul>
+            <li><code>iostat</code>、<code>pidstat</code>、<code>vmstat</code>、<code>systemctl</code> 的用法與輸出相同；<code>sysstat</code> 套件名稱也一樣（<code>dnf install sysstat</code>）。</li>
+            <li>iotop：RHEL 系的套件名稱是 <code>iotop</code>（也有 C 語言版 <code>iotop-c</code>），用法相同，要 root。Fedora 45 實測：裝完只有 <code>iotop-c</code>，<code>iotop</code> 指令由它提供。</li>
+            <li>sysstat 附的定時蒐集（供 <code>sar</code> 事後查詢）：Fedora 45 實測，裝完 sysstat 後 <code>sysstat-collect.timer</code> 是 enabled，但這次沒有在跑（重開機或 <code>systemctl start</code> 後才開始）；RHEL 依官方文件。本筆記沒有用到 sar。</li>
+            <li>SELinux 不影響這些量測工具；但服務與檔案的標籤設定不同時，<code>systemctl status</code> 的訊息可能多幾行。</li>
+          </ul>
+        </div>
+
+        <h2 id="quiz">9. 自我檢查</h2>
+        <div class="quiz">
+          <details><summary>磁碟很忙，<code>top</code> 卻看不出來是誰，該用什麼？</summary><p><code>top</code> 預設看 CPU。看磁碟用 <code>pidstat -d</code>（每個程序的寫入量，看 <code>kB_wr/s</code>）或 <code>iotop -o</code>；整顆磁碟的負載用 <code>iostat -x</code> 看 <code>%util</code>。</p></details>
+          <details><summary>找到寫入程序的 PID 之後，怎麼知道它寫的是哪個檔案？</summary><p><code>ls -l /proc/PID/fd</code>，列出它開著的所有檔案，指到一般路徑（不是 <code>/dev/…</code>）的就是；或用 <code>lsof -p PID</code>。</p></details>
+          <details><summary><code>kill</code> 掉程序後幾秒又出現，要怎麼讓它永遠不再出現？</summary><p>它是被服務自動重啟的。<code>systemctl status PID</code> 查出服務名稱，再 <code>systemctl disable --now 服務名稱</code>。只結束程序或只 <code>stop</code> 都不夠。</p></details>
+        </div>
+
+        <h2 id="practice">10. 去練習</h2>
+        <p>下面的題目會開一台磁碟一直很忙的 Ubuntu：找出寫入最多的程序與它寫的檔案，停下來，並確認重開機後不會再出現。</p>
+        <div class="related" id="related"></div>
+        <div class="note__next" id="note-next"></div>
+      </article>
+    </div>
+  </main>
+
+  <footer class="footer">
+    <div class="footer__inner">
+      本筆記依 Ubuntu 24.04 的 sysstat（iostat、pidstat）、iotop 與 procps（vmstat）的 man page 及實機操作撰寫，2026-12-09 在 Ubuntu 24.04 測試機執行過全部標示的指令。 本站為個人練習用途，與 Linux Foundation、Canonical、Red Hat 無關。
+    </div>
+  </footer>
+</body>
+</html>

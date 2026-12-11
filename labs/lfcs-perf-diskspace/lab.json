@@ -46,8 +46,8 @@
       "detail": "有個檔案已被刪除，但程式還開著它，所以空間沒有釋放。找出是哪個程式，讓空間收回來；{{app}}-worker 服務要繼續執行（不能停掉不管）。",
       "hints": [
         "檔案刪除後，只要還有程式開著它，空間就不會釋放；du 看不到它，df 卻算得到。lsof 可以列出這類檔案（標示為 deleted）。",
-        "sudo lsof +L1 /srv/{{app}}，或 sudo lsof | grep deleted；看到是哪個程式（PID）後，重新啟動它的服務，讓它放掉舊檔。",
-        "sudo lsof +L1 /srv/{{app}}（會看到 {{app}}-worker 開著已刪除的 worker.log）→ sudo systemctl restart {{app}}-worker && sudo systemctl is-active {{app}}-worker && df -h /srv/{{app}}"
+        "sudo lsof -a +L1 /srv/{{app}}（要加 -a，兩個條件才會「同時成立」，否則會列出這個掛載點上所有開著的檔案），或 sudo lsof | grep deleted；看到是哪個程式（PID）後，重新啟動它的服務，讓它放掉舊檔。",
+        "sudo lsof -a +L1 /srv/{{app}}（會看到 {{app}}-worker 開著已刪除的 worker.log）→ sudo systemctl restart {{app}}-worker && sudo systemctl is-active {{app}}-worker && df -h /srv/{{app}}"
       ]
     },
     {

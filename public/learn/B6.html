@@ -1,0 +1,469 @@
+<!doctype html>
+<!-- 學習筆記 B6：shell script 與打包壓縮（基礎篇）。指令區塊標 data-run 的會由 scripts/run-note.js 抽出來在 Ubuntu 24.04 測試機上實際執行。 -->
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>B6 shell script 與打包壓縮｜基礎學習｜opskata 維運修煉場</title>
+  <link rel="icon" href="../assets/img/terminal-window.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../assets/css/style.css">
+  <script src="../assets/js/theme.js"></script>
+  <script src="../assets/js/lfcs.js" defer></script>
+  <script src="../assets/js/progress.js" defer></script>
+  <script src="../assets/js/note.js" defer></script>
+</head>
+<body>
+  <header class="nav">
+    <div class="nav__inner">
+      <a class="nav__brand" href="../"><span class="nav__dot" aria-hidden="true"></span>opskata 維運修煉場</a>
+      <span class="pill">預覽版</span>
+      <nav class="nav__menu" aria-label="主選單">
+        <a class="nav__link" href="./" aria-current="page">基礎學習</a>
+        <a class="nav__link" href="../practice.html">題目練習</a>
+        <a class="nav__link" href="../exam.html">模擬考</a>
+      </nav>
+      <span class="nav__spacer"></span>
+    </div>
+  </header>
+
+  <main class="page">
+    <div class="note-layout">
+      <nav class="note-toc" id="note-toc" aria-label="本頁目錄"></nav>
+      <article class="note" data-comp="B6" data-related="E2,O3">
+        <p class="note__crumb"><a href="./">基礎學習</a> › 基礎篇</p>
+        <h1 class="note__title">shell script 與打包壓縮：把一串指令存成檔案，把一堆檔案收成一包</h1>
+        <p class="note__en">B6 · Shell scripts, tar and compression（LFCS 各領域共用的基礎）</p>
+        <div class="note__meta"><span class="pill">基礎篇</span><span class="pill">Ubuntu 24.04 實測</span><span class="pill">約 35 分鐘</span></div>
+
+        <h2 id="exam">1. 這項能力考什麼</h2>
+        <p>shell script（腳本）是一個純文字檔，裡面寫好一串指令，執行這個檔案，就會從上到下一行行執行。同一件事要做很多次，或要交給排程、服務去做的時候，就把它寫成 script。打包壓縮則是把很多檔案收成一個檔案（備份、傳輸都用得到），並把它縮小。</p>
+        <p>LFCS 沒有把這兩項單獨列出，但用得到的地方很多：</p>
+        <ul>
+          <li>把腳本做成系統服務（E2）、用排程定時執行（O3），前提都是你得先寫得出一支能正確執行的 script。</li>
+          <li>備份設定檔與資料夾，用 <code>tar</code> 打包；題目有時會指定壓縮格式（gzip、bzip2、xz）。</li>
+          <li>很多題目會要求用「結束碼」判斷成功與否，那是 script 的基本功。</li>
+        </ul>
+        <p>題目裡常見的英文字眼：<code>script</code>、<code>executable</code>（可執行）、<code>archive</code>（歸檔，也就是打包）、<code>compress</code>、<code>extract to</code>（解開到某個位置）、<code>backup</code>、<code>exit status</code>（結束碼）。</p>
+
+        <h2 id="concept">2. 觀念</h2>
+        <h3>script 怎麼被執行</h3>
+        <p>script 要能直接執行，需要兩個條件：</p>
+        <ul>
+          <li><strong>檔案要有執行權限（x）</strong>。權限在 B3 講過，沒有 x 時，連 root 都會被拒絕。</li>
+          <li><strong>第一行要寫 <code>#!/bin/bash</code></strong>。這一行叫 shebang（<code>#!</code> 加上直譯器的路徑），告訴系統「請用 <code>/bin/bash</code> 這個程式來讀這份檔案」。直譯器（interpreter）就是一行一行讀懂文字並執行的程式。</li>
+        </ul>
+        <figure class="fig">
+          <div class="fig__wrap">
+<svg viewBox="0 0 736 412" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="b6-run-title b6-run-desc">
+<title id="b6-run-title">執行一支 script 時發生的事</title>
+<desc id="b6-run-desc">輸入 ./hello.sh 後先檢查有沒有執行權限，沒有就回 Permission denied；有就依第一行 #! 找到 bash，由 bash 逐行執行，最後留下結束碼。</desc>
+<defs><marker id="b6-run-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head" points="0 0, 8 3, 0 6"/></marker></defs>
+<line class="dg-line" x1="170" y1="52" x2="170" y2="76" marker-end="url(#b6-run-arrow)"/>
+<line class="dg-line" x1="294" y1="116" x2="392" y2="116" marker-end="url(#b6-run-arrow)"/>
+<line class="dg-line" x1="170" y1="156" x2="170" y2="180" marker-end="url(#b6-run-arrow)"/>
+<line class="dg-line" x1="170" y1="236" x2="170" y2="260" marker-end="url(#b6-run-arrow)"/>
+<line class="dg-line" x1="170" y1="316" x2="170" y2="340" marker-end="url(#b6-run-arrow)"/>
+<rect class="dg-mask" x="70" y="12" width="200" height="40" rx="20"/><rect class="dg-box" x="70" y="12" width="200" height="40" rx="20"/>
+<text class="dg-name" x="170" y="37" text-anchor="middle">輸入 ./hello.sh</text>
+<polygon class="dg-mask" points="46,116 170,76 294,116 170,156"/><polygon class="dg-box" points="46,116 170,76 294,116 170,156"/>
+<text class="dg-name" x="170" y="114" text-anchor="middle">有執行權限（x）嗎？</text><text class="dg-sub" x="170" y="132" text-anchor="middle">ls -l 看得到</text>
+<rect class="dg-mask" x="392" y="88" width="332" height="56" rx="6"/><rect class="dg-box" x="392" y="88" width="332" height="56" rx="6"/>
+<text class="dg-name" x="558" y="110" text-anchor="middle">Permission denied</text><text class="dg-sub" x="558" y="128" text-anchor="middle">chmod +x hello.sh 之後再試</text>
+<rect class="dg-mask" x="70" y="180" width="200" height="56" rx="6"/><rect class="dg-box" x="70" y="180" width="200" height="56" rx="6"/>
+<text class="dg-name" x="170" y="202" text-anchor="middle">讀第一行 #!/bin/bash</text><text class="dg-label" x="170" y="220" text-anchor="middle">決定用誰來讀這份檔案</text>
+<rect class="dg-mask" x="70" y="260" width="200" height="56" rx="6"/><rect class="dg-box" x="70" y="260" width="200" height="56" rx="6"/>
+<text class="dg-name" x="170" y="282" text-anchor="middle">bash 由上而下逐行執行</text><text class="dg-label" x="170" y="300" text-anchor="middle"># 開頭的行是註解，跳過</text>
+<rect class="dg-mask" x="70" y="340" width="200" height="56" rx="6"/><rect class="dg-focal" x="70" y="340" width="200" height="56" rx="6"/>
+<text class="dg-name" x="170" y="362" text-anchor="middle">留下結束碼 $?</text><text class="dg-label" x="170" y="380" text-anchor="middle">0 成功，其他數字失敗</text>
+<rect class="dg-mask" x="326" y="93" width="24" height="18"/><text class="dg-label" x="338" y="106" text-anchor="middle">否</text>
+<rect class="dg-mask" x="178" y="155" width="21" height="18"/><text class="dg-label" x="182" y="168" text-anchor="start">有</text>
+</svg>
+          </div>
+          <figcaption>圖 1　script 能不能跑，先看執行權限；跑起來之後，由第一行指定的 bash 逐行處理。最後一個狀態（結束碼）會被呼叫它的人（你、排程、服務）拿去判斷成不成功。</figcaption>
+        </figure>
+
+        <h3>變數與三種引號</h3>
+        <p>變數（variable）是替一個值取名字：<code>name=Tom</code>（等號兩邊不能有空白），用的時候在前面加 <code>$</code>：<code>echo $name</code>。引號決定 shell 怎麼處理裡面的文字：</p>
+        <div class="table-wrap"><table>
+          <thead><tr><th>寫法</th><th>效果</th><th>實測（<code>v=Linux</code>）</th></tr></thead>
+          <tbody>
+            <tr><td>不加引號 <code>$v</code></td><td>換成變數值；值裡的空白會把它拆成好幾個項目，<code>*</code> 這類符號也會被展開成檔名</td><td><code>Linux</code></td></tr>
+            <tr><td>單引號 <code>'$v'</code></td><td>裡面所有字都原樣保留，不做任何替換</td><td><code>$v</code></td></tr>
+            <tr><td>雙引號 <code>"$v"</code></td><td>變數與 <code>$( )</code> 會被換掉，但值裡的空白不會被拆開</td><td><code>Linux</code></td></tr>
+          </tbody>
+        </table></div>
+        <p>原則：<strong>變數幾乎都要加雙引號</strong>（<code>"$file"</code>）。實測 <code>f="a  b"</code>（中間兩個空白），<code>echo $f</code> 印出 <code>a b</code>（空白被壓成一個），<code>echo "$f"</code> 才是原樣的 <code>a  b</code>。檔名有空白時，用 <code>$(ls)</code> 當清單的迴圈會把 <code>my file.txt</code> 拆成 <code>my</code> 和 <code>file.txt</code> 兩個項目（4-2 會實際做一次）。</p>
+        <p>常用的特殊變數：<code>$1</code>、<code>$2</code>…是執行時傳給 script 的第 1、第 2 個參數；<code>$#</code> 是參數的個數；<code>$@</code> 是全部參數；<code>$0</code> 是 script 自己的名字；<code>$?</code> 是上一個指令的結束碼；<code>$( 指令 )</code> 是「把這個指令的輸出當成值」。</p>
+        <h3>結束碼與條件</h3>
+        <p>每個指令結束時都會留下一個數字，叫結束碼（exit status）：<strong>0 代表成功，其他數字代表失敗</strong>。用 <code>$?</code> 讀出來。<code>if</code>、<code>&amp;&amp;</code>（前一個成功才執行後一個）、<code>||</code>（前一個失敗才執行後一個）都是依結束碼判斷。<code>[ ]</code>（也叫 <code>test</code>）是專門做檢查的指令，檢查成立回 0：</p>
+        <div class="table-wrap"><table>
+          <thead><tr><th>檢查</th><th>意思</th></tr></thead>
+          <tbody>
+            <tr><td><code>[ -f 路徑 ]</code>、<code>[ -d 路徑 ]</code>、<code>[ -e 路徑 ]</code></td><td>是一般檔案、是資料夾、存在（任何類型）</td></tr>
+            <tr><td><code>[ -r 路徑 ]</code>、<code>[ -w 路徑 ]</code>、<code>[ -x 路徑 ]</code></td><td>可讀、可寫、可執行</td></tr>
+            <tr><td><code>[ "$a" = "$b" ]</code>、<code>[ "$a" != "$b" ]</code>、<code>[ -z "$a" ]</code>、<code>[ -n "$a" ]</code></td><td>字串相同、不同、是空的、不是空的</td></tr>
+            <tr><td><code>[ "$n" -eq 5 ]</code>、<code>-ne</code>、<code>-gt</code>、<code>-ge</code>、<code>-lt</code>、<code>-le</code></td><td>數字相等、不等、大於、大於等於、小於、小於等於</td></tr>
+          </tbody>
+        </table></div>
+        <p>方括號兩側各要有一個空白（<code>[ 條件 ]</code>）；變數要加雙引號。</p>
+
+        <h3>打包與壓縮是兩件事</h3>
+        <p><strong>打包</strong>（archive）是把很多檔案和資料夾收成「一個」檔案，不會變小；<strong>壓縮</strong>（compress）是把一個檔案縮小。<code>tar</code>（tape archive）負責打包，它可以順便呼叫壓縮程式。所以 <code>site.tar.gz</code> 其實是兩步：先 tar 打包成 <code>site.tar</code>，再用 gzip 壓縮成 <code>.tar.gz</code>。</p>
+        <figure class="fig">
+          <div class="fig__wrap">
+<svg viewBox="0 0 736 256" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="b6-tar-title b6-tar-desc">
+<title id="b6-tar-title">tar 指令的組成</title>
+<desc id="b6-tar-desc">tar -czf site.tar.gz site 拆成四塊：c 是動作建立，z 是用 gzip 壓縮，f 後面接歸檔檔名，最後是要打包的資料夾。</desc>
+<defs><marker id="b6-tar-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head" points="0 0, 8 3, 0 6"/></marker></defs>
+<line class="dg-line" x1="102" y1="84" x2="102" y2="108" marker-end="url(#b6-tar-arrow)"/>
+<line class="dg-line" x1="282" y1="84" x2="282" y2="108" marker-end="url(#b6-tar-arrow)"/>
+<line class="dg-line" x1="462" y1="84" x2="462" y2="108" marker-end="url(#b6-tar-arrow)"/>
+<line class="dg-line" x1="642" y1="84" x2="642" y2="108" marker-end="url(#b6-tar-arrow)"/>
+<text class="dg-label" x="102" y="24" text-anchor="middle">動作</text>
+<text class="dg-label" x="282" y="24" text-anchor="middle">壓縮方式（可省略）</text>
+<text class="dg-label" x="462" y="24" text-anchor="middle">歸檔檔名</text>
+<text class="dg-label" x="642" y="24" text-anchor="middle">要打包的東西</text>
+<rect class="dg-mask" x="24" y="36" width="156" height="48" rx="6"/><rect class="dg-box" x="24" y="36" width="156" height="48" rx="6"/>
+<text class="dg-name" x="102" y="65" text-anchor="middle">tar -c</text>
+<rect class="dg-mask" x="204" y="36" width="156" height="48" rx="6"/><rect class="dg-box" x="204" y="36" width="156" height="48" rx="6"/>
+<text class="dg-name" x="282" y="65" text-anchor="middle">z</text>
+<rect class="dg-mask" x="384" y="36" width="156" height="48" rx="6"/><rect class="dg-box" x="384" y="36" width="156" height="48" rx="6"/>
+<text class="dg-name" x="462" y="65" text-anchor="middle">f site.tar.gz</text>
+<rect class="dg-mask" x="564" y="36" width="156" height="48" rx="6"/><rect class="dg-box" x="564" y="36" width="156" height="48" rx="6"/>
+<text class="dg-name" x="642" y="65" text-anchor="middle">site</text>
+<text class="dg-label" x="102" y="126" text-anchor="middle">c 建立（create）</text><text class="dg-label" x="102" y="144" text-anchor="middle">x 解開（extract）</text><text class="dg-label" x="102" y="162" text-anchor="middle">t 列出內容（list）</text>
+<text class="dg-label" x="282" y="126" text-anchor="middle">z → gzip（.tar.gz）</text><text class="dg-label" x="282" y="144" text-anchor="middle">j → bzip2（.tar.bz2）</text><text class="dg-label" x="282" y="162" text-anchor="middle">J → xz（.tar.xz）</text>
+<text class="dg-label" x="462" y="126" text-anchor="middle">f 後面一定接檔名</text><text class="dg-label" x="462" y="144" text-anchor="middle">所以 f 要放在</text><text class="dg-label" x="462" y="162" text-anchor="middle">選項串的最後面</text>
+<text class="dg-label" x="642" y="126" text-anchor="middle">檔案或資料夾</text><text class="dg-label" x="642" y="144" text-anchor="middle">可以寫很多個</text><text class="dg-label" x="642" y="162" text-anchor="middle">-C 先切換到某資料夾</text>
+<rect class="dg-mask" x="24" y="192" width="696" height="44" rx="6"/><rect class="dg-focal" x="24" y="192" width="696" height="44" rx="6"/>
+<text class="dg-name" x="372" y="219" text-anchor="middle">解開或列出時，z、j、J 可以不寫：tar 會自己看檔案判斷壓縮格式</text>
+</svg>
+          </div>
+          <figcaption>圖 2　<code>tar -czf site.tar.gz site</code> 的四個部分。三個最常用的動作是 c（建）、x（解）、t（看），解開前先用 t 看看裡面有什麼，是好習慣。</figcaption>
+        </figure>
+        <p>三種常見壓縮格式的取捨（實測，把同一份 117573 位元組、3000 行的重複性紀錄檔各壓一次，不同帳號、不同次數的數字會略有出入，順序不變）：</p>
+        <div class="table-wrap"><table>
+          <thead><tr><th>格式</th><th>tar 選項</th><th>實測大小</th><th>特性</th></tr></thead>
+          <tbody>
+            <tr><td>gzip（<code>.gz</code>）</td><td><code>-z</code></td><td>約 10.6 KB</td><td>最快、最普遍，系統預設就有</td></tr>
+            <tr><td>bzip2（<code>.bz2</code>）</td><td><code>-j</code></td><td>約 6.3 KB</td><td>比 gzip 小，比較慢；本站測試機（Ubuntu 雲端映像）沒裝，沒有就 <code>sudo apt install bzip2</code></td></tr>
+            <tr><td>xz（<code>.xz</code>）</td><td><code>-J</code></td><td>約 3.3～4.1 KB</td><td>壓得最小，也最慢；系統預設就有</td></tr>
+            <tr><td>zip（<code>.zip</code>）</td><td>不是 tar，用 <code>zip</code>、<code>unzip</code></td><td>—</td><td>Windows 也能開；本站測試機沒裝，沒有就 <code>sudo apt install zip unzip</code></td></tr>
+          </tbody>
+        </table></div>
+
+        <p>速度的差別也實測過：壓一個約 22.9 MB 的純文字檔，gzip 約 0.55 秒、bzip2 約 0.76 秒、xz 約 6.4 秒（1 顆 CPU 的小測試機，秒數僅供比較）。平常備份用 gzip 就夠；要長期保存、不在意時間，才換 xz。</p>
+
+        <h2 id="commands">3. 常用指令</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th>要做的事</th><th>指令</th></tr></thead>
+          <tbody>
+            <tr><td>讓 script 可執行</td><td><code>chmod +x 檔案</code>，執行用 <code>./檔案</code>（目前資料夾要明寫 <code>./</code>）；不改權限也可以 <code>bash 檔案</code></td></tr>
+            <tr><td>檢查語法、除錯</td><td><code>bash -n 檔案</code>（只檢查語法不執行）、<code>bash -x 檔案</code>（把每一行實際執行的內容印出來）</td></tr>
+            <tr><td>條件</td><td><code>if [ 條件 ]; then ... elif ... else ... fi</code>、<code>case "$1" in start) ... ;; *) ... ;; esac</code></td></tr>
+            <tr><td>迴圈</td><td><code>for 變數 in 清單; do ... done</code>、<code>while [ 條件 ]; do ... done</code>、<code>while read -r line; do ... done &lt; 檔案</code></td></tr>
+            <tr><td>函式</td><td><code>名稱() { ...; }</code>，呼叫時直接打名稱，傳進去的參數在函式裡也是 <code>$1</code>、<code>$2</code>；<code>return 數字</code> 回傳結束碼</td></tr>
+            <tr><td>離開並回報結果</td><td><code>exit 0</code> 成功、<code>exit 1</code> 失敗；錯誤訊息用 <code>echo "..." &gt;&amp;2</code> 送到標準錯誤</td></tr>
+            <tr><td>讓子程式也看得到變數</td><td><code>export 變數=值</code></td></tr>
+            <tr><td>打包、壓縮</td><td><code>tar -czf 名稱.tar.gz 資料夾</code>（gzip）、<code>tar -cjf 名稱.tar.bz2 資料夾</code>（bzip2）、<code>tar -cJf 名稱.tar.xz 資料夾</code>（xz）</td></tr>
+            <tr><td>列出內容、解開</td><td><code>tar -tf 檔案</code>、<code>tar -xf 檔案</code>、<code>tar -xf 檔案 -C 目的資料夾</code>、<code>tar -xf 檔案 路徑/檔名</code>（只解開某一個）</td></tr>
+            <tr><td>其他 tar 選項</td><td><code>-v</code> 顯示過程、<code>--exclude='*.log'</code> 排除、<code>--strip-components=1</code> 解開時拿掉最外層資料夾、<code>-C 資料夾</code> 先切換位置再處理</td></tr>
+            <tr><td>單一檔案的壓縮與解壓縮</td><td><code>gzip 檔案</code>／<code>gunzip 檔案.gz</code>、<code>bzip2</code>／<code>bunzip2</code>、<code>xz</code>／<code>unxz</code>；加 <code>-k</code> 保留原檔；<code>zcat</code> 直接看 gz 的內容；<code>gzip -l</code> 看壓縮率</td></tr>
+            <tr><td>zip</td><td><code>zip -r 名稱.zip 資料夾</code>、<code>unzip -l 名稱.zip</code>（列出）、<code>unzip 名稱.zip -d 資料夾</code></td></tr>
+            <tr><td>安裝缺少的工具</td><td><code>sudo apt install bzip2 zip unzip</code></td></tr>
+          </tbody>
+        </table></div>
+        <p>tar 的選項前面的 <code>-</code> 可以省略（<code>tar czf ...</code> 與 <code>tar -czf ...</code> 相同），也可以分開寫（<code>-c -z -f</code>）。</p>
+
+        <h2 id="steps">4. 實作步驟：寫第一支 script、備份腳本與打包</h2>
+        <p>全部在你自己的練習資料夾 <code>~/b6-lab</code> 裡進行。</p>
+        <h3>4-1 第一支 script，以及為什麼需要 chmod +x</h3>
+<pre data-run><code>mkdir -p ~/b6-lab
+cd ~/b6-lab
+cat &gt; hello.sh &lt;&lt;'SH'
+<span class="c">#!/bin/bash</span>
+<span class="c"># 第一支 script：打招呼</span>
+name="${1:-world}"
+echo "Hello, $name"
+echo "收到 $# 個參數：$@"
+SH
+ls -l hello.sh
+<span class="c"># 還沒有執行權限，直接執行會被拒絕（連 root 也一樣；|| true 讓腳本不因這個預期的錯誤停下來）</span>
+./hello.sh || true
+<span class="c"># 用 bash 當直譯器直接讀檔案，不需要執行權限</span>
+bash hello.sh Tom
+<span class="c"># 加上執行權限後，就能直接執行</span>
+chmod +x hello.sh
+ls -l hello.sh
+./hello.sh Ann Bob</code></pre>
+        <p>這裡的 <code>cat &gt; hello.sh &lt;&lt;'SH' ... SH</code> 叫 here document：把中間那幾行文字原封不動寫進檔案（見 B4）。成功的樣子：第一次 <code>ls -l</code> 的權限是 <code>-rw-r--r--</code>，直接執行 <code>./hello.sh</code> 得到 <code>Permission denied</code>；用 <code>bash hello.sh Tom</code> 就能跑，印出 <code>Hello, Tom</code> 與 <code>收到 1 個參數：Tom</code>。<code>chmod +x</code> 之後權限變成 <code>-rwxr-xr-x</code>，<code>./hello.sh Ann Bob</code> 印出 <code>收到 2 個參數：Ann Bob</code>。腳本裡的 <code>${1:-world}</code> 是「第一個參數，沒給就用 world」。</p>
+        <h3>4-2 變數與引號</h3>
+<pre data-run><code>cd ~/b6-lab
+v=Linux
+<span class="c"># 不加引號、單引號、雙引號的差別</span>
+echo $v '$v' "$v"
+echo "目前資料夾是 $(basename "$PWD")"
+f="a  b"
+echo $f
+echo "$f"
+<span class="c"># 檔名有空白：for f in *.txt 沒問題；把 $(ls ...) 當清單就會在空白處被拆開</span>
+touch "my file.txt"
+for f in *.txt; do echo "[$f]"; done
+for f in $(ls *.txt); do echo "[$f]"; done
+<span class="c"># 變數預設只在目前的 shell 有效，export 之後子程式才看得到</span>
+MYV=1
+bash -c 'echo "子 shell 看到：[$MYV]"'
+export MYV
+bash -c 'echo "子 shell 看到：[$MYV]"'
+<span class="c"># 算數：$(( ))</span>
+x=10
+x=$((x * 2))
+echo $x</code></pre>
+        <p>每一行的結果：<code>echo $v '$v' "$v"</code> 印出 <code>Linux $v Linux</code>；<code>$f</code> 沒加引號，兩個空白被壓成一個，加了引號才保留。<code>for f in *.txt</code> 正確印出 <code>[my file.txt]</code>，而 <code>for f in $(ls *.txt)</code> 把它拆成 <code>[my]</code> 和 <code>[file.txt]</code>。原因：<code>$(ls *.txt)</code> 拿到的只是一整串文字，shell 再依空白把它切成一個個字，已經分不出「檔名裡的空白」和「檔名之間的分隔」；<code>*.txt</code> 是 shell 直接比對出檔名，每個檔名自成一項，空白不會被拆。這就是第 6 段說的「檔名有空白」的坑，結論是不要用 <code>$(ls ...)</code> 當迴圈的清單。最後 <code>MYV=1</code> 沒有 <code>export</code> 時，子 shell 看到的是空的；<code>export</code> 之後才看得到 <code>1</code>。</p>
+        <h3>4-3 結束碼與條件</h3>
+<pre data-run><code>cd ~/b6-lab
+<span class="c"># $? 是上一個指令的結束碼：0 代表成功，其他數字代表失敗</span>
+ls /nonexistent 2&gt;/dev/null || echo "失敗，結束碼 $?"
+true
+echo "true 的結束碼：$?"
+<span class="c"># if 與 test（寫成 [ ]；方括號內側與每個東西之間都要有空白）</span>
+n=5
+if [ "$n" -gt 3 ]; then echo "大"; else echo "小"; fi
+if [ -f /etc/passwd ]; then echo "/etc/passwd 是一般檔案"; fi
+if [ -d /etc ] &amp;&amp; [ -r /etc/passwd ]; then echo "/etc 是資料夾，passwd 可讀"; fi
+[ "abc" = "abc" ] &amp;&amp; echo "字串相同"
+[ -z "${undefined:-}" ] &amp;&amp; echo "變數是空的"
+test -e /nonexistent || echo "檔案不存在"
+<span class="c"># if 也可以直接放指令：指令成功（結束碼 0）就算真</span>
+if grep -q '^root:' /etc/passwd; then echo "找到 root 帳號"; fi
+<span class="c"># 變數沒加引號又剛好是空的，[ ] 會報錯</span>
+bash -c '[ $u = x ]' || echo "壞掉了，結束碼 $?"</code></pre>
+        <p>前兩行示範 <code>$?</code>：失敗的 <code>ls</code> 是 2，<code>true</code> 是 0。<code>if [ "$n" -gt 3 ]</code> 印出「大」。最後一行把變數 <code>u</code> 沒加引號又剛好是空的，<code>[ $u = x ]</code> 變成 <code>[ = x ]</code>，bash 抱怨 <code>[: =: unary operator expected</code>，結束碼是 2。寫成 <code>[ "$u" = x ]</code> 就沒這個問題。</p>
+        <h3>4-4 迴圈</h3>
+<pre data-run><code>cd ~/b6-lab
+<span class="c"># for：對清單裡的每一項做一次</span>
+for name in alice bob carol; do echo "（示範）替 $name 建立資料夾"; done
+mkdir -p loop-demo
+touch loop-demo/a.txt loop-demo/b.txt
+for f in loop-demo/*.txt; do echo "處理檔案：$f"; done
+<span class="c"># while：條件成立就一直做</span>
+c=0
+while [ $c -lt 3 ]; do echo "c=$c"; c=$((c + 1)); done
+<span class="c"># 一行一行讀入</span>
+printf 'x\ny\n' | while read -r line; do echo "讀到：$line"; done</code></pre>
+        <p>實測：<code>for</code> 對 alice、bob、carol 各執行一次；對 <code>loop-demo/*.txt</code> 處理 <code>a.txt</code> 和 <code>b.txt</code>；<code>while</code> 從 <code>c=0</code> 數到 2；最後一行把兩行輸入一行一行讀出來。這裡「建立資料夾」只是 <code>echo</code> 示範文字，沒有真的建帳號。</p>
+        <h3>4-5 參數、函式、case</h3>
+<pre data-run><code>cd ~/b6-lab
+cat &gt; opt.sh &lt;&lt;'SH'
+<span class="c">#!/bin/bash</span>
+usage() {
+  echo "用法：$0 start|stop" &gt;&amp;2
+  exit 1
+}
+[ $# -eq 1 ] || usage
+case "$1" in
+  start) echo "啟動中" ;;
+  stop)  echo "停止中" ;;
+  *)     usage ;;
+esac
+SH
+chmod +x opt.sh
+./opt.sh start
+./opt.sh stop
+./opt.sh || echo "沒給參數，結束碼 $?"
+./opt.sh restart || echo "給了不認得的參數，結束碼 $?"
+<span class="c"># 不執行、只檢查語法；-x 會把每一行實際執行的內容印出來（除錯用）</span>
+bash -n opt.sh &amp;&amp; echo "語法檢查通過"
+bash -x ./opt.sh start</code></pre>
+        <p>先看兩個新語法：函式寫成 <code>名稱() { 指令; }</code>，要用時直接打名稱；<code>case "$1" in 樣子) 指令 ;; ... esac</code> 是依 <code>$1</code> 的值挑一個分支執行，<code>*)</code> 代表「其他全部」，<code>;;</code> 結束一個分支，最後用 <code>esac</code>（case 倒過來寫）收尾。這支 script 做的事：沒給參數或給了不認得的參數，就用 <code>usage</code> 函式印出用法（送到標準錯誤，<code>&gt;&amp;2</code>）並以結束碼 1 離開；給 <code>start</code> 或 <code>stop</code> 就印對應的訊息。實測 <code>./opt.sh start</code> 印 <code>啟動中</code>，<code>./opt.sh</code> 與 <code>./opt.sh restart</code> 都以結束碼 1 結束。<code>bash -n</code> 印出「語法檢查通過」；<code>bash -x</code> 把每一行實際執行的內容前面加 <code>+</code> 印出來（例如 <code>+ '[' 1 -eq 1 ']'</code>），查 script 為什麼行為不對時很好用。</p>
+        <h3>4-6 一支實用的備份腳本</h3>
+        <p>把前面學的合在一起：檢查來源資料夾存在，建立備份資料夾，用日期當檔名打包，最後印出結果。</p>
+<pre data-run><code>cd ~/b6-lab
+mkdir -p site/img backups
+echo '&lt;h1&gt;Hi&lt;/h1&gt;' &gt; site/index.html
+echo 'body{}' &gt; site/style.css
+seq 1 2000 &gt; site/img/pic.txt
+cat &gt; backup.sh &lt;&lt;'SH'
+<span class="c">#!/bin/bash</span>
+<span class="c"># 用法：backup.sh 要備份的資料夾 放備份的資料夾</span>
+from_dir="$1"
+to_dir="$2"
+if [ ! -d "$from_dir" ]; then
+  echo "找不到資料夾：$from_dir" &gt;&amp;2
+  exit 1
+fi
+mkdir -p "$to_dir"
+file="$to_dir/$(basename "$from_dir")-$(date +%F).tar.gz"
+tar -czf "$file" -C "$(dirname "$from_dir")" "$(basename "$from_dir")"
+echo "已備份到 $file"
+SH
+chmod +x backup.sh
+./backup.sh site backups
+./backup.sh nosuch backups || echo "資料夾不存在，結束碼 $?"
+tar -tzf "backups/site-$(date +%F).tar.gz"</code></pre>
+        <p>成功的樣子：第一次執行印出 <code>已備份到 backups/site-日期.tar.gz</code>；來源資料夾不存在時，印出 <code>找不到資料夾：nosuch</code> 並以結束碼 1 離開；最後 <code>tar -tzf</code> 列出打包的內容，每個項目都在 <code>site/</code> 底下。<code>tar -C</code> 先切換到來源資料夾的上一層再打包，所以壓縮檔裡只有 <code>site/...</code>，沒有一長串絕對路徑。同一天重複執行，同名的備份檔會被蓋掉。</p>
+        <h3>4-7 tar 的建立、列出、解開</h3>
+<pre data-run><code>cd ~/b6-lab
+<span class="c"># c 建立、z 用 gzip 壓縮、f 後面接檔名；最後是要打包的資料夾</span>
+tar -czf site.tar.gz site
+<span class="c"># t 列出內容（不解開）</span>
+tar -tzf site.tar.gz
+<span class="c"># x 解開；-C 指定解開到哪個資料夾（要先存在）</span>
+mkdir restore
+tar -xzf site.tar.gz -C restore
+find restore -type f | sort
+<span class="c"># 只解開其中一個檔案</span>
+mkdir restore2
+tar -xzf site.tar.gz -C restore2 site/index.html
+find restore2 -type f
+<span class="c"># 列出內容時不必寫 z：tar 會自己判斷是什麼壓縮格式</span>
+tar -tf site.tar.gz | sed -n 1,2p
+<span class="c"># v 顯示處理過程與詳細資訊（日期與擁有者依你的環境而定）</span>
+tar -tvzf site.tar.gz | sed -n 1,3p
+<span class="c"># --exclude 排除不要的；--strip-components=1 解開時拿掉最外面一層資料夾</span>
+tar -czf ex.tar.gz --exclude='*.css' site
+tar -tzf ex.tar.gz
+mkdir restore3
+tar -xzf site.tar.gz -C restore3 --strip-components=1
+find restore3 -type f | sort
+<span class="c"># f 的後面一定要接檔名。下面把順序寫成 -cfz，tar 會把 z 當成「歸檔檔名」，a.tgz 反而被當成要打包的檔案</span>
+mkdir wrong
+cd wrong
+echo x &gt; a.txt
+tar -cfz a.tgz a.txt || true
+ls
+cd ..</code></pre>
+        <p>重點結果：<code>tar -tzf</code> 列出 5 個項目（<code>site/</code>、<code>site/style.css</code>、<code>site/img/</code>、<code>site/img/pic.txt</code>、<code>site/index.html</code>）。解開到 <code>restore</code> 後，檔案路徑是 <code>restore/site/...</code>，因為壓縮檔裡有最外層的 <code>site/</code>；加 <code>--strip-components=1</code> 之後變成 <code>restore3/index.html</code>，少了一層。<code>--exclude='*.css'</code> 打包出來的檔案裡就沒有 <code>style.css</code>。最後示範一個常見錯誤：把 <code>f</code> 放在 <code>z</code> 前面寫成 <code>-cfz</code>，tar 會把 <code>z</code> 當成歸檔檔名，並抱怨 <code>a.tgz: Cannot stat: No such file or directory</code>，結果資料夾裡多出一個叫 <code>z</code> 的檔案。</p>
+        <div class="box box--warn"><span class="box__label">解開會直接蓋掉同名檔案</span><p><code>tar -x</code> 解開時，目的地已有同名檔案就直接覆蓋，沒有任何詢問（實測：把改過的 <code>index.html</code> 解開同一個壓縮檔，內容被還原成壓縮前的樣子）。對真實的資料夾解開之前，先用 <code>tar -t</code> 看清楚內容，並用 <code>-C</code> 指定一個空的資料夾，確認沒問題再搬過去。</p></div>
+        <h3>4-8 bzip2、zip 可能沒裝，三種壓縮格式比一比</h3>
+        <p>這一步會用 <code>sudo apt-get install</code> 在系統上<strong>安裝三個套件</strong>（<code>bzip2</code>、<code>zip</code>、<code>unzip</code>），需要網路與 sudo 權限；只多裝這三個小工具，不改其他設定。不想裝的話，可以只看下面的說明與結果。</p>
+<pre data-run><code>cd ~/b6-lab
+<span class="c"># 本站測試機（Ubuntu 雲端映像）上：xz 與 gzip 有，bzip2、zip、unzip 沒有</span>
+command -v gzip xz
+command -v bzip2 || echo "bzip2 沒有"
+command -v zip || echo "zip 沒有"
+command -v unzip || echo "unzip 沒有"
+<span class="c"># 沒有 bzip2 時，tar -j 會失敗</span>
+tar -cjf nobz.tar.bz2 site || echo "tar -j 失敗，結束碼 $?"
+sudo apt-get update -qq
+sudo apt-get install -y -qq bzip2 zip unzip
+tar -cjf site.tar.bz2 site
+tar -tjf site.tar.bz2
+tar -cJf site.tar.xz site
+tar -tJf site.tar.xz
+<span class="c"># 三種壓縮格式的大小比較：用迴圈產生一份 3000 行的重複性紀錄檔</span>
+for i in $(seq 1 3000); do echo "request $i from 10.0.0.$((i % 250)) status $((200 + i % 5))"; done &gt; big.log
+tar -czf n.tar.gz big.log
+tar -cjf n.tar.bz2 big.log
+tar -cJf n.tar.xz big.log
+ls -l big.log n.tar.* | awk '{print $5, $9}'</code></pre>
+        <p>實測本站測試機（Ubuntu 24.04 雲端映像）的結果：<code>gzip</code> 與 <code>xz</code> 有，<code>bzip2</code>、<code>zip</code>、<code>unzip</code> <strong>沒有</strong>；其他版本或安裝方式的 Ubuntu 可能已經附了，沒有就 <code>sudo apt install</code>。沒裝 bzip2 就用 <code>tar -j</code>，會看到 <code>/bin/sh: 1: bzip2: not found</code> 與 <code>tar: Child returned status 127</code>，結束碼 2，裝好之後就正常。壓縮結果的大小順序是 gzip（約 10.6 KB）、bzip2（約 6.3 KB）、xz（約 3.3～4.1 KB）；原始檔案是 117573 位元組。實際大小依資料內容而定，這份重複性很高的紀錄檔壓縮效果特別好。</p>
+        <h3>4-9 單一檔案的壓縮與 zip</h3>
+<pre data-run><code>cd ~/b6-lab
+<span class="c"># 單一檔案的壓縮：-k 保留原檔，否則原檔會被換成壓縮檔</span>
+cp site/index.html idx.html
+gzip -k idx.html
+ls idx.html idx.html.gz
+zcat idx.html.gz
+gzip -l idx.html.gz
+xz -k idx.html
+bzip2 -k idx.html
+ls idx.html*
+<span class="c"># 還原：gunzip 解壓縮（原檔已存在會拒絕覆蓋，所以先刪掉）</span>
+rm idx.html
+gunzip idx.html.gz
+ls idx.html
+<span class="c"># zip：可以直接壓資料夾，Windows 也能開</span>
+zip -rq site.zip site
+unzip -l site.zip
+mkdir zipout
+unzip -q site.zip -d zipout
+find zipout -type f | sort</code></pre>
+        <p><code>gzip -k</code> 壓出 <code>idx.html.gz</code> 且保留原檔；沒加 <code>-k</code> 的話，原檔會被換成 <code>.gz</code>。<code>zcat</code> 直接看壓縮檔內容，不必先解壓。<code>gunzip</code> 在原檔已經存在時會拒絕覆蓋（<code>already exists; not overwritten</code>），所以前面先刪。<code>zip -r</code> 把整個資料夾壓成 <code>site.zip</code>，<code>unzip -l</code> 列出內容，<code>unzip -d</code> 解開到指定資料夾。</p>
+
+        <h2 id="persist">5. 讓設定撐過重開機</h2>
+        <ul>
+          <li>script 檔案、tar 壓縮檔都是存在磁碟上的檔案，重開機後還在。script 的執行權限（x）也存在檔案屬性裡，不會消失。</li>
+          <li>變數 <code>MYV=1</code> 這種只存在於目前那個 shell，關掉就沒了；<code>export</code> 也只影響這個 shell 開出來的子程式。要長期有效，寫進 <code>~/.bashrc</code>（個人）或 <code>/etc/profile.d/</code> 底下的檔案（全系統，U2 會講這類設定）。</li>
+          <li>想在任何地方都能直接用腳本名稱呼叫，要把腳本放在 PATH（系統找指令的資料夾清單）裡的某個資料夾。下面把腳本放進自己的 <code>~/bin</code>，再把 <code>~/bin</code> 加進 PATH。</li>
+        </ul>
+<pre data-run><code><span class="c"># 把腳本放進 ~/bin，再把 ~/bin 加進 PATH（系統找指令的資料夾清單），之後在任何位置都能直接呼叫</span>
+mkdir -p ~/bin
+cp ~/b6-lab/hello.sh ~/bin/greet
+cp ~/b6-lab/backup.sh ~/bin/backup
+cp ~/.bashrc ~/.bashrc.b6bak
+echo 'export PATH="$HOME/bin:$PATH"' &gt;&gt; ~/.bashrc
+tail -n 1 ~/.bashrc
+<span class="c"># 用 -i 開一個新的互動式 bash（會讀 ~/.bashrc）驗證</span>
+bash -ic 'command -v greet; greet Ann' 2&gt;/dev/null</code></pre>
+        <p>先備份 <code>~/.bashrc</code>，再追加一行 <code>export PATH="$HOME/bin:$PATH"</code>；開一個新的互動式 bash，<code>command -v greet</code> 找到 <code>/root/bin/greet</code>（一般帳號會是 <code>/home/你的帳號/bin/greet</code>），<code>greet Ann</code> 可以直接執行。重開機檢查就是確認重開後這個設定仍然有效。</p>
+        <p>還原（不是自動測試的步驟，自己打）：把備份的 <code>~/.bashrc</code> 蓋回去，並刪掉放進 <code>~/bin</code> 的兩個腳本。<code>rmdir</code> 只刪空資料夾，裡面還有別的東西就會拒絕，這是預期的保護。已經開著的終端機不受影響，因為改 PATH 的是新開的 shell。</p>
+<pre><code>cp ~/.bashrc.b6bak ~/.bashrc
+rm ~/bin/greet ~/bin/backup
+rmdir ~/bin</code></pre>
+        <p>補充：Ubuntu 預設的 <code>~/.profile</code> 有一段「如果 <code>~/bin</code> 資料夾存在，就把它加進 PATH」。實測一般帳號建了 <code>~/bin</code> 之後，用 <code>bash -lc</code> 開登入 shell 就能找到裡面的腳本，不必自己寫那一行；但 root 的 <code>~/.profile</code> 沒有這一段，所以上面還是用 <code>~/.bashrc</code> 的寫法，兩種帳號都適用。</p>
+
+        <h2 id="trouble">6. 常見錯誤</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th>現象</th><th>原因與處理</th></tr></thead>
+          <tbody>
+            <tr><td><code>Permission denied</code>（執行 <code>./script.sh</code>）</td><td>沒有執行權限。<code>chmod +x script.sh</code>。注意：這個錯誤和「檔案內容有誤」無關，連 root 也會遇到。</td></tr>
+            <tr><td><code>command not found</code>（執行 <code>script.sh</code>，沒有 <code>./</code>）</td><td>shell 只到 PATH 裡的資料夾找指令，目前資料夾不在其中。寫 <code>./script.sh</code>，或把腳本放進 PATH 裡的資料夾。</td></tr>
+            <tr><td><code>cannot execute: required file not found</code></td><td>常見原因是檔案是在 Windows 編輯的，每行結尾多了一個看不見的 <code>\r</code>，連第一行的 <code>#!/bin/bash</code> 也被汙染，系統找不到叫 <code>bash\r</code> 的直譯器。實測用 <code>sed -i 's/\r$//' 檔案</code> 去掉 <code>\r</code> 就能執行。也可能是 <code>#!</code> 後面的路徑寫錯。</td></tr>
+            <tr><td><code>x = 1</code> 報 <code>x: command not found</code></td><td>指定變數時，等號兩邊不能有空白，要寫 <code>x=1</code>。有空白的話，shell 會把 <code>x</code> 當成指令名稱。</td></tr>
+            <tr><td><code>[: =: unary operator expected</code></td><td><code>[ ]</code> 裡的變數沒加雙引號，剛好是空的。寫成 <code>[ "$var" = x ]</code>。</td></tr>
+            <tr><td><code>[ $a=b ]</code> 永遠是真</td><td>等號兩邊沒空白，整串被當成一個字串，非空就是真。實測 <code>a=zzz</code> 時它仍然成立。寫成 <code>[ "$a" = b ]</code>（兩邊有空白）。</td></tr>
+            <tr><td>檔名有空白，迴圈把它拆成兩個</td><td>不要用 <code>$(ls ...)</code> 當迴圈的清單：它輸出的是一整串文字，shell 會在每個空白處切開，連檔名裡的空白也被切掉。改用萬用字元 <code>for f in *.txt</code>（或 <code>for f in *</code>），每個檔名自成一項；迴圈裡用到時還是要寫 <code>"$f"</code>（實測 <code>wc -c $f</code> 會再被拆一次，<code>wc -c "$f"</code> 才正確）。</td></tr>
+            <tr><td>script 中間某個指令失敗了，後面還是繼續跑</td><td>bash 預設不會因為失敗而停止。想要失敗就停，在腳本開頭加 <code>set -e</code>（實測 <code>false</code> 之後的指令不會再執行，結束碼是 1）；變數拼錯想當場發現，加 <code>set -u</code>（實測會報 <code>unbound variable</code>）。</td></tr>
+            <tr><td><code>tar: Removing leading `/' from member names</code></td><td>不是錯誤，是提醒：打包絕對路徑時，tar 拿掉開頭的 <code>/</code>，避免解開時蓋到系統檔案。實測 <code>tar -czf 檔案 /etc/hostname</code> 後列出內容是 <code>etc/hostname</code>。</td></tr>
+            <tr><td><code>bzip2: not found</code> 加上 <code>tar: Child returned status 127</code></td><td>沒裝 bzip2。<code>sudo apt install bzip2</code>；zip 與 unzip 也是一樣。</td></tr>
+            <tr><td>解開後檔案散落在目前的資料夾</td><td>壓縮檔裡沒有最外層資料夾。先 <code>tar -tf</code> 看；解開時加 <code>-C 空資料夾</code>。</td></tr>
+            <tr><td><code>-cfz</code>、<code>-xfz</code> 失敗</td><td><code>f</code> 要放在最後，後面接檔名。寫成 <code>-czf</code>、<code>-xzf</code>。</td></tr>
+          </tbody>
+        </table></div>
+
+        <h2 id="docs">7. 考場上查哪裡</h2>
+        <ul>
+          <li><code>man bash</code>：內容很長，用搜尋跳：<code>/^ +Compound Commands</code>（if、for、while、case 的語法）、<code>/^ +Special Parameters</code>（<code>$#</code>、<code>$?</code> 等）、<code>/^CONDITIONAL EXPRESSIONS</code>（<code>-f</code>、<code>-d</code> 這些檢查）、<code>/^QUOTING</code>（引號）。這幾個標題實測都存在。<code>help if</code>、<code>help for</code>、<code>help test</code> 也有簡短說明（這三個是 bash 內建，<code>man if</code> 找不到）。</li>
+          <li><code>man tar</code>：沒有 EXAMPLES 段（B1 提過）。範例看 <code>tar --help</code> 開頭，選項看 <code>/^ +-C</code>、<code>/^ +--exclude</code> 這類搜尋；<code>info tar</code> 在這台測試機沒有內容。</li>
+          <li><code>man gzip</code>、<code>man bzip2</code>、<code>man xz</code>、<code>man zip</code>、<code>man unzip</code>（zip、unzip、bzip2 要先安裝才有）。</li>
+        </ul>
+        <h3>延伸閱讀（考試時不能用，平常學習用）</h3>
+        <ul>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/en/man1/bash.1.html" target="_blank" rel="noopener">manpages.ubuntu.com：bash(1)（語法、條件、迴圈、函式，Ubuntu 24.04）</a></li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/en/man1/zip.1.html" target="_blank" rel="noopener">manpages.ubuntu.com：zip(1)</a></li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/en/man1/tar.1.html" target="_blank" rel="noopener">manpages.ubuntu.com：tar(1)（Ubuntu 24.04）</a></li>
+          <li><a href="https://documentation.ubuntu.com/server/how-to/backups/back-up-using-shell-scripts/" target="_blank" rel="noopener">documentation.ubuntu.com：用 shell script 備份（Ubuntu Server 文件）</a></li>
+        </ul>
+
+        <h2 id="rhel">8. RHEL 系差異</h2>
+        <div class="box box--rhel"><span class="box__label">RHEL／Rocky／Alma 9 跟 Ubuntu 不一樣的地方</span>
+          <ul>
+            <li>bash、tar、gzip 的用法與本篇相同；shebang 也是 <code>#!/bin/bash</code>。</li>
+            <li>實測預設有 <code>gzip</code>、<code>xz</code>、<code>unzip</code>，沒有 <code>bzip2</code>、<code>zip</code>，用 <code>sudo dnf install bzip2 zip</code> 安裝。（Fedora 45 測試機實測；Fedora 與 RHEL 同一家族，套件預設值仍可能不同，以考場實際環境為準）</li>
+            <li>Ubuntu 的 <code>/bin/sh</code> 實測是 dash（比較精簡的 shell，指令是 <code>/usr/bin/dash</code>），不認得 bash 才有的 <code>[[ ]]</code>：<code>sh -c '[[ a = a ]]'</code> 會回 <code>[[: not found</code>。所以 script 要用 bash 的功能，第一行就要明寫 <code>#!/bin/bash</code>，不要寫 <code>#!/bin/sh</code>。Fedora 實測 <code>/bin/sh</code> 是 bash。</li>
+          </ul>
+        </div>
+
+        <h2 id="quiz">9. 自我檢查</h2>
+        <div class="quiz">
+          <details><summary>寫好 <code>backup.sh</code> 後，執行 <code>./backup.sh</code> 回 <code>Permission denied</code>。為什麼？怎麼修？</summary><p>檔案沒有執行權限。<code>chmod +x backup.sh</code> 之後再執行；或不改權限，直接 <code>bash backup.sh</code>。</p></details>
+          <details><summary>要把 <code>/srv/app</code> 打包成 xz 壓縮的 <code>/tmp/app.tar.xz</code>，再看裡面有什麼，各要打什麼？</summary><p><code>tar -cJf /tmp/app.tar.xz -C /srv app</code>（<code>-C</code> 先切到 <code>/srv</code>，壓縮檔裡就是乾淨的 <code>app/...</code>）；看內容：<code>tar -tf /tmp/app.tar.xz</code>（列出時 <code>J</code> 可省略）。</p></details>
+          <details><summary>腳本裡 <code>if [ -f $file ]</code>，當 <code>$file</code> 是 <code>my notes.txt</code> 時會出什麼問題？該怎麼寫？</summary><p>沒加引號，空白把它拆成 <code>my</code>、<code>notes.txt</code> 兩個參數，<code>[ ]</code> 會報錯（實測是 <code>[: my: binary operator expected</code>）。要寫 <code>[ -f "$file" ]</code>。</p></details>
+        </div>
+
+        <h2 id="practice">10. 去練習</h2>
+        <p>基礎篇沒有自己的題目。script 會直接用到的是下面這些題目：把腳本做成系統服務、設定排程執行。</p>
+        <div class="related" id="related"></div>
+        <div class="note__next" id="note-next"></div>
+      </article>
+    </div>
+  </main>
+
+  <footer class="footer">
+    <div class="footer__inner">
+      本筆記依 bash 5.2、GNU tar 1.35、gzip 1.12、xz 5.4.5（Ubuntu 24.04）的 man page 與實機操作撰寫，2026-12-10 在 Ubuntu 24.04 測試機執行過全部標示的指令。本站為個人練習用途，與 Linux Foundation、Canonical、Red Hat 無關。
+    </div>
+  </footer>
+</body>
+</html>

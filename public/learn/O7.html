@@ -1,0 +1,264 @@
+<!doctype html>
+<!-- 學習筆記 O7：容器引擎與容器管理。指令區塊標 data-run 的會由 scripts/run-note.js 抽出來在測試機上實際執行。 -->
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>O7 容器引擎與容器管理｜基礎學習｜opskata 維運修煉場</title>
+  <link rel="icon" href="../assets/img/terminal-window.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../assets/css/style.css">
+  <script src="../assets/js/theme.js"></script>
+  <script src="../assets/js/lfcs.js" defer></script>
+  <script src="../assets/js/progress.js" defer></script>
+  <script src="../assets/js/note.js" defer></script>
+</head>
+<body>
+  <header class="nav">
+    <div class="nav__inner">
+      <a class="nav__brand" href="../"><span class="nav__dot" aria-hidden="true"></span>opskata 維運修煉場</a>
+      <span class="pill">預覽版</span>
+      <nav class="nav__menu" aria-label="主選單">
+        <a class="nav__link" href="./" aria-current="page">基礎學習</a>
+        <a class="nav__link" href="../practice.html">題目練習</a>
+        <a class="nav__link" href="../exam.html">模擬考</a>
+      </nav>
+      <span class="nav__spacer"></span>
+    </div>
+  </header>
+
+  <main class="page">
+    <div class="note-layout">
+      <nav class="note-toc" id="note-toc" aria-label="本頁目錄"></nav>
+      <article class="note" data-comp="O7">
+        <p class="note__crumb"><a href="./">基礎學習</a> › 維運部署</p>
+        <h1 class="note__title">容器：埠對應、掛載目錄、重開機自動啟動</h1>
+        <p class="note__en">O7 · Configure container engines, create and manage containers</p>
+        <div class="note__meta"><span class="pill">維運部署・權重 25%</span><span class="pill">Ubuntu 24.04 實測</span><span class="pill">約 30 分鐘</span></div>
+
+
+        <h2 id="exam">1. 這項能力考什麼</h2>
+        <p>容器（container）是把一個程式和它需要的環境打包成一個獨立的小空間來執行。它不像虛擬機要模擬整台電腦，所以啟動很快、很省資源。常見的用途是：想跑一個網站伺服器，不用在主機上安裝，直接下載別人做好的「映像」（image，容器的範本）就能啟動。管理容器的引擎常見兩套：Docker 和 Podman，指令幾乎一模一樣。</p>
+        <p>實考題目是英文，通常長這樣：</p>
+        <ul>
+          <li>「Run an nginx container named webapp. Publish port 8080 on the host to port 80 in the container.」（跑一個叫 webapp 的 nginx 容器，主機 8080 埠對應到容器的 80 埠。）</li>
+          <li>「Mount the host directory /srv/web as the document root of the container.」（把主機目錄掛進容器當網頁目錄。）</li>
+          <li>「The container must start automatically after a reboot.」（重開機後容器要自己啟動。）</li>
+        </ul>
+        <p>看到下列字眼就是這一項：<code>docker</code>、<code>podman</code>、<code>image</code>、<code>container</code>、<code>publish a port</code>（<code>-p</code>）、<code>bind mount</code>／<code>volume</code>（<code>-v</code>）、<code>restart policy</code>（<code>--restart</code>）。批改看結果：容器在跑、名稱對、從主機的埠連得到、網頁內容是掛進去的那份、重開機後網站自己回來。</p>
+
+        <h2 id="concept">2. 觀念</h2>
+        <p>三個名詞要分清楚：<strong>映像</strong>是唯讀的範本（例如 <code>nginx:alpine</code>，冒號後面是版本標籤）；<strong>容器</strong>是照範本啟動的一個執行個體，可以有很多個；<strong>引擎</strong>（Docker 或 Podman）是管理它們的程式。Docker 有一個常駐的背景服務（<code>docker.service</code>），指令都是去請它做事；Podman 沒有常駐服務，指令直接執行，所以「重開機後自動啟動」的做法也不一樣（見 4-5）。</p>
+        <p>容器預設跟外界是隔開的。要讓外面連進去，要做<strong>埠對應</strong>（publish）：<code>-p 主機埠:容器埠</code>。要讓容器看到主機上的檔案，要做<strong>掛載</strong>（bind mount）：<code>-v 主機目錄:容器目錄</code>，後面加 <code>:ro</code> 代表容器裡只能讀、不能改。這兩項都是<strong>建立容器的當下</strong>就要指定，建好之後不能再加，要刪掉重建。</p>
+                <figure class="fig">
+          <div class="fig__wrap">
+<svg viewBox="0 0 736 300" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="o7-map-title o7-map-desc">
+<title id="o7-map-title">容器、埠對應與掛載目錄</title>
+<desc id="o7-map-desc">主機的 8080 埠經過 -p 8080:80 對應到容器裡 nginx 聽的 80 埠；主機的 /srv/web 目錄經過 -v 掛進容器的 /usr/share/nginx/html，容器讀到的就是主機上的檔案。</desc>
+<defs><marker id="o7-map-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head" points="0 0, 8 3, 0 6"/></marker><marker id="o7-map-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head dg-head--accent" points="0 0, 8 3, 0 6"/></marker></defs>
+<rect class="dg-opt" x="272" y="24" width="464" height="252" rx="6"/>
+<text class="dg-name" x="288" y="48">容器 webapp（用 nginx:alpine 映像建立）</text>
+<line class="dg-line" x1="160" y1="104" x2="544" y2="104" marker-end="url(#o7-map-arrow)"/>
+<line class="dg-line" x1="160" y1="208" x2="544" y2="208" marker-end="url(#o7-map-arrow)"/>
+<rect class="dg-mask" x="315" y="84" width="74" height="16" rx="2"/><text class="dg-label" x="352" y="96" text-anchor="middle">-p 8080:80</text>
+<rect class="dg-mask" x="230" y="188" width="245" height="16" rx="2"/><text class="dg-label" x="352" y="200" text-anchor="middle">-v /srv/web:/usr/share/nginx/html:ro</text>
+<rect class="dg-mask" x="0" y="76" width="160" height="56" rx="6"/><rect class="dg-focal" x="0" y="76" width="160" height="56" rx="6"/>
+<text class="dg-name" x="80" y="100" text-anchor="middle">主機的 8080 埠</text><text class="dg-sub" x="80" y="118" text-anchor="middle">curl localhost:8080</text>
+<rect class="dg-mask" x="0" y="180" width="160" height="56" rx="6"/><rect class="dg-box" x="0" y="180" width="160" height="56" rx="6"/>
+<text class="dg-name" x="80" y="204" text-anchor="middle">主機的目錄</text><text class="dg-sub" x="80" y="222" text-anchor="middle">/srv/web</text>
+<rect class="dg-mask" x="544" y="76" width="168" height="56" rx="6"/><rect class="dg-box" x="544" y="76" width="168" height="56" rx="6"/>
+<text class="dg-name" x="628" y="100" text-anchor="middle">容器的 80 埠</text><text class="dg-sub" x="628" y="118" text-anchor="middle">nginx 在這裡聽</text>
+<rect class="dg-mask" x="544" y="180" width="168" height="56" rx="6"/><rect class="dg-box" x="544" y="180" width="168" height="56" rx="6"/>
+<text class="dg-name" x="628" y="204" text-anchor="middle">容器裡的目錄</text><text class="dg-sub" x="628" y="222" text-anchor="middle">/usr/share/nginx/html</text>
+<text class="dg-note" x="0" y="292">容器是獨立的小環境：不對應埠，外面連不進去；不掛目錄，刪掉容器資料就沒了。</text>
+</svg>
+          </div>
+          <figcaption>圖 1　容器和主機的兩條連線：埠對應讓外面連進去，掛載讓容器讀到主機的檔案。這兩項都要在建立容器時指定。</figcaption>
+        </figure>
+        <p>映像名稱最好寫完整，例如 <code>docker.io/library/nginx:alpine</code>（<code>docker.io</code> 是 Docker 官方的映像倉庫，<code>library</code> 是官方映像放的地方）。Docker 會自動補上 <code>docker.io</code>；Podman 不會補。實測 Ubuntu 24.04 的 Podman 遇到不完整的名稱（例如 <code>nginx:alpine</code>），不會問你、也不會卡住，而是馬上報錯：<code>short-name "nginx:alpine" did not resolve to an alias and no unqualified-search registries are defined</code>（接上終端機一樣）。所以 Podman 一律把名稱寫完整。</p>
+
+        <h2 id="commands">3. 常用指令與設定檔</h2>
+        <p>下表用 <code>docker</code> 寫；Podman 把 <code>docker</code> 換成 <code>podman</code> 就能用。</p>
+        <div class="table-wrap"><table>
+          <thead><tr><th>要做的事</th><th>指令</th></tr></thead>
+          <tbody>
+            <tr><td>下載映像</td><td><code>docker pull docker.io/library/nginx:alpine</code>（<code>run</code> 時沒有也會自動下載）</td></tr>
+            <tr><td>啟動容器</td><td><code>docker run -d --name 名稱 -p 8080:80 -v /主機目錄:/容器目錄:ro --restart always 映像</code>（<code>-d</code> 是放在背景）</td></tr>
+            <tr><td>列出容器（含已停止的）</td><td><code>docker ps</code>、<code>docker ps -a</code></td></tr>
+            <tr><td>停止、啟動、重啟</td><td><code>docker stop／start／restart 名稱</code></td></tr>
+            <tr><td>刪除容器（執行中的加 <code>-f</code>）</td><td><code>docker rm -f 名稱</code></td></tr>
+            <tr><td>看容器的輸出紀錄</td><td><code>docker logs 名稱</code></td></tr>
+            <tr><td>進到容器裡執行指令</td><td><code>docker exec 名稱 ls /usr/share/nginx/html</code>，要互動式用 <code>docker exec -it 名稱 sh</code></td></tr>
+            <tr><td>看埠對應</td><td><code>docker port 名稱</code></td></tr>
+            <tr><td>看詳細設定（用 <code>-f</code> 取單一欄位）</td><td><code>docker inspect -f '{{.HostConfig.RestartPolicy.Name}}' 名稱</code></td></tr>
+            <tr><td>改已建立容器的重啟政策</td><td><code>docker update --restart always 名稱</code></td></tr>
+            <tr><td>傳環境變數給容器</td><td><code>docker run -d -e 名稱=值 …</code>（實測 <code>-e GREETING=hello</code>，容器裡 <code>echo $GREETING</code> 印出 hello）</td></tr>
+            <tr><td>建立、使用具名 volume（由 Docker 管的資料空間）</td><td><code>docker volume create 名稱</code>，之後 <code>-v 名稱:/容器目錄</code>；資料放在 <code>/var/lib/docker/volumes/名稱/_data</code>，容器刪掉資料還在。實測 <code>-v</code> 後面寫一個還不存在的名稱，Docker 會自動建立。<code>docker volume ls</code> 列出、<code>docker volume rm 名稱</code> 刪除</td></tr>
+            <tr><td>列出／刪除映像</td><td><code>docker images</code>、<code>docker rmi 映像</code></td></tr>
+          </tbody>
+        </table></div>
+        <p>Docker 的設定檔是 <code>/etc/docker/daemon.json</code>，考試很少需要改。</p>
+
+        <h2 id="steps">4. 實作步驟</h2>
+        <p>下面全部以 root 執行，先打 <code>sudo -i</code> 切換成 root。情境照題目：用 nginx 映像跑一個網站，名稱 <code>webapp</code>，主機的 8080 埠連得到，網頁內容用主機 <code>/srv/web</code> 裡的檔案，重開機後網站要自己回來。以 Docker 為主，Podman 在 4-5。</p>
+        <h3>4-1 安裝與確認</h3>
+        <p>Ubuntu 的套件名稱：Docker 是 <code>docker.io</code>，Podman 是 <code>podman</code>。裝好後 Docker 的服務會自動啟用（<code>is-enabled</code> 是 enabled）。</p>
+        <p>下面第一行設定檔是為了「同一台主機同時裝 Docker 和 Podman」。Docker 一啟動就會把主機的網路轉送政策（iptables 的 FORWARD）改成「全部丟棄」，結果別台機器連 Podman 的埠會逾時，只有主機自己連得到（實測：不設的時候，從另一台機器連 Podman 的埠逾時）。<code>"ip-forward-no-drop": true</code> 讓 Docker 不要去改。要在<strong>安裝 Docker 之前</strong>就寫好；裝完才寫的話，政策已經被改了，要重開機才會恢復。只裝一套的話不需要這行。要知道這行等於少了一道預設防線：原本 Docker 把 FORWARD 設成丟棄，是在擋「別台機器經由這台轉送過來」的封包；關掉之後這道擋就沒了，真實主機要自己用防火牆管（見 N5）。</p>
+<pre data-run><code>mkdir -p /etc/docker
+echo '{"ip-forward-no-drop": true}' &gt; /etc/docker/daemon.json
+apt-get update -qq
+apt-get install -y -qq docker.io podman
+systemctl is-enabled docker
+systemctl is-active docker
+iptables -S FORWARD | sed -n 1p
+docker --version
+podman --version</code></pre>
+        <h3>4-2 啟動容器，並修正「漏了參數」</h3>
+        <p>先準備網頁：在 <code>/srv/web</code> 放一個 <code>index.html</code>。然後故意先用最簡單的方式啟動，不加埠、不加掛載，這是漏了參數的情況：容器跑得起來，但外面連不到，也看不到你的檔案。因為建立後不能再加，只能 <code>docker rm -f</code> 刪掉重建。</p>
+<pre data-run><code>mkdir -p /srv/web
+echo "LAB-O7-ALPHA served from /srv/web" &gt; /srv/web/index.html
+docker run -d --name webapp docker.io/library/nginx:alpine
+docker ps
+docker rm -f webapp</code></pre>
+        <p>正確的啟動指令把四件事一次做齊：<code>--name</code> 取名、<code>--restart always</code> 設重啟政策（4-3 解釋）、<code>-p 8080:80</code> 埠對應、<code>-v /srv/web:/usr/share/nginx/html:ro</code> 掛載（<code>/usr/share/nginx/html</code> 是 nginx 預設放網頁的地方）。啟動後用 <code>curl</code>（用網址取得網頁內容的工具）連主機的 8080 埠，要看到你放的文字；<code>docker port</code> 顯示的 <code>80/tcp -&gt; 0.0.0.0:8080</code> 就是埠對應。</p>
+<pre data-run><code>docker run -d --name webapp --restart always -p 8080:80 -v /srv/web:/usr/share/nginx/html:ro docker.io/library/nginx:alpine
+docker ps --format 'table {{.Names}}\t{{.Ports}}\t{{.Status}}'
+for i in $(seq 20); do curl -fs http://localhost:8080/ &amp;&amp; break; sleep 1; done
+docker port webapp
+docker inspect -f '{{.HostConfig.RestartPolicy.Name}}' webapp</code></pre>
+        <p>掛載的好處是：直接在主機改檔案，容器馬上看得到，不用重建。因為加了 <code>:ro</code>，容器裡想寫入會被拒絕（<code>Read-only file system</code>）。</p>
+<pre data-run><code>echo "LAB-O7-ALPHA edited on host" &gt; /srv/web/index.html
+curl -s http://localhost:8080/
+docker exec webapp ls /usr/share/nginx/html
+docker exec webapp touch /usr/share/nginx/html/x || echo "（容器裡不能寫：:ro 唯讀掛載）"
+docker logs webapp | tail -3</code></pre>
+        <h3>4-3 重啟政策：重開機後讓容器自己回來</h3>
+                <figure class="fig">
+          <div class="fig__wrap">
+<svg viewBox="0 0 736 284" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="o7-restart-title o7-restart-desc">
+<title id="o7-restart-title">選哪一種重啟政策</title>
+<desc id="o7-restart-desc">要讓容器在主機重開機或容器引擎重啟後自己回來，就要設重啟政策：手動停掉的也要回來用 always，手動停掉的不要回來用 unless-stopped，不需要自動回來就用預設的 no。</desc>
+<defs><marker id="o7-restart-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head" points="0 0, 8 3, 0 6"/></marker><marker id="o7-restart-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head dg-head--accent" points="0 0, 8 3, 0 6"/></marker></defs>
+<line class="dg-line" x1="184" y1="100" x2="292" y2="100" marker-end="url(#o7-restart-arrow)"/>
+<line class="dg-line" x1="508" y1="100" x2="580" y2="100" marker-end="url(#o7-restart-arrow)"/>
+<line class="dg-line" x1="100" y1="136" x2="100" y2="184" marker-end="url(#o7-restart-arrow)"/>
+<line class="dg-line" x1="400" y1="136" x2="400" y2="184" marker-end="url(#o7-restart-arrow)"/>
+<rect class="dg-mask" x="228" y="80" width="20" height="16" rx="2"/><text class="dg-label" x="238" y="92" text-anchor="middle">要</text>
+<rect class="dg-mask" x="534" y="80" width="20" height="16" rx="2"/><text class="dg-label" x="544" y="92" text-anchor="middle">要</text>
+<rect class="dg-mask" x="118" y="156" width="32" height="16" rx="2"/><text class="dg-label" x="134" y="168" text-anchor="middle">不要</text>
+<rect class="dg-mask" x="418" y="156" width="32" height="16" rx="2"/><text class="dg-label" x="434" y="168" text-anchor="middle">不要</text>
+<polygon class="dg-mask" points="16,100 100,64 184,100 100,136"/><polygon class="dg-box" points="16,100 100,64 184,100 100,136"/>
+<text class="dg-name" x="100" y="104" text-anchor="middle">要自動回來？</text>
+<polygon class="dg-mask" points="292,100 400,64 508,100 400,136"/><polygon class="dg-box" points="292,100 400,64 508,100 400,136"/>
+<text class="dg-name" x="400" y="104" text-anchor="middle">手動停的也回來？</text>
+<rect class="dg-mask" x="580" y="72" width="156" height="56" rx="6"/><rect class="dg-focal" x="580" y="72" width="156" height="56" rx="6"/>
+<text class="dg-name" x="658" y="96" text-anchor="middle">always</text><text class="dg-sub" x="658" y="114" text-anchor="middle">--restart always</text>
+<rect class="dg-mask" x="0" y="184" width="200" height="56" rx="6"/><rect class="dg-box" x="0" y="184" width="200" height="56" rx="6"/>
+<text class="dg-name" x="100" y="208" text-anchor="middle">預設 no</text><text class="dg-sub" x="100" y="226" text-anchor="middle">--restart no</text>
+<rect class="dg-mask" x="292" y="184" width="216" height="56" rx="6"/><rect class="dg-box" x="292" y="184" width="216" height="56" rx="6"/>
+<text class="dg-name" x="400" y="208" text-anchor="middle">unless-stopped</text><text class="dg-sub" x="400" y="226" text-anchor="middle">--restart unless-stopped</text>
+<text class="dg-note" x="0" y="276">另有 on-failure：只在程式出錯離開時才重啟，正常結束就不管。</text>
+</svg>
+          </div>
+          <figcaption>圖 2　重啟政策的選擇。題目只說「重開機後要自己回來」時，選 always 最保險。</figcaption>
+        </figure>
+        <p>重啟政策（restart policy）決定容器停止之後要不要自己回來。預設是 <code>no</code>，也就是不會。常用三種：<code>always</code>（一律重啟，包括 Docker 重啟或主機重開機之後）、<code>unless-stopped</code>（和 always 一樣，只是你手動 <code>stop</code> 過的，之後不會被帶回來）、<code>on-failure</code>（只在程式出錯離開時重啟）。題目只說「重開機後要自己回來」，用 <code>always</code> 最保險。</p>
+        <p><strong>警告：下面的 <code>systemctl restart docker</code> 只在測試機做。</strong>真實主機重啟 Docker，會把所有執行中的容器都停掉；沒有設重啟政策的不會回來（實測：沒設政策的容器變成 <code>Exited (0)</code>，設了 always 的回來了），可能害正在服務的網站中斷。</p>
+        <p>下面用兩個簡單的容器實際比較 always 和 unless-stopped：兩個都先手動 <code>stop</code>，然後重啟 Docker 服務（模擬重開機），再看誰回來了。實測 always 回來了（<code>Up</code>），unless-stopped 沒有（<code>Exited</code>）。重啟 Docker 之後，<code>webapp</code> 也應該自己回來，用 <code>curl</code> 再確認一次。</p>
+<pre data-run><code>docker run -d --name keep-always --restart always docker.io/library/nginx:alpine
+docker run -d --name keep-unless --restart unless-stopped docker.io/library/nginx:alpine
+docker stop keep-always keep-unless
+systemctl restart docker
+for i in $(seq 30); do docker info &gt;/dev/null 2&gt;&amp;1 &amp;&amp; break; sleep 1; done
+sleep 5
+docker ps -a --format 'table {{.Names}}\t{{.Status}}'
+for i in $(seq 20); do curl -fs http://localhost:8080/ &amp;&amp; break; sleep 1; done
+docker rm -f keep-always keep-unless</code></pre>
+        <h3>4-4 改已經存在的容器的政策</h3>
+        <p>如果當初忘了加 <code>--restart</code>，不需要刪掉重建，用 <code>docker update --restart 政策 名稱</code> 就能改。這是少數可以事後改的設定（埠與掛載不行）。</p>
+<pre data-run><code>docker update --restart unless-stopped webapp
+docker inspect -f '{{.HostConfig.RestartPolicy.Name}}' webapp
+docker update --restart always webapp
+docker inspect -f '{{.HostConfig.RestartPolicy.Name}}' webapp</code></pre>
+        <h3>4-5 Podman 的差異</h3>
+        <p>指令幾乎一樣，把 <code>docker</code> 換成 <code>podman</code>。這裡改用 8081 埠（8080 已經被 Docker 的容器占用）。最大的差異：Podman 沒有常駐服務，所以 <code>--restart always</code> 光設定還不夠，開機時要有人去啟動這些容器。Ubuntu 的 <code>podman</code> 套件附了一個服務 <code>podman-restart.service</code>，它在開機時把重啟政策是 always 的容器全部叫起來。所以它必須是 enabled。實測 Ubuntu 24.04 裝 <code>podman</code> 套件時就已經幫你啟用了（再次確認：剛裝完、什麼都沒做，<code>systemctl is-enabled podman-restart.service</code> 印出 <code>enabled</code>，<code>is-active</code> 印出 <code>active</code>），下面的 <code>enable</code> 重複做也沒有壞處，考試時務必用 <code>is-enabled</code> 確認一次。</p>
+        <p>以上是 root 跑的容器。如果是<strong>一般帳號</strong>跑的 Podman 容器（rootless，不用 root 權限執行），要用另一組：<code>systemctl --user enable podman-restart</code>（<code>--user</code> 表示管這個帳號自己的服務），再加 <code>loginctl enable-linger 帳號</code>（讓這個帳號的服務在開機時就啟動，不必等他登入）。實測三個帳號各做不同組合再重開機、都不登入：兩步都做的，<code>--restart always</code> 的容器自己回來了；只做 <code>enable</code> 的，容器沒回來，要等該帳號登入後才跑起來；只做 <code>enable-linger</code> 的，容器也沒回來。所以兩步缺一不可。注意 rootless 的 <code>podman-restart</code> 預設是 disabled（實測），要自己 enable。</p>
+<pre data-run><code>podman run -d --name site01 --restart always -p 8081:80 -v /srv/web:/usr/share/nginx/html:ro docker.io/library/nginx:alpine
+systemctl enable podman-restart.service
+for i in $(seq 20); do curl -fs http://localhost:8081/ &amp;&amp; break; sleep 1; done
+podman ps --format 'table {{.Names}}\t{{.Ports}}\t{{.Status}}'
+podman inspect -f '{{.HostConfig.RestartPolicy.Name}}' site01
+systemctl is-enabled podman-restart.service</code></pre>
+
+        <h2 id="persist">5. 讓設定撐過重開機</h2>
+        <ul>
+          <li><strong>Docker</strong>：兩件事缺一不可，<code>docker.service</code> 要是 enabled（Ubuntu 裝完就是），容器要有 <code>--restart always</code>（或 <code>unless-stopped</code>）。</li>
+          <li><strong>Podman</strong>：容器要有 <code>--restart always</code>，而且 <code>podman-restart.service</code> 要是 enabled（Ubuntu 裝套件時已啟用，仍要確認；若被關掉，重開機後容器不會回來）。</li>
+          <li>容器裡的資料（沒有掛載的部分）會隨容器刪除而消失；要保留資料就用 <code>-v</code> 把主機目錄掛進去。</li>
+          <li>掛載的主機目錄要在開機時就存在；它是普通目錄，重開機後還在。</li>
+        </ul>
+        <p>本站實測：重開機後，Docker 的 <code>webapp</code>（8080 埠）和 Podman 的 <code>site01</code>（8081 埠）都自己回來，<code>curl</code> 看得到掛進去的網頁。</p>
+
+        <h2 id="trouble">6. 常見錯誤</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th>現象</th><th>原因與處理</th></tr></thead>
+          <tbody>
+            <tr><td>連不上網站（<code>Connection refused</code> 或沒回應）</td><td>漏了 <code>-p</code>、埠寫反了（<code>主機:容器</code> 的順序）、或容器剛啟動還沒準備好（等一兩秒再試）。用 <code>docker ps</code> 看 PORTS 欄。</td></tr>
+            <tr><td>網頁是 nginx 預設歡迎頁，不是我的</td><td>漏了 <code>-v</code>，或容器裡的路徑寫錯。nginx 的網頁目錄是 <code>/usr/share/nginx/html</code>。</td></tr>
+            <tr><td>想補掛載、補埠對應</td><td>建好的容器不能補。<code>docker rm -f 名稱</code> 後重建。</td></tr>
+            <tr><td><code>The container name "/webapp" is already in use</code></td><td>同名容器還在（不論有沒有在跑）。<code>docker rm -f 名稱</code> 再建，或換名字。</td></tr>
+            <tr><td>重開機後容器沒回來</td><td>沒設重啟政策；或用 Podman 但 <code>podman-restart.service</code> 被關掉了；或你先手動 <code>stop</code> 過、政策又是 unless-stopped。</td></tr>
+            <tr><td><code>port is already allocated</code> 或埠被占用</td><td>別的程式（或別的容器）已經用了那個主機埠。<code>ss -ltnp</code> 找占用者，換一個埠。</td></tr>
+            <tr><td>別台機器連不到 Podman 的埠，本機自己連得到</td><td>Docker 把 iptables 的 FORWARD 政策改成了 DROP。<code>iptables -S FORWARD | head -1</code> 看到 <code>-P FORWARD DROP</code> 就是。照 4-1 在 Docker 安裝前寫好 <code>daemon.json</code>。</td></tr>
+            <tr><td>Podman 報 <code>short-name "…" did not resolve to an alias and no unqualified-search registries are defined</code>（實測）</td><td>映像名稱沒寫完整，Ubuntu 24.04 的 Podman 不會替你補倉庫名稱，也不會問。寫成 <code>docker.io/library/nginx:alpine</code>。</td></tr>
+            <tr><td>一般使用者執行 docker 出現 <code>permission denied</code></td><td>要用 <code>sudo</code>，或把使用者加進 <code>docker</code> 群組（等於給了 root 權限，要小心）。</td></tr>
+          </tbody>
+        </table></div>
+
+        <h2 id="docs">7. 考場上查哪裡</h2>
+        <ul>
+          <li><code>docker run --help</code>、<code>podman run --help</code>：<code>-p</code>、<code>-v</code>、<code>--restart</code> 的寫法都在這裡，最快。</li>
+          <li><code>man docker-run</code>、<code>man podman-run</code>（man 是指令的說明手冊，打 <code>man 名稱</code> 就能看）：完整說明與範例。</li>
+          <li><code>man podman-systemd.unit</code>：Podman 與 systemd 配合的做法（Quadlet）。</li>
+          <li><code>systemctl status podman-restart.service</code>：確認 Podman 的開機啟動服務。</li>
+        </ul>
+        <h3>延伸閱讀（考試時不能用，平常學習用）</h3>
+        <ul>
+          <li><a href="https://docs.docker.com/engine/containers/start-containers-automatically/" target="_blank" rel="noopener">Docker 文件：讓容器自動啟動（重啟政策）</a></li>
+          <li><a href="https://docs.docker.com/reference/cli/docker/container/run/" target="_blank" rel="noopener">Docker 文件：docker container run 參考</a></li>
+          <li><a href="https://docs.podman.io/en/latest/markdown/podman-run.1.html" target="_blank" rel="noopener">Podman 文件：podman run</a></li>
+          <li><a href="https://docs.podman.io/en/latest/markdown/podman-systemd.unit.5.html" target="_blank" rel="noopener">Podman 文件：用 systemd 管理容器（Quadlet）</a></li>
+          <li><a href="https://documentation.ubuntu.com/server/how-to/containers/" target="_blank" rel="noopener">Ubuntu Server 文件：容器</a></li>
+        </ul>
+
+        <h2 id="rhel">8. RHEL 系差異</h2>
+        <div class="box box--rhel"><span class="box__label">RHEL／Rocky／Alma 9 跟 Ubuntu 不一樣的地方</span>
+          <ul>
+            <li>RHEL 以 Podman 為主，官方套件庫沒有 Docker 的 <code>docker.io</code>；有 <code>podman-docker</code> 套件可以讓 <code>docker</code> 指令轉去呼叫 Podman。</li>
+            <li>RHEL 系開著 SELinux，掛載主機目錄要在 <code>-v</code> 後面加 <code>:Z</code>（或 <code>:z</code>）。Fedora 45 實測：<code>-v /srv/web:/data</code> 讀檔得到 <code>Permission denied</code>；改成 <code>-v /srv/web:/data:Z</code> 就讀得到，而且 <code>/srv/web</code> 的標籤從 <code>var_t</code> 被改成 <code>container_file_t</code>（標籤見 <a href="O8.html">O8</a>）。大寫 Z 是「只給這個容器用」，小寫 z 是「多個容器共用」。Ubuntu 不需要。</li>
+            <li>RHEL 伺服器安裝預設的防火牆是 firewalld，埠對應之外可能還要開防火牆（見 N5）。本站的 Fedora 雲端映像沒有裝 firewalld，這點無法在測試機上驗證，依官方文件。</li>
+            <li><code>podman-docker</code> 與套件庫的說法依官方文件。</li>
+          </ul>
+        </div>
+
+        <h2 id="quiz">9. 自我檢查</h2>
+        <div class="quiz">
+          <details><summary>主機 9090 埠要對應到容器的 80 埠，<code>-p</code> 怎麼寫？</summary><p><code>-p 9090:80</code>。順序是「主機埠:容器埠」。</p></details>
+          <details><summary>容器已經跑起來，才發現忘了掛載網頁目錄，怎麼辦？</summary><p>建好的容器不能補掛載。<code>docker rm -f 名稱</code>，再用加了 <code>-v 主機目錄:容器目錄</code> 的指令重建。</p></details>
+          <details><summary>題目要求用 Podman 跑容器，而且重開機後要自己回來。除了 <code>--restart always</code>，還要做什麼？</summary><p>確認 <code>podman-restart.service</code> 是 enabled（<code>systemctl is-enabled</code>；不是就 <code>systemctl enable podman-restart.service</code>）。Podman 沒有常駐服務，要靠這個服務在開機時把 always 的容器叫起來。</p></details>
+        </div>
+
+        <h2 id="practice">10. 去練習</h2>
+        <p>下面的題目會開一台裝好 Docker 和 Podman 的 Ubuntu，要你用 nginx 容器架一個網站：埠對應、掛載網頁目錄、重開機後自動回來。兩套引擎選一套即可。</p>
+        <div class="related" id="related"></div>
+        <div class="note__next" id="note-next"></div>
+      </article>
+    </div>
+  </main>
+
+  <footer class="footer">
+    <div class="footer__inner">
+      本筆記依 Docker（docker.io 套件）與 Podman 4.9（Ubuntu 24.04）的文件與實機操作撰寫，2026-12-10 在 Ubuntu 24.04 測試機執行過全部標示的指令，並重開機檢查 Docker 與 Podman 的容器都會自動回來。 本站為個人練習用途，與 Linux Foundation、Canonical、Red Hat 無關。
+    </div>
+  </footer>
+</body>
+</html>

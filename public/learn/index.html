@@ -33,13 +33,17 @@
     </section>
 
     <section class="progress" id="read-progress" hidden>
-      <p class="progress__text"><span class="progress__count" id="read-count"></span><span class="progress__note">已讀紀錄只存在這個瀏覽器；讀到筆記最後「去練習」那一段就算讀過。</span></p>
+      <p class="progress__text"><span class="progress__count" id="read-count"></span><span class="progress__note">讀完一份就在清單上勾「讀完了」；勾選只存在這個瀏覽器。</span></p>
+      <div class="fold-tools" id="fold-tools" hidden>
+        <button class="btn btn--ghost" id="fold-open" type="button">全部展開</button>
+        <button class="btn btn--ghost" id="fold-close" type="button">全部收合</button>
+      </div>
     </section>
 
     <div id="learn-groups" aria-live="polite"></div>
 
     <section class="section" aria-label="說明">
-      <p class="callout">筆記陸續增加中，還沒寫好的項目先顯示「撰寫中」。每份筆記的指令都在 Ubuntu 24.04 測試機上實際執行過；內容參考 Ubuntu Server 官方文件與 man page，自行撰寫。</p>
+      <p class="callout">每份筆記的指令都在 Ubuntu 24.04 測試機上實際執行過，RHEL 差異與 O8 SELinux 則在 Fedora 45 測試機上實測；內容參考 Ubuntu Server 官方文件與 man page，自行撰寫。</p>
     </section>
   </main>
 

@@ -36,17 +36,29 @@
         <div class="note__meta"><span class="pill">基礎篇</span><span class="pill">Ubuntu 24.04 實測</span><span class="pill">約 15 分鐘</span></div>
 
         <h2 id="exam">1. 這項能力考什麼</h2>
-        <p>LFCS 沒有把「權限」單獨列成一項，但它藏在很多題目裡：建立共用目錄給某個群組（使用者與群組）、服務讀不到自己的設定檔（服務排錯）、憑證私鑰權限要收緊（SSL）、ACL 是權限的延伸。題目常見的說法：</p>
+        <p>「權限」是系統用來決定「誰可以對某個檔案做什麼事」的規則。工作上用它來做三件事：讓同一個團隊共用資料夾、不讓外人讀到機密檔案，以及避免有人誤刪別人的東西。</p>
+        <p>LFCS 沒有把「權限」單獨列成一項，但它藏在很多題目裡：</p>
+        <ul>
+          <li>建立共用目錄（directory，也就是資料夾）給某個群組，屬於「使用者與群組」。</li>
+          <li>服務（service，在背景持續執行的程式，例如網站伺服器）讀不到自己的設定檔，屬於「服務排錯」。</li>
+          <li>憑證的私鑰（加密連線用的機密檔案）權限要收緊，屬於 SSL。</li>
+          <li>ACL（Access Control List，存取控制清單，可以替單一帳號額外設定權限）是權限的延伸，見 U4。</li>
+        </ul>
+        <p>題目常見的說法：</p>
         <ul>
           <li><code>owned by user X and group Y</code>、<code>change the ownership</code></li>
           <li><code>members of group Y can read and write</code>、<code>others have no access</code></li>
-          <li><code>new files created in the directory should belong to group Y</code>（要用 setgid）</li>
-          <li><code>users can only delete their own files</code>（要用 sticky bit）</li>
+          <li><code>new files created in the directory should belong to group Y</code>（要用 setgid，第 2 段會解釋）</li>
+          <li><code>users can only delete their own files</code>（要用 sticky bit，第 2 段會解釋）</li>
         </ul>
 
         <h2 id="concept">2. 觀念</h2>
         <h3>三種身分 × 三種權限</h3>
-        <p>每個檔案都有一個<strong>擁有者（user）</strong>和一個<strong>群組（group）</strong>，其他人都算 <strong>other</strong>。三種身分各自有 r、w、x 三種權限。系統依序比對：你是擁有者就只看擁有者那組；不是擁有者但在群組裡就看群組那組；都不是才看 other。root 不受讀寫的限制；但要執行一個檔案，三組裡至少要有一個 x（實測 root 執行權限 644 的腳本也是 Permission denied）。</p>
+        <p>每個檔案都記著兩個「主人」：一個<strong>擁有者（user）</strong>，也就是某個帳號；一個<strong>群組（group）</strong>，也就是一組帳號的集合，像是「財務部」。其他所有人都算 <strong>other</strong>。</p>
+        <p>每種身分各自有三種權限：r（read，讀取）、w（write，寫入）、x（execute，當程式執行）。</p>
+        <p>系統判斷時是依序比對的。你是擁有者，就只看擁有者那一組。不是擁有者但在群組裡，就看群組那一組。兩者都不是，才看 other。</p>
+        <p>root 是系統管理員帳號，權限最大，不受讀寫的限制。但要執行一個檔案，三組裡至少要有一個 x。實測 root 執行權限 644 的腳本，也是 Permission denied（權限不足，被拒絕）。</p>
+        <p>下面是 <code>ls -l</code>（以長格式列出檔案資訊）看 <code>/etc/shadow</code> 的示意輸出，大小與時間依機器而異，重點是最前面那一串 <code>-rw-r-----</code> 怎麼讀：</p>
 <pre><code>$ ls -l /etc/shadow
 -rw-r----- 1 root shadow 1234 Dec  9 10:00 /etc/shadow
  │└┬┘└┬┘└┬┘   └┬─┘ └─┬──┘
@@ -140,6 +152,7 @@
           <figcaption>圖 2　系統比對的順序：先看是不是 root，再看是不是擁有者，再看是不是在群組裡，第一個符合的身分就決定用哪一組權限，不會往下再比。</figcaption>
         </figure>
         <h3>同一個字母，對檔案和目錄意思不同</h3>
+        <p>目錄也有 r、w、x，但意思和檔案不一樣：</p>
         <div class="table-wrap"><table>
           <thead><tr><th>權限</th><th>對檔案</th><th>對目錄</th></tr></thead>
           <tbody>
@@ -150,37 +163,42 @@
         </table></div>
         <p>目錄沒有 x 就進不去，就算有 r 也只看得到檔名。要刪一個檔案，看的是「所在目錄」的 w 和 x，不是檔案本身的權限。</p>
         <h3>數字寫法</h3>
-        <p>r=4、w=2、x=1，每組加起來：<code>rwxr-x---</code> = 7、5、0 = <code>750</code>。常見組合：<code>644</code>（一般檔案）、<code>600</code>（私密檔，例如私鑰）、<code>755</code>（程式、公開目錄）、<code>770</code>（群組共用目錄）。</p>
+        <p>三個字母可以換算成數字，打指令時比較短。對照是 r=4、w=2、x=1，每一組把有的權限加起來：<code>rwxr-x---</code> 就是 7、5、0，合起來寫成 <code>750</code>。</p>
+        <p>常見組合有四種：<code>644</code>（一般檔案）、<code>600</code>（私密檔，例如私鑰）、<code>755</code>（程式、公開目錄）、<code>770</code>（群組共用目錄）。</p>
         <h3>特殊權限（第四位數）</h3>
+        <p>除了 r、w、x，還有三種特殊權限，寫在數字最前面，成為第四位數（例如 <code>2770</code> 開頭的 2）。</p>
         <div class="table-wrap"><table>
           <thead><tr><th>名稱</th><th>數字</th><th>用在</th><th>效果</th><th>ls 顯示</th></tr></thead>
           <tbody>
-            <tr><td>setuid</td><td>4</td><td>程式</td><td>執行時以檔案擁有者的身分執行（例如 <code>passwd</code>）</td><td>擁有者的 x 變 <code>s</code></td></tr>
+            <tr><td>setuid</td><td>4</td><td>程式</td><td>執行時以檔案擁有者的身分執行，而不是執行者自己的身分（例如 <code>passwd</code>）</td><td>擁有者的 x 變 <code>s</code></td></tr>
             <tr><td>setgid</td><td>2</td><td>目錄</td><td>在裡面新建的檔案和子目錄，群組自動跟著目錄的群組；新的子目錄也會繼承 setgid</td><td>群組的 x 變 <code>s</code></td></tr>
-            <tr><td>sticky</td><td>1</td><td>目錄</td><td>裡面的檔案只有「檔案擁有者、目錄擁有者或 root」能刪除或改名（例如 <code>/tmp</code>）</td><td>other 的 x 變 <code>t</code></td></tr>
+            <tr><td>sticky</td><td>1</td><td>目錄</td><td>裡面的檔案只有「檔案擁有者、目錄擁有者或 root」能刪除或改名（例如所有人共用的暫存目錄 <code>/tmp</code>）</td><td>other 的 x 變 <code>t</code></td></tr>
           </tbody>
         </table></div>
-        <p>顯示成大寫 <code>S</code>／<code>T</code> 代表「特殊權限有設，但同一個位置的 x 沒有」。setgid 目錄出現 <code>S</code> 通常是設錯了（群組成員進不去）；sticky 目錄出現 <code>T</code>，只要 other 本來就不該進去，就是正常的（下面 4-3 就是這樣）。</p>
+        <p>顯示成大寫 <code>S</code>／<code>T</code>，代表特殊權限有設，但同一個位置的 x 沒有。setgid 目錄出現 <code>S</code> 通常是設錯了，群組成員會進不去。sticky 目錄出現 <code>T</code>，只要 other 本來就不該進去，就是正常的，下面 4-3 就是這樣。</p>
         <h3>umask：新檔案的預設權限</h3>
-        <p>新檔案從 666、新目錄從 777 開始，再拿掉 umask 指定的位元。Ubuntu 24.04 實測：一般帳號的 umask 是 <code>0002</code>（新檔 664、新目錄 775），root 是 <code>0022</code>（新檔 644、新目錄 755）。一般帳號比較寬，是因為 <code>/etc/login.defs</code> 設了 <code>USERGROUPS_ENAB yes</code>：每個帳號都有自己專屬的同名群組，群組可寫也不會讓別人寫到。</p>
+        <p>每次建立新檔案或新目錄，系統都要決定一開始給它什麼權限。這個預設值由 umask（權限遮罩）控制。算法是：新檔案從 666 開始，新目錄從 777 開始，再拿掉 umask 指定的位元。</p>
+        <p>Ubuntu 24.04 實測：一般帳號的 umask 是 <code>0002</code>，新檔案是 664、新目錄是 775。root 的 umask 是 <code>0022</code>，新檔案是 644、新目錄是 755。</p>
+        <p>一般帳號比較寬，是因為 <code>/etc/login.defs</code>（帳號相關的預設值設定檔）設了 <code>USERGROUPS_ENAB yes</code>。這個設定讓每個帳號都附帶一個自己專屬的同名群組，所以群組可寫也不會讓別人寫到。</p>
 
         <h2 id="commands">3. 常用指令</h2>
+        <p>下表的「檔案」「目錄」是要換成實際名稱的位置，<code>alice</code>、<code>devteam</code> 是範例的帳號與群組名稱。符號寫法的意思是：<code>u</code> 是擁有者、<code>g</code> 是群組、<code>o</code> 是 other、<code>a</code> 是全部三者；<code>+</code> 是加上權限、<code>-</code> 是拿掉權限、<code>=</code> 是直接設成指定的內容。</p>
         <div class="table-wrap"><table>
           <thead><tr><th>要做的事</th><th>指令（通用）</th></tr></thead>
           <tbody>
             <tr><td>看權限、擁有者</td><td><code>ls -l 檔案</code>、<code>ls -ld 目錄</code>（看目錄本身）、<code>stat -c '%a %U:%G %n' 檔案</code></td></tr>
             <tr><td>改權限：數字</td><td><code>chmod 640 檔案</code>、<code>chmod 2770 目錄</code></td></tr>
             <tr><td>改權限：符號</td><td><code>chmod g+w,o-rwx 檔案</code>、<code>chmod u=rw,go=r 檔案</code>、<code>chmod g+s 目錄</code>、<code>chmod +t 目錄</code></td></tr>
-            <tr><td>整個目錄樹（目錄可進、檔案不加執行）</td><td><code>chmod -R u=rwX,g=rX,o= 目錄</code>（大寫 X 只對目錄和原本就可執行的檔案加 x）</td></tr>
-            <tr><td>改擁有者／群組</td><td><code>chown alice:devteam 檔案</code>、<code>chown -R alice: 目錄</code>（冒號後空白＝改成 alice 的主要群組）、<code>chgrp devteam 檔案</code></td></tr>
-            <tr><td>看自己的身分與群組</td><td><code>id</code>、<code>id alice</code></td></tr>
-            <tr><td>看／改 umask</td><td><code>umask</code>、<code>umask -S</code>（符號）、<code>umask 027</code>（只改目前這個 shell）</td></tr>
+            <tr><td>整個目錄樹（目錄和底下所有的子目錄與檔案；目錄可進、檔案不加執行）</td><td><code>chmod -R u=rwX,g=rX,o= 目錄</code>（大寫 X 只對目錄和原本就可執行的檔案加 x）</td></tr>
+            <tr><td>改擁有者／群組</td><td><code>chown alice:devteam 檔案</code>、<code>chown -R alice: 目錄</code>（冒號後面留空，代表改成 alice 的主要群組，也就是她帳號預設所屬的群組）、<code>chgrp devteam 檔案</code></td></tr>
+            <tr><td>看自己的身分與所屬群組</td><td><code>id</code>、<code>id alice</code></td></tr>
+            <tr><td>看／改 umask</td><td><code>umask</code>、<code>umask -S</code>（符號）、<code>umask 027</code>（只改目前這個 shell，也就是你正在打指令的這個終端機視窗）</td></tr>
           </tbody>
         </table></div>
-        <p>只有 root 能改擁有者（<code>chown</code>）；一般帳號只能改自己檔案的權限，群組也只能改成自己所屬的群組。</p>
+        <p>只有 root 能用 <code>chown</code> 改擁有者。一般帳號只能改自己檔案的權限，群組也只能改成自己所屬的群組。</p>
 
         <h2 id="steps">4. 實作步驟：群組共用目錄</h2>
-        <p>情境：建立 <code>/srv/project</code>，讓 <code>devteam</code> 群組的成員都能在裡面建檔、互相修改，其他人完全不能進去；新檔案自動屬於 <code>devteam</code>。全部以 root 執行（先 <code>sudo -i</code>）。</p>
+        <p>情境：建立 <code>/srv/project</code>，讓 <code>devteam</code> 群組的成員都能在裡面建檔、互相修改，其他人完全不能進去，而且新檔案自動屬於 <code>devteam</code>。全部以 root 執行，先打 <code>sudo -i</code> 切換成 root。</p>
         <h3>4-1 建立群組、帳號與目錄</h3>
 <pre data-run><code>groupadd devteam
 useradd -m -s /bin/bash -G devteam alice
@@ -191,7 +209,8 @@ chown root:devteam /srv/project
 <span class="c"># 2 = setgid：新檔案跟著目錄的群組；770 = 擁有者與群組全權、其他人沒有權限</span>
 chmod 2770 /srv/project
 ls -ld /srv/project</code></pre>
-        <p>應該看到 <code>drwxrws---</code>：群組那組的 <code>s</code> 就是 setgid。</p>
+        <p>前面這幾行依序做了這些事：建立 devteam 群組；建立 alice、bob（都加進 devteam）和 carol（不加）三個帳號；建立 <code>/srv/project</code>，把它的群組設成 devteam，最後設成 2770。帳號用 <code>useradd</code> 建立，<code>-m</code> 是同時建立家目錄（帳號自己的資料夾），<code>-s /bin/bash</code> 是指定登入後使用的 shell，<code>-G devteam</code> 是把帳號加進 devteam 群組。</p>
+        <p>最後一行 <code>ls -ld</code> 應該看到 <code>drwxrws---</code>。群組那一組的 <code>s</code> 就是 setgid，代表設定成功。</p>
         <h3>4-2 驗證效果</h3>
 <pre data-run><code>sudo -u alice touch /srv/project/plan.txt
 ls -l /srv/project/plan.txt
@@ -199,27 +218,31 @@ ls -l /srv/project/plan.txt
 sudo -u bob sh -c 'echo "bob was here" &gt;&gt; /srv/project/plan.txt'
 <span class="c"># carol 不在群組裡，連目錄都進不去</span>
 sudo -u carol ls /srv/project 2&gt;&amp;1 || true</code></pre>
-        <p><code>plan.txt</code> 的群組會是 <code>devteam</code>（setgid 的效果）；carol 會看到 <code>Permission denied</code>。</p>
+        <p>這段的做法是：用 <code>sudo -u 帳號</code> 以指定帳號的身分執行指令。alice 先建立 <code>plan.txt</code>；bob 用 <code>&gt;&gt;</code> 在檔案後面追加一行文字；carol 不在群組裡，嘗試列出目錄內容。最後的 <code>|| true</code> 是讓指令預期會失敗時，整份腳本不會跟著中止。</p>
+        <p>成功的樣子：<code>plan.txt</code> 的群組會是 <code>devteam</code>（setgid 的效果），bob 的寫入沒有任何錯誤訊息，carol 會看到 <code>Permission denied</code>。</p>
         <h3>4-3 加 sticky bit：只能刪自己的檔案</h3>
+        <p>目前 bob 可以修改 alice 的檔案，也可以直接刪掉它。加上 sticky bit 之後，刪除就只有檔案擁有者、目錄擁有者或 root 能做。</p>
 <pre data-run><code>chmod +t /srv/project
 ls -ld /srv/project
 sudo -u bob rm -f /srv/project/plan.txt 2&gt;&amp;1 || true
 ls -l /srv/project/plan.txt</code></pre>
-        <p>現在是 <code>drwxrws--T</code>（other 沒有 x，所以是大寫 T，這裡是正常的）。bob 刪不掉 alice 的檔案，但仍然可以修改內容。目錄擁有者（這裡是 root）也能刪任何人的檔案。</p>
+        <p>現在目錄是 <code>drwxrws--T</code>。other 沒有 x，所以是大寫 T，這裡是正常的。bob 刪不掉 alice 的檔案，但仍然可以修改內容。目錄擁有者（這裡是 root）可以刪任何人的檔案。</p>
         <h3>4-4 整個目錄樹收緊權限</h3>
+        <p>實際工作中，目錄底下常常已經有很多子目錄和檔案，需要一次調整。<code>chmod</code> 的 <code>-R</code>（recursive，遞迴）就是連同底下所有東西一起改。<code>find ... -printf</code> 則是把每個項目的權限數字、擁有者與群組、路徑列出來，方便檢查。</p>
 <pre data-run><code>mkdir -p /srv/project/docs &amp;&amp; touch /srv/project/docs/a.txt
 chmod -R u=rwX,g=rwX,o= /srv/project
 <span class="c"># o= 會連 sticky bit 一起清掉，要保留就補回來</span>
 chmod +t /srv/project
 find /srv/project -printf '%m %u:%g %p\n'</code></pre>
-        <p>實測：<code>o=</code> 把 other 的權限清空時，連 sticky bit 也一起拿掉了（目錄變回 2770），所以後面再補一次 <code>chmod +t</code>，最後 <code>/srv/project</code> 是 3770、子目錄 2770、檔案 660。setgid 不受 <code>g=rwX</code> 影響，會保留。</p>
-        <div class="box box--warn"><span class="box__label">不要用 chmod -R 777 解決問題</span><p>「打不開就全部開放」是最常見的錯：題目通常會檢查 other 沒有權限，777 直接不及格；設定檔、私鑰權限太開，有些服務（例如 sshd、netplan）還會拒絕使用或一直警告。先找出是哪一層身分、哪一個目錄少了什麼權限。</p></div>
+        <p>實測：<code>o=</code> 把 other 的權限清空時，連 sticky bit 也一起拿掉了，目錄變回 2770，所以後面再補一次 <code>chmod +t</code>。成功的樣子是 <code>/srv/project</code> 為 3770、子目錄為 2770、檔案為 660。setgid 不受 <code>g=rwX</code> 影響，會保留。</p>
+        <div class="box box--warn"><span class="box__label">不要用 chmod -R 777 解決問題</span><p>「打不開就全部開放」是常見的錯誤做法。題目通常會檢查 other 沒有權限，777 會直接不及格。設定檔或私鑰的權限太開時，有些服務（例如 SSH 伺服器 sshd、網路設定工具 netplan）還會拒絕使用，或一直跳警告。正確做法是先找出是哪一層身分、哪一個目錄少了什麼權限。</p></div>
 
         <h2 id="persist">5. 讓設定撐過重開機</h2>
         <ul>
-          <li>權限、擁有者、setgid／sticky 都存在檔案系統上，重開機不會變。</li>
-          <li><code>umask 027</code> 只影響目前這個 shell。要長期生效：個人寫進 <code>~/.bashrc</code>（或 <code>~/.profile</code>）；全系統改 <code>/etc/login.defs</code> 的 <code>UMASK</code>（Ubuntu 由 <code>pam_umask</code> 讀取）。注意 <code>USERGROUPS_ENAB yes</code> 會把一般帳號的群組位元設成和擁有者一樣：實測把 UMASK 改成 027，alice 登入後拿到的是 <code>0007</code>，不是 027。服務的 umask 在 systemd 單元檔用 <code>UMask=</code> 設定。</li>
-          <li>群組成員資格要重新登入才生效：把 alice 加進新群組後，她已經開著的 shell 用 <code>id</code> 看不到新群組，要登出再登入（或 <code>newgrp</code>）。</li>
+          <li>權限、擁有者、setgid／sticky 都存在檔案系統（磁碟上存放檔案的結構）裡，重開機不會變。</li>
+          <li><code>umask 027</code> 只影響目前這個 shell，關掉視窗就消失。要長期生效有兩種做法：個人設定寫進 <code>~/.bashrc</code>（或 <code>~/.profile</code>，都是開啟 shell 時自動讀取的個人設定檔）；全系統設定改 <code>/etc/login.defs</code> 的 <code>UMASK</code>，Ubuntu 由 <code>pam_umask</code>（PAM 是負責登入驗證的元件）讀取。</li>
+          <li>注意 <code>USERGROUPS_ENAB yes</code> 會把一般帳號的群組位元設成和擁有者一樣。實測把 UMASK 改成 027，alice 登入後拿到的是 <code>0007</code>，不是 027。服務的 umask 則在 systemd（管理服務的程式）的單元檔（unit file，描述一個服務怎麼執行的設定檔）用 <code>UMask=</code> 設定。</li>
+          <li>群組成員資格要重新登入才生效。把 alice 加進新群組後，她已經開著的 shell 用 <code>id</code> 看不到新群組，要登出再登入，或用 <code>newgrp</code>（開一個帶著新群組身分的新 shell）。</li>
         </ul>
 
         <h2 id="trouble">6. 常見錯誤</h2>
@@ -227,21 +250,21 @@ find /srv/project -printf '%m %u:%g %p\n'</code></pre>
           <thead><tr><th>現象</th><th>原因與處理</th></tr></thead>
           <tbody>
             <tr><td>檔案權限是 644，還是讀不到</td><td>路徑上某一層目錄少了 x。用 <code>namei -l /完整/路徑/檔案</code> 一次列出每一層的權限。</td></tr>
-            <tr><td>群組成員還是寫不進共用目錄</td><td>剛加入群組還沒重新登入；或目錄沒給群組 w；或檔案是成員用 umask 022 建的（群組沒有 w）。不想依賴每個人的 umask，可以在目錄設預設 ACL（<code>setfacl -d -m g:devteam:rwx 目錄</code>；Ubuntu 要先 <code>apt install acl</code>），見 U4 ACL。</td></tr>
+            <tr><td>群組成員還是寫不進共用目錄</td><td>剛加入群組還沒重新登入；或目錄沒給群組 w；或檔案是成員用 umask 022 建的（群組沒有 w）。不想依賴每個人的 umask，可以在目錄設預設 ACL（讓新檔案自動套用指定的群組權限）：<code>setfacl -d -m g:devteam:rwx 目錄</code>。Ubuntu 要先用 <code>apt install acl</code> 裝好這個工具，細節見 U4 ACL。</td></tr>
             <tr><td><code>chmod 770 目錄</code> 之後 setgid 還在</td><td>正常：實測 <code>chmod 770</code>、<code>chmod 0770</code> 都不會清掉目錄的 setgid。要拿掉用 <code>chmod g-s 目錄</code>（或 <code>chmod 00770</code>）。</td></tr>
             <tr><td>新檔案的群組不是共用群組</td><td>目錄沒設 setgid：<code>chmod g+s 目錄</code>。已經建好的檔案要用 <code>chgrp -R</code> 補。</td></tr>
             <tr><td><code>ls -ld</code> 顯示 <code>rwS</code>／<code>rwT</code></td><td>大寫代表特殊權限有設、但同位置的 x 沒有。setgid 目錄通常也要給群組 x。</td></tr>
             <tr><td><code>chown: changing ownership ... Operation not permitted</code></td><td>只有 root 能改擁有者，前面加 <code>sudo</code>。</td></tr>
-            <tr><td><code>chmod -R 640 目錄</code> 之後整個目錄進不去</td><td>目錄也被拿掉 x 了。用大寫 X：<code>chmod -R u=rwX,g=rX,o= 目錄</code>。</td></tr>
+            <tr><td><code>chmod -R 640 目錄</code> 之後整個目錄進不去</td><td>目錄也被拿掉 x 了，所以進不去。改用大寫 X：<code>chmod -R u=rwX,g=rX,o= 目錄</code>。</td></tr>
           </tbody>
         </table></div>
 
         <h2 id="docs">7. 考場上查哪裡</h2>
         <ul>
-          <li><code>man chmod</code>：符號寫法（<code>u+s</code>、<code>g=rX</code>）與特殊權限的說明。</li>
+          <li><code>man chmod</code>（man 是指令的說明手冊，打 <code>man 指令名稱</code> 就能看）：符號寫法（<code>u+s</code>、<code>g=rX</code>）與特殊權限的說明。</li>
           <li><code>man chown</code>、<code>man chgrp</code>、<code>man namei</code>、<code>man login.defs</code>（UMASK、USERGROUPS_ENAB）。</li>
           <li><code>help umask</code>：umask 是 bash 內建指令，用 <code>help</code> 看，不是 man。</li>
-          <li><code>info coreutils 'File permissions'</code>：最完整的權限說明（Ubuntu 有附 coreutils 的 info 文件）。</li>
+          <li><code>info coreutils 'File permissions'</code>：把權限講得最詳細的文件（Ubuntu 有附 coreutils 的 info 文件）。</li>
         </ul>
         <h3>延伸閱讀（考試時不能用，平常學習用）</h3>
         <ul>
@@ -254,8 +277,8 @@ find /srv/project -printf '%m %u:%g %p\n'</code></pre>
         <h2 id="rhel">8. RHEL 系差異</h2>
         <div class="box box--rhel"><span class="box__label">RHEL／Rocky／Alma 9 跟 Ubuntu 不一樣的地方</span>
           <ul>
-            <li>權限、擁有者、特殊權限的規則完全相同；一般帳號 umask 通常也是 0002、root 0022，但設定的位置和 Ubuntu 不完全一樣。要改全系統 umask 前，先看 <code>/etc/login.defs</code>、<code>/etc/profile</code>、<code>/etc/bashrc</code> 是哪一個在設定，改完重新登入用 <code>umask</code> 確認。</li>
-            <li>RHEL 多一層 SELinux：權限都對了還是被拒絕時，看 <code>ls -Z</code> 的安全標籤與 <code>/var/log/audit/audit.log</code>。Ubuntu 預設是 AppArmor，管的是程式能碰哪些路徑，一般檔案權限問題不會碰到。</li>
+            <li>權限、擁有者、特殊權限的規則完全相同。一般帳號的 umask 通常也是 0002、root 是 0022，但設定的位置和 Ubuntu 不完全一樣。要改全系統 umask 前，先看 <code>/etc/login.defs</code>、<code>/etc/profile</code>、<code>/etc/bashrc</code> 是哪一個在設定，改完重新登入用 <code>umask</code> 確認。</li>
+            <li>RHEL 多一層 SELinux（在一般權限之外再加一道的存取管制機制）。權限都對了還是被拒絕時，看 <code>ls -Z</code> 的安全標籤與 <code>/var/log/audit/audit.log</code>。Ubuntu 預設用的是 AppArmor，管的是程式能碰哪些路徑，一般檔案權限問題不會碰到。</li>
             <li>管理員群組：RHEL 用 <code>wheel</code>，沒有 <code>sudo</code> 這個群組；Ubuntu 用 <code>sudo</code>。</li>
           </ul>
         </div>

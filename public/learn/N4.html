@@ -1,0 +1,359 @@
+<!doctype html>
+<!-- 學習筆記 N4：OpenSSH 伺服器與用戶端。指令區塊標 data-run 的會由 scripts/run-note.js 抽出來在 Ubuntu 24.04 測試機上實際執行。 -->
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>N4 OpenSSH 伺服器與用戶端｜基礎學習｜opskata 維運修煉場</title>
+  <link rel="icon" href="../assets/img/terminal-window.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../assets/css/style.css">
+  <script src="../assets/js/theme.js"></script>
+  <script src="../assets/js/lfcs.js" defer></script>
+  <script src="../assets/js/progress.js" defer></script>
+  <script src="../assets/js/note.js" defer></script>
+</head>
+<body>
+  <header class="nav">
+    <div class="nav__inner">
+      <a class="nav__brand" href="../"><span class="nav__dot" aria-hidden="true"></span>opskata 維運修煉場</a>
+      <span class="pill">預覽版</span>
+      <nav class="nav__menu" aria-label="主選單">
+        <a class="nav__link" href="./" aria-current="page">基礎學習</a>
+        <a class="nav__link" href="../practice.html">題目練習</a>
+        <a class="nav__link" href="../exam.html">模擬考</a>
+      </nav>
+      <span class="nav__spacer"></span>
+    </div>
+  </header>
+
+  <main class="page">
+    <div class="note-layout">
+      <nav class="note-toc" id="note-toc" aria-label="本頁目錄"></nav>
+      <article class="note" data-comp="N4">
+        <p class="note__crumb"><a href="./">基礎學習</a> › 網路</p>
+        <h1 class="note__title">OpenSSH：用金鑰登入、加開連接埠、關掉不安全的登入方式</h1>
+        <p class="note__en">N4 · Configure the OpenSSH server and client</p>
+        <div class="note__meta"><span class="pill">網路・權重 25%</span><span class="pill">Ubuntu 24.04 實測</span><span class="pill">約 40 分鐘</span></div>
+
+        <h2 id="exam">1. 這項能力考什麼</h2>
+        <p>SSH（Secure Shell，安全殼層）是遠端登入伺服器最常用的方式：你在自己的電腦打 <code>ssh 帳號@主機</code>，就像坐在那台伺服器前面操作。伺服器那一端負責等人連進來的程式叫 <code>sshd</code>（SSH daemon，常駐服務）。這項能力要你把兩端都設好：讓某個帳號不用打密碼、改用金鑰登入；在伺服器多開一個連接埠；關掉比較危險的登入方式。</p>
+        <p><strong>實考是兩台主機</strong>：<code>base</code> 是你坐的起點機（用戶端），<code>node01</code> 是要設定的伺服器。典型題目有四件事：</p>
+        <ul>
+          <li>讓 base 上的使用者 <code>ubuntu</code>，用它現有的金鑰 <code>~/.ssh/id_ed25519</code> 免密碼登入 node01 的部署帳號（例如 <code>deploy</code>）。</li>
+          <li>在 base 的 <code>~/.ssh/config</code> 設一個簡短的名字，例如 <code>app</code>，讓 <code>ssh app</code> 就自動用對的帳號與埠連到 node01。</li>
+          <li>讓 node01 的 sshd 除了 22 埠，再多聽一個埠（例如 2222）。22 埠要保留。</li>
+          <li>在 node01 禁止 root 直接登入，並關閉密碼登入。</li>
+        </ul>
+        <p>最後一句通常是「sshd 的設定要撐過重開機」。看到下列字眼就是這一項：</p>
+        <ul>
+          <li><code>ssh</code>、<code>sshd</code>、<code>OpenSSH</code>、<code>key-based authentication</code>、<code>authorized_keys</code></li>
+          <li><code>ssh-keygen</code>、<code>ssh-copy-id</code>、<code>~/.ssh/config</code>、<code>Host</code>、<code>Port</code></li>
+          <li><code>PermitRootLogin</code>、<code>PasswordAuthentication</code>、<code>sshd_config</code></li>
+        </ul>
+        <p>這些名詞的白話意思如下：</p>
+        <ul>
+          <li>金鑰登入：事先做出一對檔案，一個叫公鑰、一個叫私鑰。公鑰像一把鎖，放在伺服器上；私鑰像鑰匙，只留在你自己手上。連線時伺服器用鎖去驗證你手上的鑰匙，不需要輸入密碼，也沒有密碼可被猜。</li>
+          <li><code>~/.ssh/config</code>：用戶端的設定檔，可以替常連的主機取別名，並預先寫好帳號與埠。<code>~</code> 代表你的家目錄。</li>
+          <li>root：系統管理員帳號，權限最大。直接開放 root 從網路登入很危險，所以常被要求禁止。</li>
+        </ul>
+        <p><strong>誰在哪一台做什麼</strong>（實考時照這個分）：</p>
+        <div class="table-wrap"><table>
+          <thead><tr><th>在哪台</th><th>要做的事</th></tr></thead>
+          <tbody>
+            <tr><td>base（用戶端）</td><td>確認私鑰在不在（沒有就 <code>ssh-keygen</code>）、把公鑰送到 node01、寫 <code>~/.ssh/config</code> 別名、用 <code>ssh 別名</code> 測試</td></tr>
+            <tr><td>node01（伺服器）</td><td>公鑰放進部署帳號的 <code>~/.ssh/authorized_keys</code>、寫 sshd 設定檔、套用設定</td></tr>
+          </tbody>
+        </table></div>
+        <p><strong>本篇的示範方式</strong>：為了一台機器就能練習，下面的步驟把「base 上的 ubuntu」換成使用者 <code>ops</code>，把「node01 的部署帳號」換成使用者 <code>deploy</code>，把 node01 換成 <code>localhost</code>（這台機器自己）。指令和實考一樣，只是主機名稱換成 <code>localhost</code>。實考的跨主機部分，請用本站的練習題驗證。</p>
+
+        <h2 id="concept">2. 觀念</h2>
+        <h3>登入時各零件怎麼配合</h3>
+        <p>先看全貌。你在用戶端打 <code>ssh</code> 時，會拿出私鑰；node01 那一頭，Ubuntu 24.04 先由 systemd 的 <code>ssh.socket</code> 守在連接埠接住連線，再交給 <code>sshd</code>；sshd 讀設定檔決定規則，並到要登入的帳號家目錄裡的 <code>authorized_keys</code> 核對你的公鑰。</p>
+        <figure class="fig">
+          <div class="fig__wrap">
+<svg viewBox="0 0 736 290" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="n4-login-title n4-login-desc">
+<title id="n4-login-title">用金鑰登入 SSH 時各個零件的關係</title>
+<desc id="n4-login-desc">用戶端的 ssh 指令拿私鑰去連 node01；systemd 的 ssh.socket 先收下連線交給 sshd；sshd 讀 sshd_config.d 的設定，並到使用者家目錄的 authorized_keys 核對公鑰。</desc>
+<defs><marker id="n4-login-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head" points="0 0, 8 3, 0 6"/></marker></defs>
+<line class="dg-line" x1="208" y1="52" x2="264" y2="52" marker-end="url(#n4-login-arrow)"/>
+<line class="dg-line" x1="472" y1="52" x2="528" y2="52" marker-end="url(#n4-login-arrow)"/>
+<line class="dg-line" x1="104" y1="150" x2="104" y2="80" marker-end="url(#n4-login-arrow)"/>
+<line class="dg-line" x1="632" y1="80" x2="632" y2="150" marker-end="url(#n4-login-arrow)"/>
+<path class="dg-line" d="M560 80 L560 104 Q560 112 552 112 L376 112 Q368 112 368 120 L368 150" marker-end="url(#n4-login-arrow)"/>
+<rect class="dg-mask" x="0" y="24" width="208" height="56" rx="6"/><rect class="dg-box" x="0" y="24" width="208" height="56" rx="6"/>
+<text class="dg-name" x="104" y="46" text-anchor="middle">ssh 用戶端</text><text class="dg-sub" x="104" y="64" text-anchor="middle">~/.ssh/config</text>
+<rect class="dg-mask" x="264" y="24" width="208" height="56" rx="6"/><rect class="dg-box" x="264" y="24" width="208" height="56" rx="6"/>
+<text class="dg-name" x="368" y="46" text-anchor="middle">ssh.socket</text><text class="dg-sub" x="368" y="64" text-anchor="middle">systemd 守在 22、2222 埠</text>
+<rect class="dg-mask" x="528" y="24" width="208" height="56" rx="6"/><rect class="dg-box" x="528" y="24" width="208" height="56" rx="6"/>
+<text class="dg-name" x="632" y="46" text-anchor="middle">sshd</text><text class="dg-sub" x="632" y="64" text-anchor="middle">驗證身分</text>
+<rect class="dg-mask" x="0" y="150" width="208" height="56" rx="6"/><rect class="dg-store" x="0" y="150" width="208" height="56" rx="6"/>
+<text class="dg-name" x="104" y="172" text-anchor="middle">私鑰</text><text class="dg-sub" x="104" y="190" text-anchor="middle">~/.ssh/id_ed25519</text>
+<rect class="dg-mask" x="264" y="150" width="208" height="56" rx="6"/><rect class="dg-focal" x="264" y="150" width="208" height="56" rx="6"/>
+<text class="dg-name" x="368" y="172" text-anchor="middle">authorized_keys</text><text class="dg-sub" x="368" y="190" text-anchor="middle">node01 上的 ~/.ssh/</text>
+<rect class="dg-mask" x="528" y="150" width="208" height="56" rx="6"/><rect class="dg-focal" x="528" y="150" width="208" height="56" rx="6"/>
+<text class="dg-name" x="632" y="172" text-anchor="middle">sshd 設定檔</text><text class="dg-sub" x="632" y="190" text-anchor="middle">/etc/ssh/sshd_config.d/</text>
+<rect class="dg-mask" x="108" y="109" width="58" height="16" rx="2"/><text class="dg-label" x="112" y="122" text-anchor="start">出示私鑰</text>
+<rect class="dg-mask" x="636" y="109" width="45.5" height="16" rx="2"/><text class="dg-label" x="640" y="122" text-anchor="start">讀設定</text>
+<rect class="dg-mask" x="372" y="91" width="58" height="16" rx="2"/><text class="dg-label" x="376" y="104" text-anchor="start">核對公鑰</text>
+<text class="dg-note" x="0" y="246" text-anchor="start">公鑰像一把鎖，裝在 node01；私鑰像鑰匙，只留在自己手上。</text>
+</svg>
+          </div>
+          <figcaption>圖 1　登入時的零件：用戶端拿私鑰連過來，ssh.socket 先接住連線交給 sshd，sshd 讀設定檔、再到 authorized_keys 核對公鑰。綠色兩格是你要動手設定的地方。</figcaption>
+        </figure>
+        <h3>Ubuntu 24.04 的 ssh.socket：改連接埠要多一個步驟</h3>
+        <p>socket 在 systemd 裡就是「先幫某個服務守住門口」。24.04 預設是 <code>ssh.socket</code> 先聽 22 埠（實測 <code>ssh.socket</code> 和 <code>ssh.service</code> 都是 <code>active</code>，<code>ss</code> 顯示 22 埠同時屬於 <code>sshd</code> 與 <code>systemd</code>，pid 1），有人連進來才把連線交給 sshd。結果是：只改 <code>sshd_config</code> 的 <code>Port</code>，再 <code>systemctl restart ssh</code> 並不夠，要讓 systemd 重新讀設定，再重啟 socket：<code>systemctl daemon-reload</code>、<code>systemctl restart ssh.socket</code>。系統有一個小程式（sshd-socket-generator）會在 <code>daemon-reload</code> 時讀 <code>sshd_config</code> 的 <code>Port</code>，產生 socket 要聽的埠（實測在 <code>/run/systemd/generator/ssh.socket.d/addresses.conf</code>）。</p>
+        <p>實測只做 <code>restart ssh.socket</code> 不做 <code>daemon-reload</code>，新埠沒有開，<code>ss</code> 只看得到 22；補上 <code>daemon-reload</code> 後 22 與 2222 都開了。重啟 socket 不會踢掉已經登入的連線。</p>
+        <h3>sshd 設定檔：第一個值贏</h3>
+        <p>sshd 的設定在 <code>/etc/ssh/sshd_config</code>，Ubuntu 在它最上面放了一行 <code>Include /etc/ssh/sshd_config.d/*.conf</code>，所以 <code>sshd_config.d/</code> 裡每個 <code>.conf</code> 檔也會被讀，順序是檔名的字母順序。關鍵規則：<strong>同一個項目出現多次時，第一個讀到的值生效，後面的被忽略</strong>（官方文件也這樣寫）。例外是 <code>Port</code>、<code>ListenAddress</code> 這類「可以有好幾個」的項目：寫多次不是覆蓋，而是累加。實測兩個檔各寫一個 <code>Port</code>（<code>10-a.conf</code> 寫 22、<code>20-b.conf</code> 寫 2222），<code>sshd -T</code> 同時列出 <code>port 22</code> 與 <code>port 2222</code>；<code>ListenAddress</code> 也一樣，兩個檔各寫一個位址，每個位址搭配每個埠都會聽。<code>Match</code> 區塊（針對特定使用者或來源位址的例外規則）另外算，本篇不用到。所以要壓過別人的設定，檔名要排在前面，例如 <code>10-lab.conf</code>。實測全新 Ubuntu 24.04 雲端映像檔裡有一個 <code>60-cloudimg-settings.conf</code>（寫 <code>PasswordAuthentication no</code>）；有些雲端主機還有 <code>50-cloud-init.conf</code>（寫 <code>PasswordAuthentication yes</code>），你只改 <code>sshd_config</code> 主檔，反而可能被它們蓋過。要看到最後實際生效的值，不要猜，用 <code>sshd -T</code>。</p>
+        <figure class="fig">
+          <div class="fig__wrap">
+<svg viewBox="0 0 736 372" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="n4-steps-title n4-steps-desc">
+<title id="n4-steps-title">設定 SSH 的步驟與保命檢查</title>
+<desc id="n4-steps-desc">先在 base 產生金鑰並把公鑰放進 node01，再寫 sshd 設定檔；用 sshd -t 檢查通過才套用，不通過就改回來；套用後在 base 寫連線別名，最後另開一個連線驗證，再重開機驗證。</desc>
+<defs><marker id="n4-steps-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head" points="0 0, 8 3, 0 6"/></marker></defs>
+<line class="dg-line" x1="208" y1="52" x2="264" y2="52" marker-end="url(#n4-steps-arrow)"/>
+<line class="dg-line" x1="472" y1="52" x2="528" y2="52" marker-end="url(#n4-steps-arrow)"/>
+<line class="dg-line" x1="632" y1="80" x2="632" y2="150" marker-end="url(#n4-steps-arrow)"/>
+<line class="dg-line" x1="528" y1="194" x2="472" y2="194" marker-end="url(#n4-steps-arrow)"/>
+<line class="dg-line" x1="264" y1="194" x2="208" y2="194" marker-end="url(#n4-steps-arrow)"/>
+<line class="dg-line" x1="104" y1="222" x2="104" y2="290" marker-end="url(#n4-steps-arrow)"/>
+<line class="dg-line" x1="632" y1="238" x2="632" y2="290" marker-end="url(#n4-steps-arrow)"/>
+<rect class="dg-mask" x="0" y="24" width="208" height="56" rx="6"/><rect class="dg-box" x="0" y="24" width="208" height="56" rx="6"/>
+<text class="dg-name" x="104" y="46" text-anchor="middle">1 產生金鑰</text><text class="dg-sub" x="104" y="64" text-anchor="middle">在 base：ssh-keygen</text>
+<rect class="dg-mask" x="264" y="24" width="208" height="56" rx="6"/><rect class="dg-box" x="264" y="24" width="208" height="56" rx="6"/>
+<text class="dg-name" x="368" y="46" text-anchor="middle">2 放公鑰</text><text class="dg-sub" x="368" y="64" text-anchor="middle">node01：authorized_keys</text>
+<rect class="dg-mask" x="528" y="24" width="208" height="56" rx="6"/><rect class="dg-focal" x="528" y="24" width="208" height="56" rx="6"/>
+<text class="dg-name" x="632" y="46" text-anchor="middle">3 寫 sshd 設定</text><text class="dg-sub" x="632" y="64" text-anchor="middle">sshd_config.d 的 .conf</text>
+<polygon class="dg-mask" points="528,194 632,150 736,194 632,238"/><polygon class="dg-box" points="528,194 632,150 736,194 632,238"/>
+<text class="dg-name" x="632" y="192" text-anchor="middle">sshd -t 通過？</text>
+<rect class="dg-mask" x="264" y="166" width="208" height="56" rx="6"/><rect class="dg-focal" x="264" y="166" width="208" height="56" rx="6"/>
+<text class="dg-name" x="368" y="188" text-anchor="middle">4 套用</text><text class="dg-sub" x="368" y="206" text-anchor="middle">daemon-reload、restart</text>
+<rect class="dg-mask" x="0" y="166" width="208" height="56" rx="6"/><rect class="dg-box" x="0" y="166" width="208" height="56" rx="6"/>
+<text class="dg-name" x="104" y="188" text-anchor="middle">5 寫連線別名</text><text class="dg-sub" x="104" y="206" text-anchor="middle">在 base：~/.ssh/config</text>
+<rect class="dg-mask" x="0" y="290" width="208" height="56" rx="6"/><rect class="dg-box" x="0" y="290" width="208" height="56" rx="6"/>
+<text class="dg-name" x="104" y="312" text-anchor="middle">6 驗證</text><text class="dg-sub" x="104" y="330" text-anchor="middle">另開連線，再重開機</text>
+<rect class="dg-mask" x="528" y="290" width="208" height="56" rx="6"/><rect class="dg-opt" x="528" y="290" width="208" height="56" rx="6"/>
+<text class="dg-name" x="632" y="312" text-anchor="middle">改回來</text><text class="dg-sub" x="632" y="330" text-anchor="middle">修好再跑 sshd -t</text>
+<rect class="dg-mask" x="489.75" y="173" width="20.5" height="16" rx="2"/><text class="dg-label" x="500" y="186" text-anchor="middle">是</text>
+<rect class="dg-mask" x="636" y="257" width="20.5" height="16" rx="2"/><text class="dg-label" x="640" y="270" text-anchor="start">否</text>
+<text class="dg-note" x="264" y="322" text-anchor="start">測試時另開一個連線，現在這個先留著。</text>
+</svg>
+          </div>
+          <figcaption>圖 2　先放好公鑰，再改 sshd 設定。sshd -t 沒通過千萬不要套用，否則可能把自己鎖在門外。套用後另開一個連線測試，確認沒問題再關掉舊連線。</figcaption>
+        </figure>
+        <p>上面這張圖是整件事的順序。其中「<code>sshd -t</code> 通過才套用」很重要：設定檔寫錯又去重啟，sshd 可能起不來，你就會被鎖在伺服器外面。</p>
+
+        <h2 id="commands">3. 常用指令與設定檔</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th>要做的事</th><th>指令</th></tr></thead>
+          <tbody>
+            <tr><td>產生金鑰（用戶端）</td><td><code>ssh-keygen -t ed25519</code>（會問存放位置與密語；<code>-N ''</code> 表示不設密語，<code>-f 路徑</code> 指定檔案）。產生 <code>id_ed25519</code>（私鑰）與 <code>id_ed25519.pub</code>（公鑰）</td></tr>
+            <tr><td>看公鑰指紋</td><td><code>ssh-keygen -lf ~/.ssh/id_ed25519.pub</code></td></tr>
+            <tr><td>把公鑰送到伺服器</td><td><code>ssh-copy-id -i ~/.ssh/id_ed25519.pub 帳號@主機</code>（需要先能用密碼或別的方式登入那個帳號）。手動做法：把公鑰那一行加進對方家目錄的 <code>~/.ssh/authorized_keys</code></td></tr>
+            <tr><td>用戶端別名</td><td><code>~/.ssh/config</code> 寫 <code>Host 別名</code>、<code>HostName 主機</code>、<code>User 帳號</code>、<code>Port 埠</code>；<code>ssh -G 別名</code> 看實際會用的設定</td></tr>
+            <tr><td>檢查伺服器設定語法</td><td><code>sshd -t</code>（沒有輸出就是正確）</td></tr>
+            <tr><td>看實際生效的設定</td><td><code>sshd -T | grep -E '^(port|permitrootlogin|passwordauthentication) '</code></td></tr>
+            <tr><td>套用設定</td><td>改了埠：<code>systemctl daemon-reload</code> 再 <code>systemctl restart ssh.socket</code>；沒改埠：<code>systemctl reload ssh</code> 即可</td></tr>
+            <tr><td>看有沒有在聽</td><td><code>ss -ltn 'sport = :2222'</code>、<code>ss -ltnp</code></td></tr>
+            <tr><td>連線與除錯</td><td><code>ssh 帳號@主機</code>、<code>ssh -p 2222 …</code>、<code>ssh -v …</code>（印出連線過程）；伺服器日誌：<code>journalctl -u ssh -n 20 --no-pager</code></td></tr>
+            <tr><td>清掉過期的主機指紋</td><td><code>ssh-keygen -R 主機名稱</code></td></tr>
+          </tbody>
+        </table></div>
+        <p>相關的檔案與權限：</p>
+        <ul>
+          <li>用戶端：<code>~/.ssh/</code> 資料夾權限 700、私鑰 <code>id_ed25519</code> 權限 600（太開 ssh 會拒用，見常見錯誤）、<code>~/.ssh/config</code> 權限 600、<code>~/.ssh/known_hosts</code> 記錄信任過的伺服器指紋。</li>
+          <li>伺服器：部署帳號的 <code>~/.ssh/</code> 權限 700、<code>authorized_keys</code> 權限 600，擁有者都要是那個帳號本人。</li>
+          <li>伺服器設定：<code>/etc/ssh/sshd_config</code> 與 <code>/etc/ssh/sshd_config.d/*.conf</code>。</li>
+        </ul>
+        <p>實測全新機器上 <code>sshd -T</code> 的預設值：<code>permitrootlogin without-password</code>（意思是 root 只能用金鑰、不能用密碼，和 <code>prohibit-password</code> 同義）、<code>pubkeyauthentication yes</code>、<code>port 22</code>。</p>
+
+        <h2 id="steps">4. 實作步驟</h2>
+        <p>下面照題目的四件事做一遍。先說明一個保命原則：<strong>改 sshd 之前，先確認你有另一條路可以進去（例如現在這個終端機不要關），改完用「新開的連線」測試，確定可以登入才關掉舊的</strong>。全部以 root 執行，先打 <code>sudo -i</code> 切換成 root。流程見上一節的圖 2。</p>
+        <h3>4-1 先看現況</h3>
+        <p>六行依序是：SSH 版本、sshd 設定資料夾裡有哪些檔、其中雲端映像檔附的那個檔的內容、目前實際生效的幾個設定、<code>ssh</code> 與 <code>ssh.socket</code> 是否在跑、socket 聽哪些埠。這一段只是查看。你的機器上看到的設定檔可能和這裡不同，以實際為準。</p>
+<pre data-run><code>ssh -V
+ls -l /etc/ssh/sshd_config.d/
+cat /etc/ssh/sshd_config.d/60-cloudimg-settings.conf
+sshd -T | grep -E '^(port|permitrootlogin|passwordauthentication|pubkeyauthentication) '
+systemctl is-active ssh ssh.socket
+systemctl cat ssh.socket | grep ListenStream</code></pre>
+        <p>成功的樣子：版本是 <code>OpenSSH_9.6p1</code>；<code>passwordauthentication no</code>；兩個服務都 <code>active</code>；<code>ListenStream</code> 列出 <code>0.0.0.0:22</code> 與 <code>[::]:22</code>。</p>
+        <h3>4-2 準備角色</h3>
+        <p>建立兩個使用者：<code>ops</code> 扮演 base 上的操作者，<code>deploy</code> 扮演 node01 上的部署帳號。兩者都沒有設密碼（帳號是鎖住的，沒辦法用密碼登入）。<code>-m</code> 是順便建立家目錄，<code>-s /bin/bash</code> 指定登入後用的 shell（命令列程式）。</p>
+<pre data-run><code>useradd -m -s /bin/bash ops
+useradd -m -s /bin/bash deploy
+id ops deploy</code></pre>
+        <h3>4-3 在 base 產生金鑰</h3>
+        <p>實考時 base 已經有 <code>~/.ssh/id_ed25519</code>，不用產生；這裡因為是全新機器，所以先做一對。<code>sudo -u ops</code> 表示「用 ops 的身分執行」，這樣金鑰才會放進 ops 的家目錄。<code>-N ''</code> 是不設密語，<code>-C lab-ops-key</code> 是替這把鑰匙加一段註解（等一下要靠它認出自己加的那一行）。第二行看檔案權限，第三行看公鑰的指紋（一串可以辨認這把鎖的短字串）。</p>
+<pre data-run><code>sudo -u ops ssh-keygen -q -t ed25519 -N '' -C lab-ops-key -f /home/ops/.ssh/id_ed25519
+ls -l /home/ops/.ssh
+sudo -u ops ssh-keygen -lf /home/ops/.ssh/id_ed25519.pub</code></pre>
+        <p>成功的樣子：<code>id_ed25519</code> 權限是 <code>-rw-------</code>（600），<code>id_ed25519.pub</code> 是 <code>-rw-r--r--</code>；指紋以 <code>SHA256:</code> 開頭，結尾是 <code>(ED25519)</code>。</p>
+        <p>公鑰還沒放進 deploy 之前，登入一定失敗。<code>-o BatchMode=yes</code> 是「不要問任何問題，不行就直接失敗」，腳本裡一定要加，不然會停下來等你打字。<code>StrictHostKeyChecking=accept-new</code> 是第一次連到沒見過的主機時自動信任它。</p>
+<pre data-run><code>sudo -u ops ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new deploy@localhost hostname || true</code></pre>
+        <p>應該印出 <code>Warning: Permanently added 'localhost' (ED25519) to the list of known hosts.</code> 和 <code>deploy@localhost: Permission denied (publickey).</code>。<code>Permission denied (publickey)</code> 就是「沒有任何一把鑰匙對得上鎖」。</p>
+        <h3>4-4 把公鑰放進 node01 的 deploy</h3>
+        <p>做法是把公鑰那一行加到 <code>deploy</code> 家目錄的 <code>.ssh/authorized_keys</code>。實考時你是從 base 登入 node01（例如用 <code>ubuntu</code> 的金鑰）再用 <code>sudo</code> 寫進去；這裡直接用 root 做，結果相同。權限一定要對：資料夾 700、檔案 600、擁有者是 deploy。<code>install -d -m 700 -o deploy -g deploy</code> 一次建好資料夾並設好權限與擁有者。最後一行用金鑰登入並印出身分與主機名稱。</p>
+<pre data-run><code>install -d -m 700 -o deploy -g deploy /home/deploy/.ssh
+cat /home/ops/.ssh/id_ed25519.pub &gt;&gt; /home/deploy/.ssh/authorized_keys
+chown deploy:deploy /home/deploy/.ssh/authorized_keys
+chmod 600 /home/deploy/.ssh/authorized_keys
+sudo -u ops ssh -o BatchMode=yes deploy@localhost 'whoami; hostname'</code></pre>
+        <p>成功的樣子：印出 <code>deploy</code> 和這台機器的主機名稱，沒有要求密碼。</p>
+        <h3>4-5 另一種做法：ssh-copy-id</h3>
+        <p>如果你能用密碼登入對方的帳號，<code>ssh-copy-id</code> 會自動幫你做 4-4 的事（建資料夾、設權限、加公鑰）。這是考試很常用的指令。<strong>手動做很簡單：打一次 <code>ssh-copy-id -i ~/.ssh/id_ed25519.pub 帳號@主機</code>，輸入對方帳號的密碼就好，下面整段可以略過。</strong>下面是為了讓測試能自動跑、不用人坐在旁邊打密碼，才做了幾件臨時的事：建一個有密碼的帳號 <code>deploy2</code>、暫時允許密碼登入（<code>05-temp-pw.conf</code>，排在前面所以會贏過 <code>60-cloudimg-settings.conf</code> 的 no）、用一個回答密碼的小程式（<code>SSH_ASKPASS</code>）取代你手動輸入。你自己操作時，指令只要 <code>ssh-copy-id -i ~/.ssh/id_ed25519.pub 帳號@主機</code>，然後照提示輸入密碼。做完把這些臨時的東西全部收掉（刪帳號前要先結束它剛才登入留下的程序，不然 <code>userdel</code> 會說 <code>user deploy2 is currently used by process …</code>，實測會這樣）。</p>
+<pre data-run><code>useradd -m -s /bin/bash deploy2
+echo 'deploy2:Lab-temp-pass-1' | chpasswd
+printf 'PasswordAuthentication yes\n' &gt; /etc/ssh/sshd_config.d/05-temp-pw.conf
+sshd -t
+systemctl reload ssh
+printf '#!/bin/sh\necho Lab-temp-pass-1\n' &gt; /tmp/askpass.sh
+chmod 755 /tmp/askpass.sh
+sudo -u ops env SSH_ASKPASS=/tmp/askpass.sh SSH_ASKPASS_REQUIRE=force ssh-copy-id -o StrictHostKeyChecking=accept-new -i /home/ops/.ssh/id_ed25519.pub deploy2@localhost
+sudo -u ops ssh -o BatchMode=yes deploy2@localhost whoami
+ls -ld /home/deploy2/.ssh
+ls -l /home/deploy2/.ssh/authorized_keys
+rm -f /etc/ssh/sshd_config.d/05-temp-pw.conf /tmp/askpass.sh
+sshd -t
+systemctl reload ssh
+pkill -KILL -u deploy2 || true
+sleep 1
+userdel -r deploy2</code></pre>
+        <p>成功的樣子：<code>ssh-copy-id</code> 印出 <code>Number of key(s) added: 1</code>；接著免密碼登入印出 <code>deploy2</code>；資料夾是 <code>drwx------</code>、檔案是 <code>-rw-------</code>，擁有者都是 deploy2：它自動把權限設好了。再執行一次同樣的 <code>ssh-copy-id</code> 會說 <code>All keys were skipped because they already exist on the remote system.</code>，不會重複加。</p>
+        <h3>4-6 權限不對的時候會怎樣</h3>
+        <p>金鑰登入最常失敗在「權限太寬」。故意把 deploy 的 <code>.ssh</code> 資料夾改成 777，看會發生什麼，再改回來：</p>
+<pre data-run><code>chmod 777 /home/deploy/.ssh
+sudo -u ops ssh -o BatchMode=yes deploy@localhost whoami || true
+journalctl -u ssh -n 5 --no-pager | grep 'bad ownership' || true
+chmod 700 /home/deploy/.ssh
+sudo -u ops ssh -o BatchMode=yes deploy@localhost whoami</code></pre>
+        <p>成功的樣子：第一次登入失敗，<code>Permission denied (publickey)</code>，但用戶端看不出原因；伺服器日誌才有 <code>Authentication refused: bad ownership or modes for directory /home/deploy/.ssh</code>。改回 700 後又能登入。看到「金鑰明明對卻被拒絕」就去看伺服器日誌。</p>
+        <h3>4-7 設定 sshd：加開埠、禁止 root、關閉密碼登入</h3>
+        <p><strong>關掉密碼登入之前，先確認你自己現在登入用的那個帳號，已經能用金鑰登入。</strong>不然設定一套用，你就進不去了。</p>
+        <p>先確認一件事：目前 root 用金鑰是可以登入的（把 ops 的公鑰放進 root，登入看看）。這樣等一下設完 <code>PermitRootLogin no</code>，才看得出它真的有效。然後寫設定檔：<code>Port 22</code> 要保留，不寫的話 22 埠會消失（實測只寫 <code>Port 2222</code> 時，22 埠就不聽了，<code>ss</code> 只剩 2222）。檔名用 <code>10-lab.conf</code> 讓它排在前面。接著做一個實驗：另外建一個排在後面的 <code>90-late.conf</code>，寫相反的值，看 <code>sshd -T</code> 以誰為準。最後刪掉實驗檔，用 <code>sshd -t</code> 檢查語法。</p>
+<pre data-run><code>install -d -m 700 /root/.ssh
+cat /home/ops/.ssh/id_ed25519.pub &gt;&gt; /root/.ssh/authorized_keys
+sudo -u ops ssh -o BatchMode=yes root@localhost whoami
+cat &gt; /etc/ssh/sshd_config.d/10-lab.conf &lt;&lt;'EOF'
+Port 22
+Port 2222
+PermitRootLogin no
+PasswordAuthentication no
+EOF
+printf 'PermitRootLogin yes\nPasswordAuthentication yes\n' &gt; /etc/ssh/sshd_config.d/90-late.conf
+sshd -T | grep -E '^(permitrootlogin|passwordauthentication) '
+rm /etc/ssh/sshd_config.d/90-late.conf
+sshd -t</code></pre>
+        <p>成功的樣子：第一行印出 <code>root</code>（root 現在能用金鑰登入）；<code>sshd -T</code> 印出 <code>permitrootlogin no</code> 與 <code>passwordauthentication no</code>，後面那個寫 yes 的檔被忽略了：第一個值贏；<code>sshd -t</code> 沒有任何輸出。</p>
+        <h3>4-8 套用，並看新埠有沒有開</h3>
+        <p>先只做 <code>restart ssh.socket</code>，看第二行會是空的（2222 沒開）；再 <code>daemon-reload</code> 並重啟 socket，22 與 2222 就都在聽了。<code>sleep 1</code> 是等 socket 重新開好。</p>
+<pre data-run><code>systemctl restart ssh.socket
+sleep 1
+ss -ltn 'sport = :2222'
+systemctl daemon-reload
+systemctl restart ssh.socket
+sleep 1
+ss -ltn '( sport = :22 or sport = :2222 )'
+sshd -T | grep -E '^(port|permitrootlogin|passwordauthentication) '</code></pre>
+        <p>成功的樣子：第一個 <code>ss</code> 只有標題列；第二個 <code>ss</code> 同時列出 <code>0.0.0.0:22</code>、<code>0.0.0.0:2222</code>、<code>[::]:22</code>、<code>[::]:2222</code> 四行；<code>sshd -T</code> 顯示 <code>port 22</code>、<code>port 2222</code>、<code>permitrootlogin no</code>、<code>passwordauthentication no</code>。</p>
+        <div class="box box--tip"><span class="box__label">改了 Port，ss 還是看不到新埠時</span><p>如果機器的 socket 設定被人改過，上面的做法可能不管用。替代做法是不要讓 <code>ssh.socket</code> 管埠，改讓 sshd 自己聽：<code>systemctl disable --now ssh.socket</code>，再 <code>systemctl enable ssh.service</code>，最後<strong>一定要</strong> <code>systemctl restart ssh</code>。這樣 sshd 開機時自己讀 <code>Port</code>。實測在 24.04 測試機上，只做 <code>enable --now ssh.service</code> 不夠：服務已經在跑（原本是 socket 把它叫起來的），<code>--now</code> 不會重啟它，22 埠還是舊的那個，2222 沒開；補一次 <code>restart ssh</code> 後 22 與 2222 都在聽，用兩個埠都能登入。重啟 sshd 不會踢掉已經登入的連線。</p></div>
+        <h3>4-9 驗證</h3>
+        <p>用新開的連線測試三件事：新埠可以登入；root 不能登入了（即使金鑰是對的）；密碼登入被拒絕。第三行用 <code>PubkeyAuthentication=no</code> 假裝我們沒有金鑰、只能用密碼，<code>NumberOfPasswordPrompts=0</code> 讓它不要停下來問密碼。測完把剛才放進 root 的公鑰移除：<code>sed -i '/lab-ops-key/d'</code> 只刪掉帶有我們那段註解的那一行。不能直接 <code>rm</code> 整個 <code>authorized_keys</code>，因為真機的 root 可能本來就有別人放的金鑰，整檔刪掉會讓他們進不來。真機上只移除自己加的那一行。</p>
+<pre data-run><code>sudo -u ops ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -p 2222 deploy@localhost whoami
+sudo -u ops ssh -o BatchMode=yes root@localhost whoami || true
+sudo -u ops ssh -o PubkeyAuthentication=no -o PreferredAuthentications=password -o NumberOfPasswordPrompts=0 deploy@localhost whoami || true
+sed -i '/lab-ops-key/d' /root/.ssh/authorized_keys</code></pre>
+        <p>成功的樣子：第一行印出 <code>deploy</code>；第二、三行都是 <code>Permission denied (publickey).</code>。</p>
+        <p>順帶一個常考的項目：想只讓特定帳號登入，在伺服器設定檔加一行 <code>AllowUsers deploy</code>（多個帳號用空白隔開），套用後其他帳號即使金鑰正確也會被拒絕。實測 <code>ops</code> 被拒，伺服器日誌寫 <code>User ops from ::1 not allowed because not listed in AllowUsers</code>。這是限制，不是新增權限，套用前一樣要確認自己的帳號在名單裡。</p>
+        <h3>4-10 用戶端別名</h3>
+        <p>最後在 base（這裡是 ops）寫 <code>~/.ssh/config</code>：<code>Host app</code> 是別名；<code>HostName</code> 是真正的主機（實考寫 node01）；<code>User</code> 是登入帳號；<code>Port</code> 是埠。檔案要 600 權限，擁有者是你。<code>ssh -G app</code> 會印出 ssh 實際會採用的設定，用它確認別名寫對了。</p>
+<pre data-run><code>cat &gt; /home/ops/.ssh/config &lt;&lt;'EOF'
+Host app
+    HostName localhost
+    User deploy
+    Port 2222
+EOF
+chown ops:ops /home/ops/.ssh/config
+chmod 600 /home/ops/.ssh/config
+sudo -u ops ssh -G app | grep -E '^(hostname|user|port) '
+sudo -u ops ssh -o BatchMode=yes app 'whoami; echo $SSH_CONNECTION'</code></pre>
+        <p>成功的樣子：<code>ssh -G</code> 印出 <code>hostname localhost</code>、<code>user deploy</code>、<code>port 2222</code>；最後一行印出 <code>deploy</code> 與一串連線資訊，最後一個數字是伺服器端的埠 2222。</p>
+
+        <h2 id="persist">5. 讓設定撐過重開機</h2>
+        <ul>
+          <li><strong>sshd 的設定</strong>：寫在 <code>/etc/ssh/sshd_config.d/10-lab.conf</code>，是檔案，重開機後還在，sshd 開機時會重讀。</li>
+          <li><strong>多開的埠</strong>：Ubuntu 24.04 的 <code>ssh.socket</code> 在開機時由那個小程式重新讀 <code>sshd_config</code> 的 <code>Port</code>，所以設定檔寫對，重開機後 22 與 2222 都會開。本篇的自動測試重開機後會用 <code>sshd -T</code>、<code>ss</code> 實際確認。</li>
+          <li><strong>金鑰</strong>：<code>authorized_keys</code> 與私鑰都是檔案，重開機後還在。</li>
+          <li><strong>用戶端別名</strong>：<code>~/.ssh/config</code> 是檔案，重開機後還在。</li>
+          <li>只用 <code>systemctl restart ssh.socket</code> 試出來的「新埠有開」是當下狀態，如果設定檔沒寫（只是用 <code>-o Port=</code> 之類臨時加），重開機就沒了。永遠要把設定寫進檔案。</li>
+          <li>如果這台機器有防火牆（例如 <code>ufw</code>），新埠還要放行。實測全新的 24.04 上 <code>ufw status</code> 是 <code>inactive</code>，沒有這個問題。</li>
+        </ul>
+
+        <h2 id="trouble">6. 常見錯誤</h2>
+        <p>下面的訊息都是在 Ubuntu 24.04 測試機上實際弄出來的。</p>
+        <div class="table-wrap"><table>
+          <thead><tr><th>現象</th><th>原因與處理</th></tr></thead>
+          <tbody>
+            <tr><td><code>Permission denied (publickey).</code></td><td>用戶端沒有一把鑰匙對得上。依序查：公鑰有沒有放進正確帳號的 <code>authorized_keys</code>；帳號打對沒（打錯不存在的帳號也是這個訊息）；<code>.ssh</code> 與 <code>authorized_keys</code> 的權限與擁有者；伺服器是不是禁止那個帳號登入（例如 <code>PermitRootLogin no</code>，即使金鑰對也被拒）。伺服器日誌 <code>journalctl -u ssh</code> 會寫真正的原因。</td></tr>
+            <tr><td>日誌出現 <code>Authentication refused: bad ownership or modes for directory …</code></td><td>家目錄裡的 <code>.ssh</code> 權限太寬或擁有者不對。改成 <code>chmod 700</code>、<code>chown 帳號:帳號</code>。</td></tr>
+            <tr><td><code>WARNING: UNPROTECTED PRIVATE KEY FILE!</code>，<code>Permissions 0644 … are too open.</code></td><td>私鑰權限太開，ssh 拒絕使用它（接著會因為沒有可用的金鑰而登入失敗）。<code>chmod 600 ~/.ssh/id_ed25519</code>。</td></tr>
+            <tr><td><code>Host key verification failed.</code></td><td>第一次連線需要回答「要不要信任這台主機」，但用了 <code>BatchMode</code> 或沒有終端機，所以無法回答。互動操作時打 <code>yes</code>；腳本裡加 <code>-o StrictHostKeyChecking=accept-new</code>。注意連新的埠也算新的主機記錄，要再信任一次。</td></tr>
+            <tr><td><code>WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!</code></td><td><code>known_hosts</code> 記的指紋和伺服器現在給的不一樣（例如重灌過）。確認沒有被冒充之後，<code>ssh-keygen -R 主機名稱</code> 移除舊記錄，再連一次。</td></tr>
+            <tr><td><code>ssh: connect to host … port 2223: Connection refused</code></td><td>那個埠沒有人在聽。用 <code>ss -ltn</code> 看 sshd 實際聽哪些埠；改了 <code>Port</code> 卻沒有 <code>daemon-reload</code> 加 <code>restart ssh.socket</code>，就是這樣（實測只 restart 時，<code>ss</code> 只有 22）。</td></tr>
+            <tr><td><code>sshd -t</code> 印出 <code>Bad configuration option: Prot</code> 之類</td><td>設定項目名稱拼錯。訊息會指出檔案與行號，例如 <code>/etc/ssh/sshd_config.d/11-bad.conf: line 1</code>。修好才可以套用。</td></tr>
+            <tr><td>設了 <code>PasswordAuthentication no</code>，密碼登入還是可以</td><td>有別的 <code>.conf</code> 排在前面，寫了 <code>yes</code>（第一個值贏）。用 <code>sshd -T | grep passwordauthentication</code> 看實際值，再看 <code>ls /etc/ssh/sshd_config.d/</code> 有哪些檔案。</td></tr>
+            <tr><td>改了設定檔，行為沒變</td><td>沒有重新載入：沒改埠時用 <code>systemctl reload ssh</code>，改了埠要 <code>daemon-reload</code> 加 <code>restart ssh.socket</code>。</td></tr>
+            <tr><td>設完後自己連不進去</td><td>多半是把自己鎖在外面：沒保留 22 埠、關了密碼登入但金鑰沒放好、設定檔寫錯就重啟。預防方法是步驟 4 開頭那條保命原則：另開連線測試，成功前不要關舊連線，套用前先 <code>sshd -t</code>。</td></tr>
+          </tbody>
+        </table></div>
+
+        <h2 id="docs">7. 考場上查哪裡</h2>
+        <ul>
+          <li><code>man sshd_config</code>：伺服器每個設定項目的說明與預設值（<code>Port</code>、<code>PermitRootLogin</code>、<code>PasswordAuthentication</code> 都在這裡）。</li>
+          <li><code>man ssh_config</code>：用戶端 <code>~/.ssh/config</code> 的項目（<code>Host</code>、<code>HostName</code>、<code>User</code>、<code>Port</code>、<code>IdentityFile</code>）。</li>
+          <li><code>man ssh-keygen</code>、<code>man ssh-copy-id</code>、<code>man ssh</code>、<code>man sshd</code>。</li>
+          <li><code>sshd -T</code>：不用查文件，直接看實際生效的值。<code>ssh -G 主機</code>：用戶端實際會用的值。</li>
+          <li><code>/etc/ssh/sshd_config</code> 檔案本身：裡面有註解掉的預設值與說明，可以直接當範本。</li>
+        </ul>
+        <h3>延伸閱讀（考試時不能用，平常學習用）</h3>
+        <ul>
+          <li><a href="https://documentation.ubuntu.com/server/how-to/security/openssh-server/" target="_blank" rel="noopener">Ubuntu Server 文件：OpenSSH 伺服器</a></li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man5/sshd_config.5.html" target="_blank" rel="noopener">Ubuntu man page：sshd_config</a></li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man5/ssh_config.5.html" target="_blank" rel="noopener">Ubuntu man page：ssh_config</a></li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man1/ssh-keygen.1.html" target="_blank" rel="noopener">Ubuntu man page：ssh-keygen</a></li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man1/ssh-copy-id.1.html" target="_blank" rel="noopener">Ubuntu man page：ssh-copy-id</a></li>
+        </ul>
+
+        <h2 id="rhel">8. RHEL 系差異</h2>
+        <div class="box box--rhel"><span class="box__label">RHEL／Rocky／Alma 9 跟 Ubuntu 不一樣的地方</span>
+          <ul>
+            <li><code>ssh</code>、<code>ssh-keygen</code>、<code>ssh-copy-id</code>、<code>~/.ssh/config</code>、<code>authorized_keys</code> 的用法與權限規則相同（OpenSSH 的共通行為）。</li>
+            <li>服務名稱是 <code>sshd</code>，不是 <code>ssh</code>；改完設定用 <code>systemctl restart sshd</code>，沒有 Ubuntu 24.04 的 <code>ssh.socket</code> 這一步。Fedora 45 實測：<code>sshd.service</code> 是開機啟動，另外有一個 <code>sshd.socket</code> 但預設停用，所以照上面重啟 <code>sshd</code> 即可。</li>
+            <li>改連接埠除了 <code>Port</code>，還有兩個 Ubuntu 沒有的步驟：SELinux 要登記新埠（<code>semanage port -a -t ssh_port_t -p tcp 2222</code>），firewalld 要放行（<code>firewall-cmd --permanent --add-port=2222/tcp</code> 再 <code>firewall-cmd --reload</code>）。Fedora 45 實測：設定 <code>Port 22</code> 與 <code>Port 2222</code> 後重啟，<code>systemctl</code> 照樣顯示 active，但只聽 22 埠，記錄裡有 <code>error: Bind to port 2222 on :: failed: Permission denied.</code>，很容易沒發現；登記 <code>ssh_port_t</code> 再重啟，<code>ss -ltnp</code> 才看到 2222。firewalld 那兩行指令照做後 <code>--list-ports</code> 顯示 <code>2222/tcp</code>。</li>
+            <li><code>sshd_config.d/*.conf</code> 同樣是第一個值贏，但預設檔案不同，以 <code>sshd -T</code> 看實際值。Fedora 45 實測：預設有 <code>40-redhat-crypto-policies.conf</code>、<code>50-redhat.conf</code>，雲端映像另有 <code>50-cloud-init.conf</code>；放一個寫 <code>PasswordAuthentication yes</code> 的 <code>01-</code> 檔和一個寫 <code>no</code> 的 <code>99-</code> 檔，<code>sshd -T</code> 顯示 <code>yes</code>，刪掉 <code>01-</code> 檔才變成 <code>no</code>。</li>
+          </ul>
+        </div>
+
+        <h2 id="quiz">9. 自我檢查</h2>
+        <div class="quiz">
+          <details><summary>公鑰已經放進 node01 的 <code>authorized_keys</code>，登入還是 <code>Permission denied (publickey)</code>，先看哪裡？</summary><p>先看伺服器日誌：<code>journalctl -u ssh -n 20 --no-pager</code>。最常見的原因是家目錄的 <code>.ssh</code> 或 <code>authorized_keys</code> 權限太寬、擁有者不對（資料夾要 700、檔案要 600、擁有者是那個帳號），日誌會寫 <code>bad ownership or modes</code>。</p></details>
+          <details><summary>在 sshd 設定加了 <code>Port 2222</code> 並 <code>systemctl restart ssh</code>，<code>ss</code> 卻只看到 22，怎麼辦？</summary><p>Ubuntu 24.04 由 <code>ssh.socket</code> 管監聽的埠。要 <code>systemctl daemon-reload</code> 讓 systemd 重新讀 <code>Port</code>，再 <code>systemctl restart ssh.socket</code>。另外記得設定裡要同時寫 <code>Port 22</code>，題目說 22 要保留。</p></details>
+          <details><summary>在 <code>sshd_config</code> 寫了 <code>PasswordAuthentication no</code>，<code>sshd -T</code> 卻顯示 <code>yes</code>，為什麼？</summary><p><code>Include /etc/ssh/sshd_config.d/*.conf</code> 在主檔最上面，那個資料夾裡排在前面的 <code>.conf</code>（例如 <code>50-cloud-init.conf</code>）已經寫了 <code>yes</code>，而 sshd 同一個項目只採用第一個讀到的值。去那些檔案改掉，或自己建一個檔名更前面的檔（例如 <code>10-lab.conf</code>），再用 <code>sshd -T</code> 確認。</p></details>
+        </div>
+
+        <h2 id="practice">10. 去練習</h2>
+        <p>下面的題目是兩台 Ubuntu：<code>base</code> 是你操作的起點機，<code>node01</code> 是要設定的伺服器。要設定的內容就是本篇的四件事，驗收時會重開機確認 node01 的 sshd 設定與連接埠都還在。</p>
+
+        <div class="related" id="related"></div>
+        <div class="note__next" id="note-next"></div>
+      </article>
+    </div>
+  </main>
+
+  <footer class="footer">
+    <div class="footer__inner">
+      本筆記依 OpenSSH 9.6p1（Ubuntu 24.04）的 man page 與實機操作撰寫，2026-12-10 在 Ubuntu 24.04 測試機執行過全部標示的指令並重開機確認。實考是兩台主機，本篇在一台機器上用不同使用者與 localhost 示範。 本站為個人練習用途，與 Linux Foundation、Canonical、Red Hat 無關。
+    </div>
+  </footer>
+</body>
+</html>

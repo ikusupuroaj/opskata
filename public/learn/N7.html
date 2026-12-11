@@ -1,0 +1,351 @@
+<!doctype html>
+<!-- 學習筆記 N7：bridge 與 bonding。指令區塊標 data-run 的會由 scripts/run-note.js 抽出來在 Ubuntu 24.04 測試機上實際執行。 -->
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>N7 bridge 與 bonding｜基礎學習｜opskata 維運修煉場</title>
+  <link rel="icon" href="../assets/img/terminal-window.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../assets/css/style.css">
+  <script src="../assets/js/theme.js"></script>
+  <script src="../assets/js/lfcs.js" defer></script>
+  <script src="../assets/js/progress.js" defer></script>
+  <script src="../assets/js/note.js" defer></script>
+</head>
+<body>
+  <header class="nav">
+    <div class="nav__inner">
+      <a class="nav__brand" href="../"><span class="nav__dot" aria-hidden="true"></span>opskata 維運修煉場</a>
+      <span class="pill">預覽版</span>
+      <nav class="nav__menu" aria-label="主選單">
+        <a class="nav__link" href="./" aria-current="page">基礎學習</a>
+        <a class="nav__link" href="../practice.html">題目練習</a>
+        <a class="nav__link" href="../exam.html">模擬考</a>
+      </nav>
+      <span class="nav__spacer"></span>
+    </div>
+  </header>
+
+  <main class="page">
+    <div class="note-layout">
+      <nav class="note-toc" id="note-toc" aria-label="本頁目錄"></nav>
+      <article class="note" data-comp="N7">
+        <p class="note__crumb"><a href="./">基礎學習</a> › 網路</p>
+        <h1 class="note__title">bonding 與 bridge：把網卡併成一張，或接成虛擬交換器</h1>
+        <p class="note__en">N7 · Configure bridge and bonding devices</p>
+        <div class="note__meta"><span class="pill">網路・權重 25%</span><span class="pill">Ubuntu 24.04 實測</span><span class="pill">約 40 分鐘</span></div>
+
+        <h2 id="exam">1. 這項能力考什麼</h2>
+        <p>伺服器通常不會只靠一條網路線：萬一那條線、那張網卡或那個交換器孔位壞了，服務就斷了。解法之一是 bonding（網卡綁定）：把兩張以上的實體網卡組成一張「邏輯網卡」，給它一個位址，其中一張壞了，另一張自動接手。另一個常見需求是 bridge（橋接）：把幾個網路介面接成同一個區網，像一台虛擬的交換器，常用在要讓虛擬機或容器和主機在同一段網路上的情況。這項能力就是設定這兩種「虛擬網卡」。</p>
+        <p>典型題目（一台主機）：</p>
+        <ul>
+          <li>「node01 多接了兩張網卡 <code>ens4</code>、<code>ens5</code>，請組成主備援（<code>active-backup</code>）的 <code>bond0</code>，給固定位址 <code>192.168.100.10/24</code>。重開機後設定要還在。<code>eth0</code> 是連線用的網卡，不要動它。」</li>
+          <li>類似題型也可能要你建 bridge：「建立 <code>br0</code>，把某張網卡加進去，位址設在 <code>br0</code> 上」。</li>
+        </ul>
+        <p>看到下列字眼就是這一項：</p>
+        <ul>
+          <li><code>bond</code>、<code>bonding</code>、<code>active-backup</code>、<code>802.3ad</code>、<code>LACP</code>、<code>failover</code>、<code>teaming</code></li>
+          <li><code>bridge</code>、<code>br0</code>、<code>STP</code>、<code>interfaces</code>、<code>netplan</code></li>
+          <li><code>/proc/net/bonding/bond0</code>、<code>persist across reboots</code></li>
+        </ul>
+        <p>這些字眼的白話意思如下：</p>
+        <ul>
+          <li><code>active-backup</code>（主備援）：同一時間只有一張網卡在工作，其他待命；工作的壞了，待命的接手。最簡單、不需要交換器配合。</li>
+          <li><code>802.3ad</code>／<code>LACP</code>：另一種模式，多張網卡同時工作、加總頻寬，但交換器那一端也要設定才行。</li>
+          <li><code>failover</code>（故障切換）：壞了自動換到備用的。</li>
+          <li><code>STP</code>（Spanning Tree Protocol）：bridge 用來避免「網路線接成圈」造成封包無限繞圈的機制。</li>
+          <li>成員（member／port）：被綁進 bond 或接進 bridge 的那些網卡。</li>
+        </ul>
+        <p>本站的驗收會看四件事：<code>bond0</code> 模式是 <code>active-backup</code>、<code>ens4</code> 與 <code>ens5</code> 都是成員、位址設在 <code>bond0</code> 上、重開機後仍然成立。</p>
+        <p><strong>本篇的示範方式</strong>：測試機沒有真的多張網卡，所以 <code>ens4</code>、<code>ens5</code> 是用系統工具建出來的假網卡（dummy，只存在於軟體裡、永遠不會斷線），重開機後還在。指令和實考一樣。要特別注意：假網卡不會真的斷線，下面測試備援時，是用 <code>ip link set 網卡 down</code>（把網卡關掉）來模擬。</p>
+        <div class="box box--tip"><span class="box__label">真機注意：別把你正在連線用的網卡綁進去</span><p>本篇用的 <code>ens4</code>、<code>ens5</code> 是額外的網卡，連線用的 <code>eth0</code> 全程不碰，所以不會斷線。如果在真機上把<strong>你目前連線用的那張網卡</strong>加進 bond 或 bridge，位址一定要搬到 <code>bond0</code>／<code>br0</code> 上，成員網卡本身不能再留位址或 DHCP（自動取得位址）。套用的當下原本的連線就會斷。實測把連線用的 <code>eth0</code> 接進 <code>br0</code>（<code>eth0</code> 設 <code>dhcp4: false</code>、<code>br0</code> 設 <code>dhcp4: true</code>），套用後原本的連線立刻斷了，而且 <code>br0</code> 用的是自己的實體位址（MAC），DHCP 發給它一個不同的 IP（測試機從 10.97.0.12 變成 10.97.0.174）；<code>eth0</code> 沒有改成 <code>dhcp4: false</code>、還留著 DHCP 時也一樣斷。所以遠端操作時，<code>netplan apply</code> 前先用 <code>netplan try</code>（120 秒內沒按 Enter 就自動還原，說明見 <a href="N1.html#commands">N1</a>），或把 <code>br0</code> 設成固定位址（原本那個 IP），或準備好能從主控台（console，不經網路的登入畫面）進去。</p></div>
+
+        <h2 id="concept">2. 觀念</h2>
+        <h3>bonding：把多張網卡併成一張</h3>
+        <figure class="fig">
+          <div class="fig__wrap">
+<svg viewBox="0 0 736 330" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="n7-bond-title n7-bond-desc">
+<title id="n7-bond-title">bonding 的 active-backup 模式</title>
+<desc id="n7-bond-desc">應用程式連到 bond0 的位址；bond0 把 ens4 與 ens5 併成一張邏輯網卡，同一時間只有 ens4 在工作，ens5 待命，ens4 斷線時 ens5 才接手，兩張都接到同一個交換器。</desc>
+<defs><marker id="n7-bond-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head" points="0 0, 8 3, 0 6"/></marker></defs>
+<line class="dg-line" x1="152" y1="160" x2="200" y2="160" marker-end="url(#n7-bond-arrow)"/>
+<path class="dg-line dg-line--accent" d="M276 132 L276 76 Q276 68 284 68 L400 68" marker-end="url(#n7-bond-arrow)"/>
+<path class="dg-line" d="M276 188 L276 244 Q276 252 284 252 L400 252" stroke-dasharray="5 4" marker-end="url(#n7-bond-arrow)"/>
+<line class="dg-line" x1="552" y1="68" x2="600" y2="68" marker-end="url(#n7-bond-arrow)"/>
+<line class="dg-line" x1="552" y1="252" x2="600" y2="252" stroke-dasharray="5 4" marker-end="url(#n7-bond-arrow)"/>
+<rect class="dg-mask" x="0" y="132" width="152" height="56" rx="6"/><rect class="dg-box" x="0" y="132" width="152" height="56" rx="6"/>
+<text class="dg-name" x="76" y="154" text-anchor="middle">應用程式</text><text class="dg-sub" x="76" y="172" text-anchor="middle">連到 192.168.100.10</text>
+<rect class="dg-mask" x="200" y="132" width="152" height="56" rx="6"/><rect class="dg-focal" x="200" y="132" width="152" height="56" rx="6"/>
+<text class="dg-name" x="276" y="154" text-anchor="middle">bond0</text><text class="dg-sub" x="276" y="172" text-anchor="middle">active-backup</text>
+<rect class="dg-mask" x="400" y="40" width="152" height="56" rx="6"/><rect class="dg-box" x="400" y="40" width="152" height="56" rx="6"/>
+<text class="dg-name" x="476" y="62" text-anchor="middle">ens4（工作中）</text><text class="dg-sub" x="476" y="80" text-anchor="middle">主要網卡</text>
+<rect class="dg-mask" x="400" y="224" width="152" height="56" rx="6"/><rect class="dg-opt" x="400" y="224" width="152" height="56" rx="6"/>
+<text class="dg-name" x="476" y="246" text-anchor="middle">ens5（待命）</text><text class="dg-sub" x="476" y="264" text-anchor="middle">ens4 斷了才接手</text>
+<rect class="dg-mask" x="600" y="40" width="136" height="240" rx="6"/><rect class="dg-store" x="600" y="40" width="136" height="240" rx="6"/>
+<text class="dg-name" x="668" y="154" text-anchor="middle">交換器</text><text class="dg-sub" x="668" y="172" text-anchor="middle">或對端網路</text>
+<text class="dg-note" x="0" y="312" text-anchor="start">對外只有一個位址；哪張網卡在工作，應用程式不用管。</text>
+</svg>
+          </div>
+          <figcaption>圖 1　active-backup 是主備援：平常只有一張網卡（ens4）在傳資料，另一張（ens5，虛線）待命。工作中的那張斷線，待命的立刻接手，位址不變。</figcaption>
+        </figure>
+        <p>Linux 核心的 bonding 驅動提供好幾種模式。netplan 的 <code>mode:</code> 用的是名字，常見的有：</p>
+        <div class="table-wrap"><table>
+          <thead><tr><th>模式名稱</th><th>做什麼</th><th>需要交換器配合嗎</th></tr></thead>
+          <tbody>
+            <tr><td><code>active-backup</code></td><td>一張工作、其他待命，工作的壞了才換</td><td>不用</td></tr>
+            <tr><td><code>balance-rr</code></td><td>輪流用每張網卡送封包（round-robin，輪詢）</td><td>通常要</td></tr>
+            <tr><td><code>802.3ad</code></td><td>LACP 鏈路聚合，多張同時工作、加總頻寬</td><td>要，交換器那端也要設</td></tr>
+            <tr><td><code>balance-xor</code>、<code>broadcast</code>、<code>balance-tlb</code>、<code>balance-alb</code></td><td>其他分流方式</td><td>各不相同</td></tr>
+          </tbody>
+        </table></div>
+        <p>題目最常考 <code>active-backup</code>，因為它不依賴交換器。</p>
+        <p>有三個重要的行為（都是實測）：</p>
+        <ul>
+          <li><strong>預設不會偵測網卡有沒有斷線</strong>。netplan 的 <code>mii-monitor-interval</code> 沒設時，<code>/proc/net/bonding/bond0</code> 顯示 <code>MII Polling Interval (ms): 0</code>：從不檢查。這時把工作中的網卡 down 掉，<code>Currently Active Slave</code> 還是原來那張，<strong>備援不會發生</strong>。所以考題只要求「模式」和「位址」時，只寫 <code>mode</code> 就能過關，但真的要備援，要加 <code>mii-monitor-interval: 100</code>（每 100 毫秒檢查一次）。</li>
+          <li><strong>改了 bond 的參數，已經存在的 bond0 不會更新</strong>。<code>netplan apply</code> 不會重建已存在的 bond0，要刪掉重建（<code>ip link delete bond0</code> 再 <code>netplan apply</code>）或重開機。</li>
+          <li><strong>刪掉 netplan 設定再 apply，bond0 也不會消失</strong>，它還在記憶體裡，要手動 <code>ip link delete bond0</code>（實測版本：netplan.io 1.1.2-8ubuntu1~24.04.3，Ubuntu 24.04；其他版本不保證一樣）。</li>
+        </ul>
+        <h3>bridge：虛擬交換器</h3>
+        <p>bridge 把幾個介面（網卡、虛擬網卡）接成同一個區網：從任何一個成員進來的封包，會被轉到其他成員。常見用法是：實體網卡接進 <code>br0</code>，位址設在 <code>br0</code> 上，虛擬機的網卡也接進 <code>br0</code>，這樣虛擬機就像直接接在實體網路上。要記得：<strong>位址要設在 bridge 上，不是成員上</strong>（bond 也一樣：位址設在 <code>bond0</code> 上）。</p>
+        <p>實測 24.04 預設有 <code>bridge</code> 指令（<code>/usr/sbin/bridge</code>，用 <code>bridge link</code> 看成員），但沒有舊的 <code>brctl</code>（bridge-utils 套件，沒裝）。</p>
+        <p>netplan 的寫法很類似：<code>bonds:</code> 底下列 <code>interfaces:</code> 成員，<code>bridges:</code> 底下也是。成員網卡本身要在 <code>ethernets:</code> 底下列出來、不設位址。netplan 基本寫法（YAML、權限 600、<code>generate</code> 與 <code>apply</code>）見 <a href="N1.html">N1</a>。</p>
+        <figure class="fig">
+          <div class="fig__wrap">
+<svg viewBox="0 0 736 426" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="n7-steps-title n7-steps-desc">
+<title id="n7-steps-title">設定 bond0 的步驟與最容易漏的兩步</title>
+<desc id="n7-steps-desc">先寫 netplan 檔並套用，看 /proc/net/bonding/bond0 確認；接著把網卡 down 掉測備援，預設其實不會動；於是加上 mii-monitor-interval，並刪掉 bond0 重建，改過的參數才會生效；最後再測一次備援。</desc>
+<defs><marker id="n7-steps-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head" points="0 0, 8 3, 0 6"/></marker></defs>
+<line class="dg-line" x1="208" y1="52" x2="264" y2="52" marker-end="url(#n7-steps-arrow)"/>
+<line class="dg-line" x1="472" y1="52" x2="528" y2="52" marker-end="url(#n7-steps-arrow)"/>
+<line class="dg-line" x1="632" y1="80" x2="632" y2="150" marker-end="url(#n7-steps-arrow)"/>
+<line class="dg-line" x1="528" y1="178" x2="472" y2="178" marker-end="url(#n7-steps-arrow)"/>
+<line class="dg-line" x1="264" y1="178" x2="208" y2="178" marker-end="url(#n7-steps-arrow)"/>
+<line class="dg-line" x1="104" y1="206" x2="104" y2="276" marker-end="url(#n7-steps-arrow)"/>
+<rect class="dg-mask" x="0" y="24" width="208" height="56" rx="6"/><rect class="dg-box" x="0" y="24" width="208" height="56" rx="6"/>
+<text class="dg-name" x="104" y="46" text-anchor="middle">1 寫 netplan 檔</text><text class="dg-sub" x="104" y="64" text-anchor="middle">bonds、ethernets</text>
+<rect class="dg-mask" x="264" y="24" width="208" height="56" rx="6"/><rect class="dg-box" x="264" y="24" width="208" height="56" rx="6"/>
+<text class="dg-name" x="368" y="46" text-anchor="middle">2 套用</text><text class="dg-sub" x="368" y="64" text-anchor="middle">netplan generate、apply</text>
+<rect class="dg-mask" x="528" y="24" width="208" height="56" rx="6"/><rect class="dg-box" x="528" y="24" width="208" height="56" rx="6"/>
+<text class="dg-name" x="632" y="46" text-anchor="middle">3 看狀態</text><text class="dg-sub" x="632" y="64" text-anchor="middle">/proc/net/bonding/bond0</text>
+<rect class="dg-mask" x="528" y="150" width="208" height="56" rx="6"/><rect class="dg-box" x="528" y="150" width="208" height="56" rx="6"/>
+<text class="dg-name" x="632" y="172" text-anchor="middle">4 測備援（預設不會動）</text><text class="dg-sub" x="632" y="190" text-anchor="middle">ip link set ens4 down</text>
+<rect class="dg-mask" x="264" y="150" width="208" height="56" rx="6"/><rect class="dg-focal" x="264" y="150" width="208" height="56" rx="6"/>
+<text class="dg-name" x="368" y="172" text-anchor="middle">5 加上連線監測</text><text class="dg-sub" x="368" y="190" text-anchor="middle">mii-monitor-interval</text>
+<rect class="dg-mask" x="0" y="150" width="208" height="56" rx="6"/><rect class="dg-focal" x="0" y="150" width="208" height="56" rx="6"/>
+<text class="dg-name" x="104" y="172" text-anchor="middle">6 重建 bond0</text><text class="dg-sub" x="104" y="190" text-anchor="middle">ip link delete、apply</text>
+<rect class="dg-mask" x="0" y="276" width="208" height="56" rx="6"/><rect class="dg-box" x="0" y="276" width="208" height="56" rx="6"/>
+<text class="dg-name" x="104" y="298" text-anchor="middle">7 再測備援</text><text class="dg-sub" x="104" y="316" text-anchor="middle">ip link set ens4 down</text>
+<text class="dg-note" x="0" y="372" text-anchor="start">只改 netplan 檔再 apply，已經存在的 bond0 不會套用新參數：第 6 步不能省。</text>
+</svg>
+          </div>
+          <figcaption>圖 2　綠色兩步最常出錯：寫設定時漏了 mii-monitor-interval，或改了參數卻沒有重建 bond0，備援就不會動。</figcaption>
+        </figure>
+
+        <h2 id="commands">3. 常用指令與設定檔</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th>要做的事</th><th>指令</th></tr></thead>
+          <tbody>
+            <tr><td>看 bond 的詳細狀態</td><td><code>cat /proc/net/bonding/bond0</code>：<code>Bonding Mode</code>（模式）、<code>Currently Active Slave</code>（目前工作中的）、<code>MII Polling Interval</code>（檢查間隔）、每個 <code>Slave Interface</code>（成員）與它的 <code>MII Status</code>、<code>Link Failure Count</code>（斷線次數）</td></tr>
+            <tr><td>看 bond 的設定值</td><td><code>ip -d link show bond0</code>（<code>-d</code> 顯示細節，有 <code>bond mode … miimon …</code>）</td></tr>
+            <tr><td>看網卡與位址</td><td><code>ip -br link</code>、<code>ip -br addr</code></td></tr>
+            <tr><td>看 bridge 的成員</td><td><code>bridge link</code>（<code>master br0</code> 表示這個介面是 br0 的成員）、<code>ip -d link show br0</code>（<code>stp_state</code>）</td></tr>
+            <tr><td>模擬網卡斷線／恢復</td><td><code>ip link set ens4 down</code>、<code>ip link set ens4 up</code></td></tr>
+            <tr><td>刪掉虛擬網卡（重建用）</td><td><code>ip link delete bond0</code>、<code>ip link delete br0</code></td></tr>
+            <tr><td>設定與套用</td><td><code>/etc/netplan/*.yaml</code>；<code>netplan generate</code>（檢查）、<code>netplan apply</code>（套用）、<code>netplan status --all</code>（看狀態）</td></tr>
+          </tbody>
+        </table></div>
+        <p>netplan 裡 bond 與 bridge 的主要欄位：</p>
+        <ul>
+          <li><code>bonds: bond0: interfaces: [ens4, ens5]</code>：成員。<code>parameters:</code> 底下 <code>mode:</code>（模式）、<code>mii-monitor-interval:</code>（毫秒）、<code>primary:</code>（偏好的主網卡，它恢復後會搶回主角）。</li>
+          <li><code>bridges: br0: interfaces: [成員…]</code>；<code>parameters:</code> 底下 <code>stp: true</code>／<code>false</code>。</li>
+          <li><code>addresses:</code> 寫在 bond0 或 br0 底下，不是成員底下。</li>
+          <li><code>dummy-devices:</code>：netplan 也能建假網卡（本篇 bridge 示範用它建兩個成員）。</li>
+        </ul>
+        <p>考場可以直接看範例：實測 24.04 的 <code>/usr/share/doc/netplan/examples/</code> 有 <code>bonding.yaml</code>、<code>bonding_router.yaml</code>、<code>bridge.yaml</code>、<code>bridge_vlan.yaml</code>。</p>
+
+        <h2 id="steps">4. 實作步驟</h2>
+        <p>全部以 root 執行，先打 <code>sudo -i</code> 切換成 root。<code>eth0</code> 是連線用的網卡，全程不碰它。</p>
+        <h3>4-1 先看現況</h3>
+        <p>四行依序是：網卡列表、netplan 設定資料夾、官方附的 bond 與 bridge 範例檔、<code>man 5 netplan</code> 裡有沒有 <code>802.3ad</code> 這個模式名稱（印出出現次數）。只是查看。</p>
+<pre data-run><code>ip -br link
+ls /etc/netplan/
+ls /usr/share/doc/netplan/examples/ | grep -E 'bond|bridge'
+MANWIDTH=200 man 5 netplan | col -b | grep -c '802.3ad'</code></pre>
+        <p>成功的樣子：看得到 <code>eth0</code>、<code>ens4</code>、<code>ens5</code>（假網卡的狀態是 <code>DOWN</code>，還沒被設定）；<code>/etc/netplan/</code> 只有 eth0 那份；範例檔有 <code>bonding.yaml</code> 等四個；最後一行印出一個大於 0 的數字。</p>
+        <h3>4-2 建立 bond0（題目的標準做法）</h3>
+        <p>寫 <code>/etc/netplan/60-bond0.yaml</code>：<code>ethernets:</code> 底下列出成員網卡（<code>dhcp4: false</code> 表示不用自動取得位址，成員本身不設位址）；<code>bonds:</code> 底下建 <code>bond0</code>，指定成員、位址與模式。<code>chmod 600</code> 讓只有 root 讀得到設定檔：權限太寬時，netplan 每次都會印 <code>Permissions … are too open</code> 的警告，實測 24.04（netplan 1.1.2）只警告、照樣套用，不會拒絕，但還是要設成 600（說明見 <a href="N1.html#trouble">N1</a>）。<code>netplan generate</code> 檢查，<code>netplan apply</code> 套用，<code>sleep 3</code> 是等它建好，最後看位址與 bond 的狀態。</p>
+<pre data-run><code>cat &gt; /etc/netplan/60-bond0.yaml &lt;&lt;'EOF'
+network:
+  version: 2
+  ethernets:
+    ens4:
+      dhcp4: false
+    ens5:
+      dhcp4: false
+  bonds:
+    bond0:
+      interfaces: [ens4, ens5]
+      addresses: [192.168.100.10/24]
+      parameters:
+        mode: active-backup
+EOF
+chmod 600 /etc/netplan/60-bond0.yaml
+netplan generate
+netplan apply
+sleep 3
+ip -br addr
+cat /proc/net/bonding/bond0</code></pre>
+        <p>成功的樣子：<code>ip -br addr</code> 裡 <code>bond0</code> 是 <code>UP</code> 並有 <code>192.168.100.10/24</code>，<code>ens4</code>、<code>ens5</code> 沒有 IPv4 位址；<code>/proc/net/bonding/bond0</code> 顯示 <code>Bonding Mode: fault-tolerance (active-backup)</code>（fault-tolerance 就是「容錯」，是 active-backup 在這個檔案裡的寫法）、<code>Currently Active Slave</code> 是 <code>ens4</code> 或 <code>ens5</code>（沒有設 <code>primary</code> 時，哪張先接上就是哪張，實測兩種都出現過）、兩個 <code>Slave Interface</code>（ens4、ens5），<code>MII Polling Interval (ms): 0</code>。到這裡，題目的四件事都達成了。</p>
+        <h3>4-3 測試備援：預設其實不會動</h3>
+        <p>先找出現在工作中的是哪一張（存進變數 <code>A</code>），把它關掉（模擬斷線），看 <code>Currently Active Slave</code> 有沒有換成另一張，再把它開回來：</p>
+<pre data-run><code>A=$(awk '/^Currently Active Slave/ {print $4}' /proc/net/bonding/bond0)
+echo "目前工作中的是 $A"
+ip link set "$A" down
+sleep 1
+grep -E 'Currently Active|MII Polling' /proc/net/bonding/bond0
+ip link set "$A" up</code></pre>
+        <p>成功找到問題的樣子：<code>Currently Active Slave</code> 仍然是剛才關掉的那一張，沒有換成另一張。原因就是上一步看到的 <code>MII Polling Interval (ms): 0</code>：bond 從不檢查成員的連線狀態，所以不知道它斷了。</p>
+        <h3>4-4 加上連線監測，並重建 bond0</h3>
+        <p>在 <code>parameters:</code> 底下加 <code>mii-monitor-interval: 100</code>（每 100 毫秒檢查成員連線）與 <code>primary: ens4</code>（偏好 ens4，它恢復後要搶回主角）。改完檔案，<strong>光 <code>netplan apply</code> 不夠</strong>，要先 <code>ip link delete bond0</code> 把舊的刪掉，再 <code>netplan apply</code> 重新建一個。因為 <code>eth0</code> 是另一張網卡，刪掉 bond0 不會讓你斷線。真機上如果 <code>bond0</code>（或 <code>br0</code>）本身就是你 SSH 連進來用的那張，<code>ip link delete</code> 會直接把連線切掉，遠端不要這樣做（見第 1 段的提醒）。</p>
+<pre data-run><code>cat &gt; /etc/netplan/60-bond0.yaml &lt;&lt;'EOF'
+network:
+  version: 2
+  ethernets:
+    ens4:
+      dhcp4: false
+    ens5:
+      dhcp4: false
+  bonds:
+    bond0:
+      interfaces: [ens4, ens5]
+      addresses: [192.168.100.10/24]
+      parameters:
+        mode: active-backup
+        mii-monitor-interval: 100
+        primary: ens4
+EOF
+netplan generate
+ip link delete bond0
+netplan apply
+sleep 3
+grep -E 'Primary Slave|Currently Active|MII Polling' /proc/net/bonding/bond0
+ip -br addr show bond0</code></pre>
+        <p>成功的樣子：<code>Primary Slave: ens4 (primary_reselect always)</code>（<code>always</code> 的意思是主網卡一恢復就搶回）、<code>Currently Active Slave: ens4</code>、<code>MII Polling Interval (ms): 100</code>；<code>bond0</code> 的位址回來了。</p>
+        <h3>4-5 再測一次備援</h3>
+        <p>這次關掉 <code>ens4</code> 後，應該換成 <code>ens5</code> 工作，而且位址不變、還 ping 得通自己；ens4 的 <code>Link Failure Count</code> 變成 1。再把 <code>ens4</code> 開回來，因為設了 <code>primary</code>，它會搶回主角。</p>
+<pre data-run><code>ip link set ens4 down
+sleep 1
+grep -E 'Currently Active|Link Failure|MII Status|Slave Interface' /proc/net/bonding/bond0
+ip -br addr show bond0
+ping -c 1 -W 1 192.168.100.10
+ip link set ens4 up
+sleep 2
+grep -E 'Currently Active' /proc/net/bonding/bond0</code></pre>
+        <p>成功的樣子：第一個 <code>grep</code> 顯示 <code>Currently Active Slave: ens5</code>，ens4 那一段是 <code>MII Status: down</code>、<code>Link Failure Count: 1</code>；<code>bond0</code> 仍有位址，<code>ping</code> 通；最後一行 <code>Currently Active Slave: ens4</code>（搶回來了）。</p>
+        <h3>4-6 建 bridge</h3>
+        <p><strong>真機提醒：</strong>成員如果是你目前連線用的網卡，位址要搬到 <code>br0</code>、成員本身不留位址或 DHCP，套用當下會斷線，DHCP 還可能換 IP；遠端操作先用 <code>netplan try</code>（見第 1 段的框）。下面用的是 <code>dm0</code>、<code>dm1</code> 兩個假網卡，不會影響連線。</p>
+        <p>bridge 的寫法和 bond 很像。為了不動用到已經被 bond 佔用的 <code>ens4</code>、<code>ens5</code>，這裡用 netplan 的 <code>dummy-devices</code> 建兩個假網卡 <code>dm0</code>、<code>dm1</code> 當 bridge 的成員。<code>stp: false</code> 先關掉 STP。套用後看：兩個成員是不是接進 <code>br0</code>（<code>master br0</code>）、<code>br0</code> 的位址、STP 狀態（<code>stp_state 0</code> 是關）。</p>
+<pre data-run><code>cat &gt; /etc/netplan/61-br0.yaml &lt;&lt;'EOF'
+network:
+  version: 2
+  dummy-devices:
+    dm0: {}
+    dm1: {}
+  bridges:
+    br0:
+      interfaces: [dm0, dm1]
+      addresses: [192.168.200.1/24]
+      parameters:
+        stp: false
+EOF
+chmod 600 /etc/netplan/61-br0.yaml
+netplan generate
+netplan apply
+sleep 2
+bridge link
+ip -br addr show br0
+ip -d link show br0 | grep -o 'stp_state [0-9]'</code></pre>
+        <p>成功的樣子：<code>bridge link</code> 有兩行，各寫 <code>master br0 state forwarding</code>；<code>br0</code> 是 <code>UP</code> 並有 <code>192.168.200.1/24</code>；最後印出 <code>stp_state 0</code>。</p>
+        <p>改 bridge 的參數也有同樣的陷阱：把 <code>stp: false</code> 改成 <code>true</code>，光 <code>netplan apply</code> 不會讓已經存在的 <code>br0</code> 改變，要刪掉重建：</p>
+<pre data-run><code>sed -i 's/stp: false/stp: true/' /etc/netplan/61-br0.yaml
+netplan apply
+sleep 1
+cat /sys/class/net/br0/bridge/stp_state
+ip link delete br0
+netplan apply
+sleep 2
+cat /sys/class/net/br0/bridge/stp_state
+bridge link</code></pre>
+        <p>成功的樣子：第一次印出 <code>0</code>（沒生效），重建之後印出 <code>1</code>，而且 <code>bridge link</code> 的兩個成員自動接回 <code>br0</code>。</p>
+
+        <h2 id="persist">5. 讓設定撐過重開機</h2>
+        <ul>
+          <li><strong>bond 與 bridge 的設定</strong>：寫在 <code>/etc/netplan/*.yaml</code>，重開機後 netplan 重新建立它們。用 <code>ip link add bond0 …</code> 這類指令手動建的，重開機就消失。</li>
+          <li><strong>參數要重建才生效</strong>：改了 netplan 檔再 <code>apply</code>，已經存在的 bond0、br0 不會更新參數；重開機後是重新建立，所以新參數那時才會用上。考試如果只要求「重開機後仍有效」，設定檔寫對就好；但為了在重開機前自己驗證，要照 4-4 刪掉重建。</li>
+          <li><strong>刪設定檔不會刪裝置</strong>：實測（netplan.io 1.1.2-8ubuntu1~24.04.3）把 <code>60-bond0.yaml</code> 搬走再 <code>netplan apply</code>，<code>bond0</code> 還在。要移除要手動 <code>ip link delete</code>，再搬走（或刪掉）設定檔。</li>
+          <li>做完先自己確認一次：<code>cat /proc/net/bonding/bond0</code>、<code>bridge link</code>、<code>netplan get</code>。本篇的自動測試重開機後會確認這幾項，包含 <code>MII Polling Interval (ms): 100</code> 與 <code>stp_state</code> 都是重建後的新值。</li>
+        </ul>
+
+        <h2 id="trouble">6. 常見錯誤</h2>
+        <p>下面的現象都是在 Ubuntu 24.04 測試機上實際弄出來的。</p>
+        <div class="table-wrap"><table>
+          <thead><tr><th>現象</th><th>原因與處理</th></tr></thead>
+          <tbody>
+            <tr><td>網卡 down 掉，<code>Currently Active Slave</code> 沒有換</td><td>沒有設 <code>mii-monitor-interval</code>（預設 0，不檢查連線）。加上 <code>mii-monitor-interval: 100</code>，並重建 bond0（見 4-4）。</td></tr>
+            <tr><td>改了 <code>mii-monitor-interval</code>、<code>stp</code> 之類的參數，<code>netplan apply</code> 後沒變化</td><td>已經存在的虛擬網卡不會被更新。<code>ip link delete bond0</code>（或 <code>br0</code>）再 <code>netplan apply</code>；或重開機。</td></tr>
+            <tr><td>搬走了設定檔，bond0 還在</td><td><code>netplan apply</code> 不會刪除已建立的虛擬網卡。手動 <code>ip link delete</code>。</td></tr>
+            <tr><td><code>/proc/net/bonding/bond0</code> 不存在</td><td>bond0 沒建起來：<code>netplan generate</code> 有沒有錯誤；檔名要 <code>.yaml</code>；<code>ip -br link</code> 看有沒有 <code>bond0</code>。</td></tr>
+            <tr><td>位址設在成員（<code>ens4</code>）上</td><td>位址應該設在 <code>bond0</code>（或 <code>br0</code>）底下。成員要列在 <code>ethernets:</code> 底下，不設位址（<code>dhcp4: false</code>）。</td></tr>
+            <tr><td><code>Error in network definition</code>、<code>Permissions … are too open</code></td><td>YAML 縮排或項目名稱錯（會報錯，不能套用）、檔案權限不是 600（只會警告，照樣套用），處理方式同 <a href="N1.html">N1</a> 的常見錯誤。</td></tr>
+            <tr><td>找不到 <code>brctl</code> 指令</td><td>24.04 預設沒裝 bridge-utils。用 <code>bridge link</code>、<code>ip -d link show br0</code> 取代。</td></tr>
+            <tr><td>模式寫成別的名稱被拒絕</td><td>netplan 的 <code>mode:</code> 要用核心認得的名字（例如 <code>active-backup</code>、<code>802.3ad</code>），查 <code>man 5 netplan</code>。</td></tr>
+          </tbody>
+        </table></div>
+
+        <h2 id="docs">7. 考場上查哪裡</h2>
+        <ul>
+          <li><code>man 5 netplan</code>（man 是指令的說明手冊，<code>5</code> 是第 5 章，專門講設定檔格式）：搜尋 <code>bonds</code>、<code>bridges</code>、<code>mii-monitor-interval</code>、<code>primary</code>、<code>stp</code> 的說明。注意只打 <code>man netplan</code> 看到的是第 8 章的指令簡介，只有短短幾十行，沒有欄位說明。</li>
+          <li><code>/usr/share/doc/netplan/examples/bonding.yaml</code>、<code>bridge.yaml</code>：直接複製來改。</li>
+          <li><code>/proc/net/bonding/bond0</code>：bond 的即時狀態。</li>
+          <li><code>man bridge</code>、<code>man ip-link</code>：<code>bridge</code> 與 <code>ip link</code> 指令。</li>
+        </ul>
+        <h3>延伸閱讀（考試時不能用，平常學習用）</h3>
+        <ul>
+          <li><a href="https://netplan.readthedocs.io/en/stable/netplan-yaml/" target="_blank" rel="noopener">Netplan 官方文件：YAML 設定欄位（含 bonds、bridges）</a></li>
+          <li><a href="https://documentation.ubuntu.com/server/explanation/networking/configuring-networks/" target="_blank" rel="noopener">Ubuntu Server 文件：設定網路</a></li>
+          <li><a href="https://www.kernel.org/doc/html/latest/networking/bonding.html" target="_blank" rel="noopener">Linux 核心文件：Bonding 驅動</a></li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man8/bridge.8.html" target="_blank" rel="noopener">Ubuntu man page：bridge</a></li>
+        </ul>
+
+        <h2 id="rhel">8. RHEL 系差異</h2>
+        <div class="box box--rhel"><span class="box__label">RHEL／Rocky／Alma 9 跟 Ubuntu 不一樣的地方</span>
+          <ul>
+            <li>沒有 netplan，由 NetworkManager 管：用 <code>nmcli con add type bond con-name bond0 ifname bond0 bond.options "mode=active-backup,miimon=100"</code> 建 bond，再 <code>nmcli con add type ethernet slave-type bond master bond0 ifname ens4</code> 加成員；bridge 用 <code>type bridge</code>。Fedora 45 實測（用虛擬網卡當成員）：兩行指令都成功，<code>nmcli con up bond0</code> 後 <code>/proc/net/bonding/bond0</code> 顯示 <code>active-backup</code>、<code>MII Polling Interval (ms): 100</code>；<code>type bridge</code> 建好掛上成員後，<code>bridge link</code> 看得到它的 <code>master br0</code>。</li>
+            <li><code>/proc/net/bonding/bond0</code>、<code>ip link</code>、<code>bridge link</code> 的看法相同，因為 bonding 驅動是 Linux 核心的一部分。</li>
+            <li>bond 的預設值：Fedora 45 實測，不指定 <code>bond.options</code> 時模式是 <code>balance-rr</code>（輪流送），<code>miimon</code> 是 100。RHEL 9 是否相同依官方文件；考試時一律明確寫出模式與 <code>miimon</code>（等同 netplan 的 <code>mii-monitor-interval</code>）比較保險。</li>
+          </ul>
+        </div>
+
+        <h2 id="quiz">9. 自我檢查</h2>
+        <div class="quiz">
+          <details><summary>bond0 的位址應該設在 bond0 上，還是設在 ens4／ens5 上？成員網卡在 netplan 裡要怎麼寫？</summary><p>設在 <code>bond0</code> 上（<code>bonds: bond0: addresses: […]</code>）。成員要在 <code>ethernets:</code> 底下列出來，但不設位址（<code>dhcp4: false</code>），再用 <code>bond0</code> 的 <code>interfaces: [ens4, ens5]</code> 引用。</p></details>
+          <details><summary>題目要求主備援，設好之後把工作中的網卡關掉，備援卻沒有發生。最可能漏了什麼？怎麼修？</summary><p>沒設 <code>mii-monitor-interval</code>（預設 0，bond 不檢查連線）。在 <code>parameters:</code> 加 <code>mii-monitor-interval: 100</code>，再 <code>ip link delete bond0</code> 並 <code>netplan apply</code> 重建（光 apply 不會更新已存在的 bond0），用 <code>/proc/net/bonding/bond0</code> 確認 <code>MII Polling Interval (ms): 100</code>。</p></details>
+          <details><summary>怎麼確認 bond0 的模式與成員？怎麼確認 bridge 的成員？</summary><p><code>cat /proc/net/bonding/bond0</code> 看 <code>Bonding Mode</code> 與 <code>Slave Interface</code>；bridge 用 <code>bridge link</code> 看哪些介面是 <code>master br0</code>。</p></details>
+        </div>
+
+        <h2 id="practice">10. 去練習</h2>
+        <p>下面的題目是一台 Ubuntu（node01），多接了兩張網卡 <code>ens4</code>、<code>ens5</code>，要把它們組成 <code>active-backup</code> 的 <code>bond0</code>。驗收時會重開機，確認設定撐得過重開機。</p>
+
+        <div class="related" id="related"></div>
+        <div class="note__next" id="note-next"></div>
+      </article>
+    </div>
+  </main>
+
+  <footer class="footer">
+    <div class="footer__inner">
+      本筆記依 netplan 1.1.2、Linux 核心 6.8 的 bonding 驅動與實機操作撰寫，2026-12-10 在 Ubuntu 24.04 測試機執行過全部標示的指令並重開機確認。測試機的 ens4、ens5 是 systemd-networkd 建的假網卡，不是真的實體網卡。 本站為個人練習用途，與 Linux Foundation、Canonical、Red Hat 無關。
+    </div>
+  </footer>
+</body>
+</html>

@@ -1,0 +1,370 @@
+<!doctype html>
+<!-- 學習筆記 E5：磁碟空間排錯。指令區塊標 data-run 的會由 scripts/run-note.js 抽出來在 Ubuntu 24.04 測試機上實際執行。 -->
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>E5 磁碟空間排錯｜基礎學習｜opskata 維運修煉場</title>
+  <link rel="icon" href="../assets/img/terminal-window.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../assets/css/style.css">
+  <script src="../assets/js/theme.js"></script>
+  <script src="../assets/js/lfcs.js" defer></script>
+  <script src="../assets/js/progress.js" defer></script>
+  <script src="../assets/js/note.js" defer></script>
+</head>
+<body>
+  <header class="nav">
+    <div class="nav__inner">
+      <a class="nav__brand" href="../"><span class="nav__dot" aria-hidden="true"></span>opskata 維運修煉場</a>
+      <span class="pill">預覽版</span>
+      <nav class="nav__menu" aria-label="主選單">
+        <a class="nav__link" href="./" aria-current="page">基礎學習</a>
+        <a class="nav__link" href="../practice.html">題目練習</a>
+        <a class="nav__link" href="../exam.html">模擬考</a>
+      </nav>
+      <span class="nav__spacer"></span>
+    </div>
+  </header>
+
+  <main class="page">
+    <div class="note-layout">
+      <nav class="note-toc" id="note-toc" aria-label="本頁目錄"></nav>
+      <article class="note" data-comp="E5">
+        <p class="note__crumb"><a href="./">基礎學習</a> › 基本指令</p>
+        <h1 class="note__title">磁碟空間排錯：磁碟滿了，誰佔走空間、怎麼放出來</h1>
+        <p class="note__en">E5 · Troubleshoot diskspace issues</p>
+        <div class="note__meta"><span class="pill">基本指令・權重 20%</span><span class="pill">Ubuntu 24.04 實測</span><span class="pill">約 30 分鐘</span></div>
+
+        <h2 id="exam">1. 這項能力考什麼</h2>
+        <p>磁碟滿了，程式就寫不進去，服務跟著出問題。這項能力考你能不能：看出是哪個磁碟（檔案系統）滿了、找出誰佔走空間、安全地放出空間，並且知道「刪了檔案空間卻沒回來」是怎麼回事。</p>
+        <p>實考題目是英文，通常長這樣：</p>
+        <ul>
+          <li>「The filesystem mounted at /srv/shop is almost full. Find the largest file and write its full path to /opt/answers/biggest.txt.」（找出最大的檔案，把完整路徑寫進答案檔。）</li>
+          <li>「A deleted file is still held open by a process. Reclaim that space while keeping the service running.」（有個檔案刪了但程式還開著，在不停服務的前提下把空間收回來。）</li>
+          <li>「Reduce the usage to below 30%. Do not delete or modify the database file.」（使用率降到 30% 以下，資料庫檔不能動。）</li>
+        </ul>
+        <p>看到下列字眼就是這一項：<code>df</code>、<code>du</code>、<code>No space left on device</code>、<code>deleted</code>、<code>lsof</code>、<code>inode</code>、<code>journalctl --vacuum</code>、<code>logrotate</code>。</p>
+        <p>批改看結果：答案檔對不對、使用率降到目標以下、該保留的檔案（資料庫、服務）還在。「正式機不能隨便重開機」常是題目的限制：重開機可以讓被占住的空間回來，但考的是你不重開也辦得到。</p>
+
+        <h2 id="concept">2. 觀念</h2>
+        <p>先說一個詞：檔案系統（filesystem）是磁碟上存放檔案的格式與空間，每個檔案系統會「掛載」（接上）到某個資料夾，那個資料夾叫掛載點，例如 <code>/srv/shop</code>。「磁碟滿了」其實是某一個檔案系統滿了。接著要分清楚兩個工具回答的是不同的問題：</p>
+        <div class="table-wrap"><table>
+          <thead><tr><th>工具</th><th>問什麼</th><th>怎麼算</th></tr></thead>
+          <tbody>
+            <tr><td><code>df</code>（disk free）</td><td>這個檔案系統一共多大、用了多少、還剩多少</td><td>問檔案系統本身，數字是「被佔住的空間」，不管那些空間是誰佔的。</td></tr>
+            <tr><td><code>du</code>（disk usage）</td><td>這個資料夾底下的檔案加起來多大</td><td>一個個檔案加總，只加得到「看得見的檔名」。</td></tr>
+          </tbody>
+        </table></div>
+        <p>通常兩者差不多。如果 <code>df</code> 說用了 431M，<code>du</code> 只加得到 281M，中間差的 150M 就是「有檔案已經被刪掉，但還有程式開著它」。原因要從檔案的構造講起：</p>
+        <figure class="fig">
+          <div class="fig__wrap">
+<svg viewBox="0 0 736 244" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="e5-inode-title e5-inode-desc">
+<title id="e5-inode-title">刪掉檔案但空間沒回來的原因</title>
+<desc id="e5-inode-desc">檔名指向 inode，inode 指向資料區塊。rm 只剪斷檔名到 inode 的連結；只要還有程式開著這個 inode，資料區塊就不會被放掉，所以 df 的已用空間不會減少。</desc>
+<defs><marker id="e5-inode-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head" points="0 0, 8 3, 0 6"/></marker><marker id="e5-inode-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head dg-head--accent" points="0 0, 8 3, 0 6"/></marker></defs>
+<line class="dg-line" x1="182" y1="72" x2="308" y2="72" marker-end="url(#e5-inode-arrow)"/>
+<line class="dg-line" x1="490" y1="72" x2="544" y2="72" marker-end="url(#e5-inode-arrow)"/>
+<line class="dg-line dg-line--accent" x1="400" y1="148" x2="400" y2="110" marker-end="url(#e5-inode-arrow-accent)"/>
+<text class="dg-label" x="245" y="62" text-anchor="middle">rm 只剪斷這條</text>
+<text class="dg-label" x="412" y="134">程式還開著，就不放手</text>
+<rect class="dg-mask" x="0" y="40" width="182" height="64" rx="6"/><rect class="dg-opt" x="0" y="40" width="182" height="64" rx="6"/>
+<text class="dg-name" x="91" y="64" text-anchor="middle">檔名（已被刪）</text><text class="dg-sub" x="91" y="84" text-anchor="middle">logs/worker.log</text>
+<rect class="dg-mask" x="310" y="40" width="180" height="64" rx="6"/><rect class="dg-box" x="310" y="40" width="180" height="64" rx="6"/>
+<text class="dg-name" x="400" y="64" text-anchor="middle">inode（檔案本體）</text><text class="dg-sub" x="400" y="84" text-anchor="middle">大小、資料放哪裡</text>
+<rect class="dg-mask" x="546" y="40" width="190" height="64" rx="6"/><rect class="dg-store" x="546" y="40" width="190" height="64" rx="6"/>
+<text class="dg-name" x="641" y="64" text-anchor="middle">資料區塊</text><text class="dg-sub" x="641" y="84" text-anchor="middle">實際佔著 150 MiB</text>
+<rect class="dg-mask" x="310" y="150" width="180" height="64" rx="6"/><rect class="dg-focal" x="310" y="150" width="180" height="64" rx="6"/>
+<text class="dg-name" x="400" y="174" text-anchor="middle">shop-worker 程式</text><text class="dg-sub" x="400" y="194" text-anchor="middle">開著它（fd 3）</text>
+<text class="dg-note" x="0" y="236">df 算被佔住的空間，du 只加得到看得見的檔名，所以兩者對不上。</text>
+</svg>
+          </div>
+          <figcaption>圖 1　一個檔案其實有三層：檔名、inode、資料區塊。<code>rm</code> 只拿掉檔名；等到沒有任何程式開著它，核心才會放掉資料區塊。要讓空間回來，就是讓那個程式「放手」。</figcaption>
+        </figure>
+        <p>inode（index node）是檔案系統替每個檔案記的一筆資料：大小、擁有者、資料放在哪些區塊。<strong>每個檔案佔一個 inode</strong>，檔案系統建好時 inode 的總數就固定了，所以還有第二種「滿」：空間（區塊）還很多，但 inode 用光了，連建一個空檔案都會失敗，錯誤訊息一樣是 <code>No space left on device</code>。這種要看 <code>df -i</code>。</p>
+        <p>另外兩個常見的空間大戶：<strong>日誌</strong>（<code>/var/log</code> 底下的檔案，以及 systemd 的 journal 紀錄）和<strong>暫存、快取</strong>（<code>/tmp</code>、<code>/var/cache</code>）。ext4 還預設留 5% 的空間給 root 專用，所以一般帳號看到的 <code>Avail</code> 會比「Size 減 Used」小一些。實測：一般帳號一直寫到 <code>Avail</code> 變成 0，再寫就出現 <code>No space left on device</code>；這時 root 還能繼續寫（實測多寫了約 10 MiB，<code>Used</code> 從 452M 變成 462M），這就是預留空間的用意：就算一般帳號把磁碟塞滿，root 還有地方可以登入、清東西。</p>
+
+        <h2 id="commands">3. 常用指令與設定檔</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th>要做的事</th><th>指令</th></tr></thead>
+          <tbody>
+            <tr><td>看每個檔案系統用了多少</td><td><code>df -h</code>（<code>-h</code> 用 K／M／G 表示）、<code>df -hT</code>（多顯示檔案系統類型）、<code>df -h /srv/shop</code>（只看某路徑所在的那個）</td></tr>
+            <tr><td>看 inode 用了多少</td><td><code>df -i</code></td></tr>
+            <tr><td>看資料夾佔多大</td><td><code>du -sh 資料夾</code>（<code>-s</code> 只印總和）、<code>du -h --max-depth=1 資料夾 | sort -h</code>（往下一層，由小排到大）</td></tr>
+            <tr><td>只算同一個檔案系統（不跨進別的掛載點）</td><td><code>du -x</code>、<code>find -xdev</code></td></tr>
+            <tr><td>算資料夾大小時略過某些檔案或子資料夾</td><td><code>du -sh --exclude=journal /var/log</code>（<code>--exclude</code> 後面接檔名或樣式，不是完整路徑；實測 <code>/var/log</code> 從 17M 變成 560K）</td></tr>
+            <tr><td>清掉 apt 下載回來的安裝檔快取</td><td><code>du -sh /var/cache/apt</code> 看大小，<code>apt clean</code> 清掉（只刪下載的 <code>.deb</code> 檔，已安裝的軟體不受影響，下次 <code>apt install</code> 會重新下載；實測裝過 nginx 的測試機從 115M 變成 12K）</td></tr>
+            <tr><td>找最大的檔案</td><td><code>du -ah 路徑 | sort -h | tail</code>；<code>find 路徑 -type f -size +50M -exec ls -lh {} +</code>；<code>ls -lhS 資料夾</code>（依大小排序）</td></tr>
+            <tr><td>找「已刪除但還被開著」的檔案</td><td><code>lsof +L1</code>、<code>lsof -a +L1 /掛載點</code>；沒有 <code>lsof</code> 時：<code>find /proc/[0-9]*/fd -lname '*(deleted)'</code></td></tr>
+            <tr><td>清空一個檔案但不刪掉它</td><td><code>truncate -s 0 檔案</code>（程式仍開著的日誌用這個，不要 <code>rm</code>；但程式必須是以 append 開檔，見 4-5）</td></tr>
+            <tr><td>systemd 日誌用了多少、縮小</td><td><code>journalctl --disk-usage</code>；<code>journalctl --vacuum-size=100M</code>（只留 100M）、<code>--vacuum-time=7d</code>（只留 7 天）</td></tr>
+            <tr><td>檔案找得到卻建不了新檔</td><td><code>df -i</code> 看 inode；<code>find 資料夾 -type f | cut -d/ -f1-4 | sort | uniq -c | sort -rn</code> 看哪個資料夾檔案最多</td></tr>
+            <tr><td>讓日誌自動輪替、不再塞滿</td><td>寫設定檔 <code>/etc/logrotate.d/名稱</code>；試跑 <code>logrotate -d 設定檔</code>，立刻執行 <code>logrotate -f 設定檔</code></td></tr>
+          </tbody>
+        </table></div>
+        <p>設定檔有兩個：<code>/etc/logrotate.d/</code>（日誌輪替，系統每天凌晨自動執行 <code>logrotate</code>）與 <code>/etc/systemd/journald.conf.d/</code>（限制 systemd 日誌的大小，例如 <code>SystemMaxUse=100M</code>）。</p>
+
+        <h2 id="steps">4. 實作步驟</h2>
+        <p>下面全部以 root 執行，先打 <code>sudo -i</code> 切換成 root。用的是本站練習機附的 512 MB 練習磁碟 <code>/dev/loop10</code>（真實主機沒有這個裝置）。<strong>4-1 的 <code>mkfs</code> 會清掉整顆磁碟上的資料，只對練習用的 <code>/dev/loop10</code> 做；真實主機先用 <code>lsblk</code> 確認裝置名稱，絕對不要對正在用的磁碟執行。</strong></p>
+        <figure class="fig">
+          <div class="fig__wrap">
+<svg viewBox="0 0 736 316" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="e5-flow-title e5-flow-desc">
+<title id="e5-flow-title">磁碟滿了的排查順序</title>
+<desc id="e5-flow-desc">先用 df -h 找出哪個檔案系統滿，再看 df -i 的 inode 是否用光；是就找檔案最多的資料夾清掉暫存檔。不是就用 du 與 find 找出最大的檔案，如果 du 加總遠小於 df，就用 lsof 找出已刪除仍被開著的檔案並收回；否則直接清理舊日誌、縮小 journal。</desc>
+<defs><marker id="e5-flow-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head" points="0 0, 8 3, 0 6"/></marker></defs>
+<line class="dg-line" x1="160" y1="52" x2="234" y2="52" marker-end="url(#e5-flow-arrow)"/>
+<line class="dg-line" x1="366" y1="52" x2="438" y2="52" marker-end="url(#e5-flow-arrow)"/>
+<line class="dg-line" x1="300" y1="88" x2="300" y2="142" marker-end="url(#e5-flow-arrow)"/>
+<line class="dg-line" x1="380" y1="172" x2="430" y2="172" marker-end="url(#e5-flow-arrow)"/>
+<line class="dg-line" x1="562" y1="172" x2="590" y2="172" marker-end="url(#e5-flow-arrow)"/>
+<line class="dg-line" x1="496" y1="208" x2="496" y2="242" marker-end="url(#e5-flow-arrow)"/>
+<text class="dg-label" x="402" y="44" text-anchor="middle">是</text>
+<text class="dg-label" x="312" y="120">否</text>
+<text class="dg-label" x="576" y="164" text-anchor="middle">是</text>
+<text class="dg-label" x="508" y="230">否</text>
+<rect class="dg-mask" x="0" y="24" width="160" height="56" rx="6"/><rect class="dg-box" x="0" y="24" width="160" height="56" rx="6"/>
+<text class="dg-name" x="80" y="48" text-anchor="middle">1 哪個磁碟滿了</text><text class="dg-sub" x="80" y="66" text-anchor="middle">df -h</text>
+<polygon class="dg-mask" points="234,52 300,16 366,52 300,88"/><polygon class="dg-box" points="234,52 300,16 366,52 300,88"/>
+<text class="dg-name" x="300" y="56" text-anchor="middle">inode 滿？</text>
+<rect class="dg-mask" x="440" y="24" width="296" height="56" rx="6"/><rect class="dg-box" x="440" y="24" width="296" height="56" rx="6"/>
+<text class="dg-name" x="588" y="48" text-anchor="middle">清暫存檔</text><text class="dg-sub" x="588" y="66" text-anchor="middle">df -i、找檔案最多的資料夾</text>
+<rect class="dg-mask" x="220" y="144" width="160" height="56" rx="6"/><rect class="dg-box" x="220" y="144" width="160" height="56" rx="6"/>
+<text class="dg-name" x="300" y="168" text-anchor="middle">2 找出最大的</text><text class="dg-sub" x="300" y="186" text-anchor="middle">du、find -size</text>
+<polygon class="dg-mask" points="432,172 496,136 560,172 496,208"/><polygon class="dg-box" points="432,172 496,136 560,172 496,208"/>
+<text class="dg-name" x="496" y="176" text-anchor="middle">du 少很多？</text>
+<rect class="dg-mask" x="592" y="144" width="144" height="56" rx="6"/><rect class="dg-focal" x="592" y="144" width="144" height="56" rx="6"/>
+<text class="dg-name" x="664" y="168" text-anchor="middle">3 找被占住的</text><text class="dg-sub" x="664" y="186" text-anchor="middle">lsof +L1</text>
+<rect class="dg-mask" x="396" y="244" width="200" height="56" rx="6"/><rect class="dg-box" x="396" y="244" width="200" height="56" rx="6"/>
+<text class="dg-name" x="496" y="268" text-anchor="middle">直接清理</text><text class="dg-sub" x="496" y="286" text-anchor="middle">刪舊檔、journalctl --vacuum</text>
+</svg>
+          </div>
+          <figcaption>圖 2　排查順序。<code>df</code> 與 <code>du</code> 對不上，就往「已刪除還被開著」找；清理之前，先確認要刪的真的是可以刪的（輪替過的舊日誌、暫存檔），資料庫之類的檔案絕對不碰。</figcaption>
+        </figure>
+        <h3>4-1 造出情境：一個快滿的資料磁碟</h3>
+        <p>流程：把 <code>/dev/loop10</code> 格式化成 ext4、掛到 <code>/srv/shop</code>，寫進 <code>/etc/fstab</code>（重開機要自動掛上；<code>nofail</code> 是掛不上也不要卡住開機）；放進一個 80 MB 的「資料庫」檔、一個 200 MB 的舊日誌、一個 150 MB 的日誌；再做一個常駐程式 <code>shop-worker</code>，啟動後一直開著那個 150 MB 的日誌寫東西。最後我們把那個日誌 <code>rm</code> 掉，模擬「有人刪了檔案，但程式還開著」。單元檔的 <code>RequiresMountsFor=</code> 的意思是「開機時要等這個目錄掛好再啟動」，不然磁碟還沒掛，服務就會把檔案寫到底下的空資料夾。</p>
+<pre data-run><code>mkfs.ext4 -q -F -b 4096 /dev/loop10
+mkdir -p /srv/shop
+mount /dev/loop10 /srv/shop
+echo '/dev/loop10 /srv/shop ext4 defaults,nofail 0 2' &gt;&gt; /etc/fstab
+systemctl daemon-reload
+mkdir -p /srv/shop/data /srv/shop/logs
+head -c 80M /dev/urandom &gt; /srv/shop/data/shop.db
+fallocate -l 200M /srv/shop/logs/access.log.1
+fallocate -l 150M /srv/shop/logs/worker.log
+echo "$(date '+%F %T') service started" &gt; /srv/shop/logs/app.log
+cat &gt; /usr/local/bin/shop-worker &lt;&lt;'EOF'
+#!/usr/bin/python3
+import time
+f = open("/srv/shop/logs/worker.log", "a")
+while True:
+    f.write(time.strftime("%F %T") + " heartbeat\n")
+    f.flush()
+    time.sleep(30)
+EOF
+chmod 755 /usr/local/bin/shop-worker
+cat &gt; /etc/systemd/system/shop-worker.service &lt;&lt;'EOF'
+[Unit]
+Description=shop background worker
+RequiresMountsFor=/srv/shop
+
+[Service]
+ExecStart=/usr/local/bin/shop-worker
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+EOF
+systemctl daemon-reload
+systemctl enable --now shop-worker
+sleep 1
+rm /srv/shop/logs/worker.log</code></pre>
+        <h3>4-2 先看哪個磁碟滿了</h3>
+        <p><code>df -h /srv/shop</code> 只看這個掛載點。看這幾欄：<code>Size</code> 488M、<code>Used</code> 431M、<code>Avail</code> 22M、<code>Use%</code> 96%。<code>df -hT</code> 多一欄檔案系統類型（<code>ext4</code>）。<code>df -i</code> 看 inode：<code>IUse%</code> 是 1%，所以這次不是 inode 的問題。</p>
+        <p>這幾個數字之間的關係，初學者最容易算不對（本站用同樣的 512 MB 練習磁碟、同樣步驟重做，核對過實際輸出）：</p>
+        <ul>
+          <li><code>Use%</code> 不是「Used 除以 Size」，而是 Used 除以（Used 加 Avail），小數無條件進位：431 ÷（431＋22）≈ 95.1%，顯示成 96%。</li>
+          <li><code>Size</code> 488M 比磁碟的 512M 小：格式化時，日誌與 inode 表等管理用的空間（約 25M）先被扣掉了。</li>
+          <li><code>Used</code> 加 <code>Avail</code> 會比 <code>Size</code> 少一截：預留的空間不算在 <code>Avail</code> 裡。這裡 488－431－22 差約 35M，其中約 25.6 MiB 是預留給 root 的 5%，另外約 10 MiB 是 ext4 核心自己留的（約總大小的 2%）。實測剛格式化好、什麼都沒放的檔案系統，<code>Used</code> 24K、<code>Avail</code> 452M，<code>Size</code> 比兩者多出約 36M，也是這個算法。</li>
+        </ul>
+<pre data-run><code>df -h /srv/shop
+df -hT /srv/shop
+df -i /srv/shop</code></pre>
+        <h3>4-3 找出最大的檔案</h3>
+        <p>三種找法。<code>du -sh</code> 看總和；<code>du -ah … | sort -h | tail</code> 把底下每個檔案與資料夾列出來、由小排到大，最後幾行就是最大的（<code>-a</code> 連檔案都列、<code>sort -h</code> 懂 K／M／G 單位）；<code>find -size +50M</code> 直接找大於 50 MB 的檔案。你會看到 <code>access.log.1</code>（200M，已輪替的舊日誌，可以刪）與 <code>shop.db</code>（80M，資料庫，不能碰）。</p>
+        <p>把最大那個檔案的完整路徑寫進答案檔：<code>find -printf '%s %p\n'</code> 印出「大小 路徑」，<code>sort -n | tail -1</code> 取最大的一行，<code>cut</code> 去掉大小。實考的檔案是題目指定的路徑，這裡改寫到 <code>/tmp</code>。</p>
+<pre data-run><code>du -sh /srv/shop
+du -ah /srv/shop | sort -h | tail -6
+find /srv/shop -type f -size +50M -exec ls -lh {} +
+find /srv/shop -type f -printf '%s %p\n' | sort -n | tail -1 | cut -d' ' -f2- | tee /tmp/biggest.txt
+rm /tmp/biggest.txt</code></pre>
+        <h3>4-4 df 與 du 對不上：找「已刪除還被開著」的檔案</h3>
+        <p>注意看：剛才 <code>df</code> 說用了 431M，<code>du -sh</code> 只有 281M，差的 150M 正是被我們 <code>rm</code> 掉的 <code>worker.log</code>。用 <code>lsof</code>（list open files，列出誰開著哪些檔案）找。圖中的 <code>fd</code>（file descriptor，檔案代號）就是程式開檔案時，核心發給它的編號，像去櫃台領的號碼牌：0、1、2 固定是標準輸入、輸出與錯誤，自己開的檔案從 3 開始，<code>/proc/程式編號/fd/</code> 底下就是用這些編號命名的連結。<code>FD</code> 欄的 <code>3w</code> 代表第 3 號、用來寫入：<code>+L1</code> 的意思是「連結數小於 1」，也就是檔名已經被刪光的檔案；後面的 <code>-a</code> 要求「而且在這個掛載點上」。輸出的 <code>NLINK</code> 欄是 0、<code>NAME</code> 欄結尾有 <code>(deleted)</code>，就是它：<code>shop-worker</code> 這個程式還開著。</p>
+        <p>如果只寫 <code>lsof +L1 /srv/shop</code>（沒有 <code>-a</code>），實測會把那個掛載點上<strong>所有</strong>被開著的檔案都列出來，包括正常的，要自己看 <code>NLINK</code> 與 <code>(deleted)</code> 分辨。沒有 <code>lsof</code> 時，另一個辦法是去 <code>/proc</code> 找：<code>/proc/程式編號/fd/</code> 底下是這個程式開著的所有檔案，指向已刪除檔案的連結結尾會有 <code>(deleted)</code>。</p>
+<pre data-run><code>df -h /srv/shop | tail -1
+du -sh /srv/shop
+lsof -a +L1 /srv/shop
+pid=$(systemctl show -p MainPID --value shop-worker)
+ls -l /proc/$pid/fd | grep deleted
+find /proc/[0-9]*/fd -lname '*(deleted)' -printf '%p -&gt; %l\n' 2&gt;/dev/null || true</code></pre>
+        <h3>4-5 把空間收回來：三種做法</h3>
+        <p>為了再多示範一種情況，先讓另一個程式也「開著一個被刪的檔案」：造一個 40 MB 的 <code>debug.log</code>，用 <code>tail -f</code>（持續讀取檔案最新內容的指令）開著它，再刪掉檔名。<code>nohup</code> 是讓指令不受登出影響；結尾的 <code>&amp;</code> 把它丟到背景去跑，這樣腳本才能接著往下走；<code>$!</code> 是「剛丟到背景的那個程序的編號」，用 <code>echo $! &gt; /tmp/tail.pid</code> 記進檔案，後面才找得到它來 <code>kill</code>。這時磁碟用到 100%、<code>Avail</code> 是 0，<code>lsof</code> 會列出兩筆。</p>
+<pre data-run><code>head -c 40M /dev/zero &gt; /srv/shop/logs/debug.log
+nohup tail -f /srv/shop/logs/debug.log &gt; /dev/null 2&gt;&amp;1 &amp;
+echo $! &gt; /tmp/tail.pid
+sleep 1
+rm /srv/shop/logs/debug.log
+df -h /srv/shop | tail -1
+lsof -a +L1 /srv/shop</code></pre>
+        <p><strong>做法一：重啟那個程式（最乾淨）。</strong>程式一結束，開著的檔案就放掉，空間立刻回來。這就是題目說的「讓 <code>shop-worker</code> 繼續執行」：<code>systemctl restart</code> 之後它會重新啟動，仍是 active。實測重啟後 <code>df</code> 的已用空間從 471M 降到 321M（少了 150M）。重啟後 <code>lsof -a +L1</code> 只剩 <code>tail</code> 那一筆：<code>shop-worker</code> 新開的 <code>worker.log</code> 是正常的檔案，不會列出來。</p>
+<pre data-run><code>systemctl restart shop-worker
+sleep 1
+df -h /srv/shop | tail -1
+systemctl is-active shop-worker
+lsof -a +L1 /srv/shop</code></pre>
+        <p><strong>做法二：不能重啟那個程式時，從 <code>/proc</code> 把檔案清成 0。</strong>找出程式編號與檔案號碼（<code>tail</code> 的是 <code>3</code>），對 <code>/proc/編號/fd/號碼</code> 執行 <code>truncate -s 0</code>：檔案內容被清空，空間立刻回來，程式毫不知情繼續跑。實測已用空間從 321M 降到 281M。清完再 <code>kill</code> 那個 <code>tail</code>。</p>
+        <p><strong>這個做法只適用以「附加（append）」方式開檔的程式。</strong>日誌程式多半是這樣開的，空間清掉之後它從頭 0 開始接著寫。如果程式是用一般的「寫入」方式開檔，它會記著自己寫到第幾個位元組：實測一支每秒寫 1 MiB 的程式，寫到 5 MiB 時被 <code>truncate -s 0</code>，檔案馬上變 0；但它下一次寫，是從 5 MiB 的位置繼續，檔案大小立刻跳回 6 MiB 以上，前面 5 MiB 全是 0（這叫稀疏檔：<code>ls -l</code> 顯示 7340032 位元組，實際佔用 <code>ls -s</code> 只有 2048K）。程式寫完時，<code>ls -l</code> 又回到 12582912 位元組（跟沒清過一樣大），檔案開頭還多了一堆沒用的 0。判斷方法：<code>grep flags /proc/編號/fdinfo/號碼</code>，實測 append 開的檔案是 <code>02102001</code>，一般寫入是 <code>02100001</code>，差在 <code>2000</code> 這一位（八進位的 <code>O_APPEND</code>）。不確定時，用做法一重啟程式最保險。</p>
+<pre data-run><code>tp=$(cat /tmp/tail.pid)
+fd=$(ls -l /proc/$tp/fd | grep deleted | awk '{print $9}')
+echo "tail 的程式編號 $tp，檔案號碼 $fd"
+truncate -s 0 /proc/$tp/fd/$fd
+df -h /srv/shop | tail -1
+kill $tp
+rm /tmp/tail.pid</code></pre>
+        <p><strong>做法三：直接結束那個程式</strong>（<code>kill</code> 或 <code>systemctl stop</code>），空間也會回來；只有程式本來就該結束時才用。</p>
+        <p>最後刪掉可以刪的舊日誌：<code>access.log.1</code> 是已經輪替掉的舊檔（結尾 <code>.1</code>、<code>.gz</code> 的通常是這種），刪完使用率降到 18%。資料庫與正在寫的 <code>app.log</code>、<code>worker.log</code> 都不要動。要清空還在被寫的日誌，用 <code>truncate -s 0</code>，不要 <code>rm</code>：<code>rm</code> 會留下剛才那種「刪了還占著」的問題。</p>
+<pre data-run><code>rm /srv/shop/logs/access.log.1
+df -h /srv/shop | tail -1
+echo "$(date '+%F %T') some more lines" &gt;&gt; /srv/shop/logs/app.log
+truncate -s 0 /srv/shop/logs/app.log
+ls -l /srv/shop/logs/</code></pre>
+        <h3>4-6 日誌：journal 的空間</h3>
+        <div class="box box--warn"><span class="box__label">小心：vacuum 會永久刪掉舊紀錄</span><p><code>journalctl --vacuum-size</code>、<code>--vacuum-time</code> 刪掉的舊紀錄回不來，而排錯、稽核時可能正需要它。真實主機上先用 <code>journalctl --disk-usage</code> 看它到底佔多少，確認不需要這些舊紀錄、或已經備份了，再清；能用 <code>SystemMaxUse</code>（下面會設）讓它自己控制大小，就不要手動清。</p></div>
+        <p>systemd 把服務的紀錄存成 journal，放在 <code>/var/log/journal</code>。<code>journalctl --disk-usage</code> 看它佔多少；<code>--rotate</code> 先把目前的檔案封存起來；<code>--vacuum-size=8M</code> 只保留 8M 以內的封存檔、<code>--vacuum-time=1s</code> 刪掉比 1 秒前更舊的封存檔（兩者都只會刪「已封存」的）。要永遠限制大小，在 <code>/etc/systemd/journald.conf.d/</code> 放設定 <code>SystemMaxUse=100M</code>，重啟 <code>systemd-journald</code> 生效，紀錄裡會寫 <code>max 100.0M</code>。</p>
+<pre data-run><code>journalctl --disk-usage
+for i in $(seq 1500); do logger -t e5demo "filler line $i xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"; done
+journalctl --rotate
+journalctl --disk-usage
+journalctl --vacuum-size=8M
+journalctl --disk-usage
+mkdir -p /etc/systemd/journald.conf.d
+printf '[Journal]\nSystemMaxUse=100M\n' &gt; /etc/systemd/journald.conf.d/size.conf
+systemctl restart systemd-journald
+sleep 1
+journalctl -u systemd-journald --no-pager | grep "max 100" | tail -1 | cut -c1-150</code></pre>
+        <h3>4-7 inode 用光：空間明明還很多卻建不了檔案</h3>
+        <p>做一個只有 2048 個 inode 的小檔案系統來示範（用一個檔案當磁碟，<code>mount -o loop</code> 掛上去）。一個一個建空檔案，建到第 2035 個就失敗，錯誤訊息 <code>No space left on device</code>，可是 <code>df -h</code> 還顯示只用了 1%，<code>df -i</code> 的 <code>IUse%</code> 卻是 100%。要找出是哪個資料夾塞了一堆檔案，用 <code>find | cut | sort | uniq -c | sort -rn</code>（取路徑前四段、計數、由多排到少）；找到 <code>spool</code> 後刪掉那些暫存檔，立刻可以建檔。一般只刪真的是暫存的檔案（這裡是 <code>*.tmp</code>）。</p>
+<pre data-run><code>truncate -s 64M /root/inode.img
+mkfs.ext4 -q -F -N 2048 /root/inode.img
+mkdir -p /mnt/inode
+mount -o loop /root/inode.img /mnt/inode
+mkdir -p /mnt/inode/spool /mnt/inode/data
+echo "hello" &gt; /mnt/inode/data/keep.txt
+for i in $(seq 3000); do { : &gt; /mnt/inode/spool/job$i.tmp; } 2&gt;/dev/null || { echo "第 $i 個檔案建不起來"; break; }; done
+touch /mnt/inode/x || echo "touch 失敗：空間明明還有，是 inode 用光了"
+df -h /mnt/inode | tail -1
+df -i /mnt/inode | tail -1
+find /mnt/inode -xdev -type f | cut -d/ -f1-4 | sort | uniq -c | sort -rn | sed -n 1,3p
+find /mnt/inode/spool -type f -name '*.tmp' -delete
+df -i /mnt/inode | tail -1
+touch /mnt/inode/x &amp;&amp; echo "可以建檔了"
+umount /mnt/inode
+rm -r /root/inode.img /mnt/inode</code></pre>
+        <h3>4-8 預防：讓日誌自動輪替</h3>
+        <p>logrotate 是「日誌輪替」工具：日誌超過大小就改名封存（<code>app.log</code> 變 <code>app.log.1</code>），舊的壓縮，超過份數就刪。系統每天凌晨由 <code>logrotate.timer</code> 啟動它。設定檔寫在 <code>/etc/logrotate.d/</code>，各行的意思如下。</p>
+        <ul>
+          <li><code>size 1M</code>：超過 1M 才輪替。<code>rotate 3</code>：保留 3 份。<code>compress</code>：壓縮舊檔。</li>
+          <li><code>copytruncate</code>：先複製一份，再把原檔清成 0。程式不用重新開檔，剛好避開前面「刪了還占著」的問題。</li>
+          <li><code>missingok</code>、<code>notifempty</code>：找不到檔案或檔案是空的，就略過。</li>
+        </ul>
+        <p><code>logrotate -d</code> 只模擬、不動檔案；<code>-f</code> 強制立刻做一次。</p>
+<pre data-run><code>cat &gt; /etc/logrotate.d/shop &lt;&lt;'EOF'
+/srv/shop/logs/*.log {
+    size 1M
+    rotate 3
+    compress
+    delaycompress
+    copytruncate
+    missingok
+    notifempty
+}
+EOF
+head -c 2M /dev/urandom | base64 &gt; /srv/shop/logs/app.log
+ls -lh /srv/shop/logs/
+logrotate -d /etc/logrotate.d/shop 2&gt;&amp;1 | sed -n 5,12p
+logrotate -f /etc/logrotate.d/shop
+ls -lh /srv/shop/logs/
+systemctl list-timers logrotate.timer --no-pager | sed -n 1,2p
+df -h /srv/shop | tail -1</code></pre>
+
+        <h2 id="persist">5. 讓設定撐過重開機</h2>
+        <ul>
+          <li>釋放空間本身是「一次性的動作」：刪掉的檔案不會回來，也沒有什麼設定要保存。重開機可以讓被占住的空間回來，但考試常禁止重開機，要用重啟服務或 <code>truncate</code> 辦到。</li>
+          <li>會留下來的是<strong>預防措施</strong>：<code>/etc/logrotate.d/</code> 的設定、<code>/etc/systemd/journald.conf.d/</code> 的 <code>SystemMaxUse=</code>，都是普通檔案，重開機後仍在、持續生效。</li>
+          <li>掛載要靠 <code>/etc/fstab</code>。範例用 <code>nofail</code>：磁碟沒接上時系統還是開得起來，但服務會把檔案寫到「還沒掛載的空資料夾」；所以相依的服務要寫 <code>RequiresMountsFor=掛載點</code>。</li>
+          <li>用 <code>mount -o loop</code> 掛的臨時映像檔，重開機不會自動掛回（本篇示範完就卸載並刪掉了）。</li>
+        </ul>
+        <p>本站實測：重開機後 <code>/srv/shop</code> 自動掛回、<code>shop-worker</code> 先等掛載完成才啟動，沒有任何「已刪除還被開著」的檔案；<code>/etc/logrotate.d/shop</code> 與 journal 的 <code>max 100.0M</code> 設定都還在。</p>
+
+        <h2 id="trouble">6. 常見錯誤</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th>現象</th><th>原因與處理</th></tr></thead>
+          <tbody>
+            <tr><td>刪了大檔案，<code>df</code> 的已用空間沒變</td><td>有程式還開著它。<code>lsof -a +L1 /掛載點</code> 找出是誰，重啟它或對 <code>/proc/編號/fd/號碼</code> 做 <code>truncate -s 0</code>。</td></tr>
+            <tr><td><code>No space left on device</code>，但 <code>df -h</code> 還有很多空間</td><td>inode 用光。看 <code>df -i</code>，找出檔案最多的資料夾，刪暫存檔。</td></tr>
+            <tr><td>想清空一個還在寫入的日誌，用了 <code>rm</code>，空間沒回來，日誌也不再寫新內容的地方</td><td>該用 <code>truncate -s 0 檔案</code>。<code>rm</code> 只拿掉檔名，程式還寫著那個看不見的檔案。</td></tr>
+            <tr><td><code>df</code> 的 <code>Used</code> 加 <code>Avail</code> 小於 <code>Size</code></td><td>ext4 預設留 5% 給 root 專用（<code>tune2fs -l 裝置</code> 看 <code>Reserved block count</code>），一般帳號用不到。實測 512 MB 的練習磁碟，預留 6553 個區塊（每個 4096 位元組），約 25.6 MiB；另外 ext4 核心自己還留約 2%（約 10 MiB，<code>/sys/fs/ext4/裝置名/reserved_clusters</code> 看得到），所以空的 488M 檔案系統 <code>Avail</code> 只有 452M。細節見 4-2。</td></tr>
+            <tr><td><code>du</code> 的結果比 <code>df</code> 小很多，又找不到 <code>(deleted)</code></td><td>可能 <code>du</code> 沒權限讀某些資料夾（改用 root）、或有掛載點蓋在資料夾上面（原本的檔案還在底下，<code>du -x</code> 與 <code>df</code> 的範圍不同）。</td></tr>
+            <tr><td>整個 <code>/var/log</code> 越來越大</td><td>看 <code>du -h --max-depth=1 /var/log | sort -h</code>，是 journal 就用 <code>journalctl --vacuum-size</code>（會永久刪舊紀錄，見 4-6 的警告）；是一般日誌，補上 <code>/etc/logrotate.d/</code> 設定。</td></tr>
+            <tr><td>想用 <code>rm -rf /var/log/*</code> 一次清光</td><td>別這樣做：有些服務開著日誌，刪了會出現「刪了還占著」，更嚴重的是很多程式找不到日誌目錄會當掉。用 <code>truncate</code> 清空檔案，或針對舊檔案刪除。</td></tr>
+            <tr><td><code>rm 檔案*</code> 說 <code>Argument list too long</code></td><td>檔案太多，萬用字元展開後超過上限。改用 <code>find 資料夾 -name '檔案*' -delete</code>。</td></tr>
+          </tbody>
+        </table></div>
+
+        <h2 id="docs">7. 考場上查哪裡</h2>
+        <ul>
+          <li><code>man df</code>、<code>man du</code>（man 是指令的說明手冊，打 <code>man 名稱</code> 就能看）：選項說明，<code>du</code> 的 man 有 <code>--max-depth</code>、<code>-x</code> 與 <code>--exclude</code>。</li>
+          <li><code>man lsof</code>：搜尋 <code>+L</code> 看「連結數」的說明；搜尋 <code>-a</code> 看條件如何組合。</li>
+          <li><code>man journalctl</code>：搜尋 <code>vacuum</code>、<code>disk-usage</code>。<code>man journald.conf</code>：<code>SystemMaxUse=</code>。</li>
+          <li><code>man logrotate</code>：每個選項（<code>rotate</code>、<code>size</code>、<code>copytruncate</code>）的說明，最後有設定檔範例。</li>
+          <li><code>man find</code>：<code>-size</code>、<code>-xdev</code>、<code>-printf</code>、<code>-delete</code>。</li>
+        </ul>
+        <h3>延伸閱讀（考試時不能用，平常學習用）</h3>
+        <ul>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man1/df.1.html" target="_blank" rel="noopener">Ubuntu man page：df(1) 看檔案系統使用量</a></li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man1/du.1.html" target="_blank" rel="noopener">Ubuntu man page：du(1) 看檔案與資料夾大小</a></li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man8/lsof.8.html" target="_blank" rel="noopener">Ubuntu man page：lsof(8) 列出被開啟的檔案</a></li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man1/journalctl.1.html" target="_blank" rel="noopener">Ubuntu man page：journalctl(1)，含 --vacuum 說明</a></li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man8/logrotate.8.html" target="_blank" rel="noopener">Ubuntu man page：logrotate(8) 日誌輪替</a></li>
+        </ul>
+
+        <h2 id="rhel">8. RHEL 系差異</h2>
+        <div class="box box--rhel"><span class="box__label">RHEL／Rocky／Alma 9 跟 Ubuntu 不一樣的地方</span>
+          <ul>
+            <li><code>df</code>、<code>du</code>、<code>find</code>、<code>truncate</code>、<code>journalctl</code>、<code>logrotate</code> 用法相同。</li>
+            <li>RHEL 9 預設的檔案系統是 xfs，不是 ext4。xfs 的 inode 是動態配置的（不像 ext4 一格式化就固定總數），所以比 ext4 不容易遇到 inode 用完，但仍可能發生；xfs 也沒有 ext4 那種預設 5% 給 root 的預留空間。Fedora 45 實測（各做一個 400 MB 的 xfs 與 ext4 映像）：<code>df -i</code> 在 xfs 一樣看得到 inode 數；ext4 的 <code>tune2fs -l</code> 顯示 <code>Reserved block count: 20480</code>，正好 5%，可用空間比「總量減已用」少了約 23 MB，xfs 則幾乎沒有差距。inode 動態配置的說法依官方文件。</li>
+            <li>RHEL 預設不一定裝 <code>lsof</code>，要用時 <code>dnf install lsof</code>。Fedora 45 實測：雲端映像沒有 <code>lsof</code>。沒有 <code>lsof</code> 時用本篇的 <code>/proc</code> 做法。</li>
+            <li>RHEL 預設的 journal 可能存在 <code>/run/log/journal</code>（記憶體內，重開機消失），Ubuntu 24.04 實測存在 <code>/var/log/journal</code>（硬碟上，重開機後還在）。要確認是哪一種，看 <code>/var/log/journal</code> 目錄存不存在。Fedora 45 實測：這個目錄存在，紀錄留在硬碟上；RHEL 9 依官方文件，用同一個方法確認。</li>
+          </ul>
+        </div>
+
+        <h2 id="quiz">9. 自我檢查</h2>
+        <div class="quiz">
+          <details><summary><code>df</code> 說 <code>/srv/data</code> 用了 90%，但 <code>du -sh /srv/data</code> 加起來只有 50%，最可能是什麼原因？怎麼處理？</summary><p>有檔案被刪掉了，但還有程式開著它，空間沒釋放。<code>lsof -a +L1 /srv/data</code> 找出是哪個程式（看 <code>(deleted)</code>）；能重啟就 <code>systemctl restart</code> 它，不能重啟就對 <code>/proc/編號/fd/號碼</code> 執行 <code>truncate -s 0</code>。</p></details>
+          <details><summary>建立新檔案時出現 <code>No space left on device</code>，但 <code>df -h</code> 顯示只用了 10%，怎麼辦？</summary><p>可能是 inode 用光。<code>df -i</code> 看 <code>IUse%</code>；是 100% 就找出檔案最多的資料夾（<code>find … | cut -d/ -f1-4 | sort | uniq -c | sort -rn</code>），刪掉其中可以刪的暫存檔。</p></details>
+          <details><summary>要清掉一個服務正在寫的大日誌，為什麼用 <code>truncate -s 0</code> 而不是 <code>rm</code>？</summary><p><code>rm</code> 只拿掉檔名，服務還開著那個檔案，空間不會釋放；<code>truncate -s 0</code> 把同一個檔案的內容清成 0，空間立刻回來，服務繼續寫同一個檔案。</p></details>
+        </div>
+
+        <h2 id="practice">10. 去練習</h2>
+        <p>下面的題目會開一台 Ubuntu，裡面有個快滿的資料磁碟：一個舊日誌、一個資料庫檔、一個「刪了還被開著」的日誌。你要找出最大的檔案、收回被占住的空間、把使用率降到 30% 以下，過程不能動資料庫、也不能重開機。</p>
+        <div class="related" id="related"></div>
+        <div class="note__next" id="note-next"></div>
+      </article>
+    </div>
+  </main>
+
+  <footer class="footer">
+    <div class="footer__inner">
+      本筆記依 coreutils 9.4、util-linux、lsof 4.95、logrotate 3.21 與 systemd 255（Ubuntu 24.04）的 man page 與實機操作撰寫，2026-12-10 在 Ubuntu 24.04 測試機（含 512 MB 練習磁碟）執行過全部標示的指令，並重開機檢查掛載、服務與預防設定仍然有效。本站為個人練習用途，與 Linux Foundation、Canonical、Red Hat 無關。
+    </div>
+  </footer>
+</body>
+</html>

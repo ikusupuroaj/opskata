@@ -1,0 +1,262 @@
+<!doctype html>
+<!-- 學習筆記 O6：管理虛擬機（libvirt）。指令區塊標 data-run 的會由 scripts/run-note.js 抽出來在測試機上實際執行。 -->
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>O6 管理虛擬機（libvirt）｜基礎學習｜opskata 維運修煉場</title>
+  <link rel="icon" href="../assets/img/terminal-window.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../assets/css/style.css">
+  <script src="../assets/js/theme.js"></script>
+  <script src="../assets/js/lfcs.js" defer></script>
+  <script src="../assets/js/progress.js" defer></script>
+  <script src="../assets/js/note.js" defer></script>
+</head>
+<body>
+  <header class="nav">
+    <div class="nav__inner">
+      <a class="nav__brand" href="../"><span class="nav__dot" aria-hidden="true"></span>opskata 維運修煉場</a>
+      <span class="pill">預覽版</span>
+      <nav class="nav__menu" aria-label="主選單">
+        <a class="nav__link" href="./" aria-current="page">基礎學習</a>
+        <a class="nav__link" href="../practice.html">題目練習</a>
+        <a class="nav__link" href="../exam.html">模擬考</a>
+      </nav>
+      <span class="nav__spacer"></span>
+    </div>
+  </header>
+
+  <main class="page">
+    <div class="note-layout">
+      <nav class="note-toc" id="note-toc" aria-label="本頁目錄"></nav>
+      <article class="note" data-comp="O6">
+        <p class="note__crumb"><a href="./">基礎學習</a> › 維運部署</p>
+        <h1 class="note__title">管理虛擬機：用 libvirt 建立、自動啟動與移除</h1>
+        <p class="note__en">O6 · Manage Virtual Machines (libvirt)</p>
+        <div class="note__meta"><span class="pill">維運部署・權重 25%</span><span class="pill">Ubuntu 24.04 實測</span><span class="pill">約 30 分鐘</span></div>
+
+
+        <h2 id="exam">1. 這項能力考什麼</h2>
+        <p>虛擬機（virtual machine，簡稱 VM）是用軟體模擬出來的一台電腦，可以在一台實體主機裡同時跑好幾台。Linux 內建 KVM（Kernel-based Virtual Machine，核心裡負責讓虛擬機跑得快的功能），搭配 QEMU（模擬硬體的程式）與 libvirt（統一管理它們的工具箱）。這項能力考的是：用 libvirt 的指令建立、啟動、設定、移除虛擬機。</p>
+        <p>實考題目是英文，通常長這樣：</p>
+        <ul>
+          <li>「Create a VM named web01 with 512 MiB of memory and 1 vCPU using the provided image.」（用給的映像建一台虛擬機，512 MiB 記憶體、1 顆虛擬 CPU。）</li>
+          <li>「The VM must start automatically when the host boots.」（主機開機時，虛擬機要自動啟動。）</li>
+          <li>「Remove the VM legacy01 and its disk.」（把虛擬機和它的磁碟一起移除。）</li>
+        </ul>
+        <p>看到下列字眼就是這一項：<code>virsh</code>、<code>virt-install</code>、<code>qemu-img</code>、<code>libvirt</code>、<code>KVM</code>、<code>qcow2</code>、<code>autostart</code>、<code>undefine</code>、<code>backing file</code>。批改看結果：虛擬機存在、規格對、狀態是 running、重開機後自己啟動、舊虛擬機和它的磁碟檔都不在了。</p>
+
+        <h2 id="concept">2. 觀念</h2>
+        <p>三個角色分工：<code>libvirtd</code> 是常駐的管理服務；<code>virsh</code> 是你下管理指令的工具（開機、關機、列出、設定）；<code>virt-install</code> 負責「建立一台新的虛擬機」。虛擬機的設定存成一份 XML 檔，放在 <code>/etc/libvirt/qemu/名稱.xml</code>，這份記錄叫「定義」（define）。</p>
+        <p>虛擬機要有磁碟，磁碟是主機上的一個檔案。這裡用 qcow2 格式，它有個好用的功能：可以「疊」在另一個映像（底層映像，backing file）上，新檔案只記錄和底層不同的部分。所以從一份現成的 Ubuntu 雲端映像（已經裝好系統的磁碟檔）疊出一個新磁碟，只要一瞬間，又不會佔多少空間。代價是底層映像不能刪、也不能改，不然上面疊的全部壞掉。</p>
+                <figure class="fig">
+          <div class="fig__wrap">
+<svg viewBox="0 0 736 316" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="o6-backing-title o6-backing-desc">
+<title id="o6-backing-title">疊在底層映像上的 qcow2 磁碟</title>
+<desc id="o6-backing-desc">兩台虛擬機各自有一個 qcow2 磁碟檔，只記錄自己改過的部分；兩個檔案都以同一份雲端映像為底層，所以建立很快又省空間。</desc>
+<defs><marker id="o6-backing-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head" points="0 0, 8 3, 0 6"/></marker><marker id="o6-backing-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head dg-head--accent" points="0 0, 8 3, 0 6"/></marker></defs>
+<line class="dg-line" x1="196" y1="80" x2="196" y2="120" marker-end="url(#o6-backing-arrow)"/>
+<line class="dg-line" x1="540" y1="80" x2="540" y2="120" marker-end="url(#o6-backing-arrow)"/>
+<line class="dg-line" x1="196" y1="176" x2="196" y2="216" marker-end="url(#o6-backing-arrow)"/>
+<line class="dg-line" x1="540" y1="176" x2="540" y2="216" marker-end="url(#o6-backing-arrow)"/>
+<rect class="dg-mask" x="99" y="188" width="87" height="16" rx="2"/><text class="dg-label" x="142" y="200" text-anchor="middle">backing file</text>
+<rect class="dg-mask" x="96" y="24" width="200" height="56" rx="6"/><rect class="dg-box" x="96" y="24" width="200" height="56" rx="6"/>
+<text class="dg-name" x="196" y="48" text-anchor="middle">web01</text><text class="dg-sub" x="196" y="66" text-anchor="middle">你建的虛擬機</text>
+<rect class="dg-mask" x="440" y="24" width="200" height="56" rx="6"/><rect class="dg-box" x="440" y="24" width="200" height="56" rx="6"/>
+<text class="dg-name" x="540" y="48" text-anchor="middle">app02</text><text class="dg-sub" x="540" y="66" text-anchor="middle">另一台虛擬機</text>
+<rect class="dg-mask" x="96" y="120" width="200" height="56" rx="6"/><rect class="dg-box" x="96" y="120" width="200" height="56" rx="6"/>
+<text class="dg-name" x="196" y="144" text-anchor="middle">web01.qcow2</text><text class="dg-sub" x="196" y="162" text-anchor="middle">只記自己改過的</text>
+<rect class="dg-mask" x="440" y="120" width="200" height="56" rx="6"/><rect class="dg-box" x="440" y="120" width="200" height="56" rx="6"/>
+<text class="dg-name" x="540" y="144" text-anchor="middle">app02.qcow2</text><text class="dg-sub" x="540" y="162" text-anchor="middle">只記自己改過的</text>
+<rect class="dg-mask" x="192" y="216" width="352" height="56" rx="6"/><rect class="dg-focal" x="192" y="216" width="352" height="56" rx="6"/>
+<text class="dg-name" x="368" y="240" text-anchor="middle">ubuntu-24.04-minimal.img</text><text class="dg-sub" x="368" y="258" text-anchor="middle">底層映像：共用、唯讀、不能刪</text>
+<text class="dg-note" x="0" y="304">底層映像一刪，上面所有 qcow2 都讀不到資料。</text>
+</svg>
+          </div>
+          <figcaption>圖 1　虛擬機磁碟疊在底層映像上。每個 qcow2 只放自己改過的資料，多台虛擬機可以共用同一份底層映像。</figcaption>
+        </figure>
+        <p>有一個很容易搞錯的地方：<code>virsh</code> 要用 root 才會連到「系統層級」的 libvirt。一般使用者執行會連到自己的「使用者層級」，那裡是空的，看不到系統上的虛擬機（實測一般帳號 <code>virsh uri</code> 顯示 <code>qemu:///session</code>，root 是 <code>qemu:///system</code>）。題目要你操作的是系統那邊，所以一律加 <code>sudo</code>。</p>
+
+        <h2 id="commands">3. 常用指令與設定檔</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th>要做的事</th><th>指令</th></tr></thead>
+          <tbody>
+            <tr><td>建立疊在映像上的磁碟</td><td><code>qemu-img create -f qcow2 -F qcow2 -b 底層映像 新檔.qcow2 8G</code>（<code>-f</code> 新檔格式、<code>-F</code> 底層格式、<code>-b</code> 底層映像、最後是虛擬大小）</td></tr>
+            <tr><td>看磁碟檔資訊</td><td><code>qemu-img info 檔案</code>（看 virtual size、backing file）</td></tr>
+            <tr><td>建立並啟動虛擬機（用現成磁碟）</td><td><code>virt-install --name 名稱 --memory 512 --vcpus 1 --disk path=檔案,bus=virtio --import --osinfo detect=on,require=off --network network=default --graphics none --noautoconsole</code></td></tr>
+            <tr><td>列出（含關機的）</td><td><code>virsh list --all</code></td></tr>
+            <tr><td>看詳細資訊（含 autostart）</td><td><code>virsh dominfo 名稱</code></td></tr>
+            <tr><td>開機、正常關機、強制斷電</td><td><code>virsh start 名稱</code>、<code>virsh shutdown 名稱</code>、<code>virsh destroy 名稱</code>（destroy 只是拔電源，不會刪除虛擬機）</td></tr>
+            <tr><td>設定主機開機時自動啟動／取消</td><td><code>virsh autostart 名稱</code>、<code>virsh autostart --disable 名稱</code></td></tr>
+            <tr><td>看或改虛擬機設定</td><td><code>virsh dumpxml 名稱</code>（看）、<code>virsh edit 名稱</code>（改，下次開機才生效）</td></tr>
+            <tr><td>移除虛擬機，連磁碟一起刪</td><td><code>virsh undefine 名稱 --remove-all-storage</code>（要連磁碟一起刪的話，執行中的要先 <code>destroy</code>；刪之前先用 <code>virsh domblklist 名稱</code> 看會刪到哪些檔案）</td></tr>
+            <tr><td>改既有虛擬機的記憶體、CPU 數</td><td><code>virsh setmem 名稱 384M --config</code>、<code>virsh setvcpus 名稱 2 --config</code>（<code>--config</code> 是改設定檔，下次開機生效。記憶體和 CPU 數都不能超過上限，上限預設等於建立時給的數字，要加大先用 <code>virsh setmaxmem 名稱 1024M --config</code>、<code>virsh setvcpus 名稱 2 --config --maximum</code>），或 <code>virsh edit 名稱</code> 直接改 XML</td></tr>
+            <tr><td>連上虛擬機的文字主控台</td><td><code>virsh console 名稱</code>，離開按 <code>Ctrl+]</code></td></tr>
+          </tbody>
+        </table></div>
+        <p><code>virt-install</code> 的選項好懂：<code>--import</code> 是「不用安裝光碟，直接拿現成磁碟開機」；<code>--network network=default</code> 接到 libvirt 預設建好的內部網路；<code>--graphics none --noautoconsole</code> 是不要圖形畫面、建完不要卡在主控台；<code>--osinfo detect=on,require=off</code> 是「作業系統資訊自己偵測，查不到也不要報錯」。</p>
+
+        <p>改記憶體與 CPU 數的實測結果（Ubuntu 24.04 測試機，虛擬機照 4-3 的方式建成 512 MiB、1 顆 vCPU）：<code>virsh setmem 名稱 384M --config</code> 成功。<code>virsh setvcpus 名稱 2 --config</code> 失敗，訊息是 <code>error: invalid argument: requested vcpus is greater than max allowable vcpus for the persistent domain: 2 &gt; 1</code>，因為建立時只給 1 顆，上限就是 1。記憶體要超過 512 MiB 也一樣，<code>virsh setmem 名稱 1024M --config</code> 會得到 <code>error: invalid argument: cannot set memory higher than max memory</code>。解法是先把上限加大：<code>virsh setmaxmem 名稱 1024M --config</code> 和 <code>virsh setvcpus 名稱 2 --config --maximum</code> 在虛擬機執行中也都成功（只改設定檔），之後 <code>setvcpus 名稱 2 --config</code> 就過了。把虛擬機關機再 <code>start</code>，用 <code>virsh console</code> 登入虛擬機裡面看：<code>free -m</code> 的 total 是 321、<code>nproc</code> 是 2，<code>virsh dominfo</code> 的 <code>CPU(s)</code> 是 2、<code>Used memory</code> 是 393216 KiB（384 MiB）。<code>free</code> 比 384 小，是因為核心自己先佔掉一部分，不是沒設定成功。要一開始就留好上限，建立時可以寫 <code>--memory 512,maxmemory=1024 --vcpus 1,maxvcpus=2</code>（用 <code>--print-xml</code> 確認設定檔會寫出 1048576 KiB 與 2 顆 vCPU 的上限）。</p>
+
+        <h2 id="steps">4. 實作步驟</h2>
+        <p>下面全部以 root 執行，先打 <code>sudo -i</code> 切換成 root。這台測試機要能跑虛擬機（俗稱巢狀虛擬化：虛擬機裡再跑虛擬機），實測 <code>/dev/kvm</code> 存在，建好的虛擬機設定檔裡是 <code>domain type='kvm'</code>，確實用到了 KVM 加速。</p>
+        <h3>4-1 準備：安裝 libvirt、下載雲端映像</h3>
+        <p>先安裝需要的套件（<code>qemu-system-x86</code> 是模擬硬體的程式，<code>libvirt-daemon-system</code> 是 libvirtd，<code>virtinst</code> 提供 virt-install，<code>dnsmasq-base</code> 讓預設網路能發 IP）。再從 Ubuntu 官方下載最小的雲端映像（約 230 MB，實測 20 秒左右）放進 libvirt 專用資料夾 <code>/var/lib/libvirt/images/</code>。實考時這些通常已經備好。</p>
+<pre data-run><code>apt-get update -qq
+apt-get install -y -qq --no-install-recommends qemu-system-x86 qemu-utils libvirt-daemon-system libvirt-clients virtinst dnsmasq-base
+systemctl is-active libvirtd
+ls -l /dev/kvm
+curl -fsSL --retry 5 -o /var/lib/libvirt/images/ubuntu-24.04-minimal.img https://cloud-images.ubuntu.com/minimal/releases/noble/release/ubuntu-24.04-minimal-cloudimg-amd64.img
+chmod 644 /var/lib/libvirt/images/ubuntu-24.04-minimal.img
+virsh net-list --all
+virsh list --all</code></pre>
+        <p>最後兩行看到預設網路 <code>default</code> 是 <code>active</code>（已啟動）、<code>Autostart yes</code>（開機自動啟動），虛擬機清單是空的。</p>
+        <h3>4-2 建立疊在映像上的磁碟</h3>
+        <p>用 <code>qemu-img create</code> 建一個虛擬大小 8G 的磁碟 <code>web01.qcow2</code>，以雲端映像為底。<code>qemu-img info</code> 可以確認：<code>virtual size</code> 是 8 GiB，<code>disk size</code> 只有幾百 KiB（因為幾乎沒寫入任何東西），<code>backing file</code> 指向底層映像。</p>
+<pre data-run><code>I=/var/lib/libvirt/images
+qemu-img info $I/ubuntu-24.04-minimal.img | sed -n 1,5p
+qemu-img create -f qcow2 -F qcow2 -b $I/ubuntu-24.04-minimal.img $I/web01.qcow2 8G
+qemu-img info $I/web01.qcow2 | sed -n 1,6p</code></pre>
+        <h3>4-3 建立並啟動虛擬機</h3>
+        <p>建立名為 <code>web01</code>、512 MiB 記憶體、1 顆 vCPU（虛擬 CPU）的虛擬機。會出現一行警告 <code>Using --osinfo generic</code>，意思是沒有指定作業系統型號，用通用設定，不影響結果。建好後 <code>virsh list --all</code> 的狀態是 <code>running</code>。<code>virsh dominfo</code> 看到 <code>Max memory: 524288 KiB</code>（就是 512 MiB）與 <code>CPU(s): 1</code>。最後兩行用一般使用者的身分（<code>sudo -u ubuntu</code>，<code>ubuntu</code> 請換成你自己的一般帳號）看一次，連到的是別的層級、看不到這台虛擬機。</p>
+<pre data-run><code>I=/var/lib/libvirt/images
+virt-install --name web01 --memory 512 --vcpus 1 --disk path=$I/web01.qcow2,bus=virtio --import --osinfo detect=on,require=off --network network=default --graphics none --noautoconsole
+virsh list --all
+virsh dominfo web01
+virsh dumpxml web01 | grep -E "domain type|source file"
+virsh uri
+sudo -u ubuntu virsh uri
+sudo -u ubuntu virsh list --all</code></pre>
+        <h3>4-4 設定主機開機時自動啟動</h3>
+        <p>實測 <code>virsh dominfo</code> 一開始是 <code>Autostart: disable</code>。執行 <code>virsh autostart web01</code> 後變成 <code>enable</code>。它的原理是在 <code>/etc/libvirt/qemu/autostart/</code> 放一個指向虛擬機設定檔的連結（symlink，像捷徑），libvirtd 開機時看到連結就把虛擬機啟動。</p>
+<pre data-run><code>virsh dominfo web01 | grep -i autostart
+virsh autostart web01
+virsh dominfo web01 | grep -i autostart
+ls -l /etc/libvirt/qemu/autostart
+virsh list --all --autostart</code></pre>
+        <h3>4-5 關機、開機</h3>
+        <p><code>virsh shutdown</code> 是請虛擬機正常關機（像按電源鍵），要等一下；<code>virsh destroy</code> 是直接拔電源，名稱雖然叫 destroy，只是停止，虛擬機的定義與磁碟都還在。下面用 <code>shutdown</code> 關掉 <code>web01</code>，等它真的關了（<code>shut off</code>）再 <code>start</code> 起來。</p>
+                <figure class="fig">
+          <div class="fig__wrap">
+<svg viewBox="0 0 736 244" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="o6-life-title o6-life-desc">
+<title id="o6-life-title">虛擬機的生命週期</title>
+<desc id="o6-life-desc">虛擬機從不存在，經 virt-install 變成執行中；shutdown 或 destroy 讓它關機；關機後可再 start，或 undefine 移除。autostart 是記在虛擬機上的旗標，libvirt 開機時會把有旗標的虛擬機啟動。</desc>
+<defs><marker id="o6-life-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head" points="0 0, 8 3, 0 6"/></marker><marker id="o6-life-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head dg-head--accent" points="0 0, 8 3, 0 6"/></marker></defs>
+<path class="dg-line" d="M88 96 L88 60 Q88 52 96 52 L304 52" marker-end="url(#o6-life-arrow)"/>
+<line class="dg-line" x1="368" y1="80" x2="368" y2="168" marker-end="url(#o6-life-arrow)"/>
+<line class="dg-line" x1="416" y1="168" x2="416" y2="80" marker-end="url(#o6-life-arrow)"/>
+<path class="dg-line" d="M304 196 L96 196 Q88 196 88 188 L88 152" marker-end="url(#o6-life-arrow)"/>
+<path class="dg-line" d="M648 96 L648 60 Q648 52 640 52 L480 52" marker-end="url(#o6-life-arrow)"/>
+<rect class="dg-mask" x="153" y="28" width="87" height="16" rx="2"/><text class="dg-label" x="196" y="40" text-anchor="middle">virt-install</text>
+<rect class="dg-mask" x="239" y="96" width="118" height="16" rx="2"/><text class="dg-label" x="298" y="108" text-anchor="middle">shutdown／destroy</text>
+<rect class="dg-mask" x="426" y="120" width="41" height="16" rx="2"/><text class="dg-label" x="446" y="132" text-anchor="middle">start</text>
+<rect class="dg-mask" x="166" y="172" width="60" height="16" rx="2"/><text class="dg-label" x="196" y="184" text-anchor="middle">undefine</text>
+<rect class="dg-mask" x="523" y="28" width="83" height="16" rx="2"/><text class="dg-label" x="564" y="40" text-anchor="middle">開機時 start</text>
+<rect class="dg-mask" x="0" y="96" width="176" height="56" rx="6"/><rect class="dg-box" x="0" y="96" width="176" height="56" rx="6"/>
+<text class="dg-name" x="88" y="128" text-anchor="middle">不存在</text>
+<rect class="dg-mask" x="304" y="24" width="176" height="56" rx="6"/><rect class="dg-focal" x="304" y="24" width="176" height="56" rx="6"/>
+<text class="dg-name" x="392" y="48" text-anchor="middle">執行中</text><text class="dg-sub" x="392" y="66" text-anchor="middle">running</text>
+<rect class="dg-mask" x="304" y="168" width="176" height="56" rx="6"/><rect class="dg-box" x="304" y="168" width="176" height="56" rx="6"/>
+<text class="dg-name" x="392" y="192" text-anchor="middle">關機</text><text class="dg-sub" x="392" y="210" text-anchor="middle">shut off</text>
+<rect class="dg-mask" x="560" y="96" width="176" height="56" rx="6"/><rect class="dg-opt" x="560" y="96" width="176" height="56" rx="6"/>
+<text class="dg-name" x="648" y="120" text-anchor="middle">autostart 旗標</text><text class="dg-sub" x="648" y="138" text-anchor="middle">virsh autostart</text>
+<text class="dg-note" x="0" y="236">連磁碟一起刪（--remove-all-storage）時，執行中的要先 destroy。</text>
+</svg>
+          </div>
+          <figcaption>圖 2　虛擬機的三種狀態與轉換的指令。右邊的 autostart 是記在虛擬機上的設定，不是一種狀態。</figcaption>
+        </figure>
+<pre data-run><code>virsh shutdown web01
+for i in $(seq 90); do [ "$(virsh domstate web01)" = "shut off" ] &amp;&amp; break; sleep 1; done
+[ "$(virsh domstate web01)" = "shut off" ] || { echo "（90 秒了還沒關：虛擬機剛開機、還不會回應關機要求，改用 destroy）"; virsh destroy web01; }
+virsh domstate web01
+virsh start web01
+virsh domstate web01</code></pre>
+        <p><code>shutdown</code> 只是「送出關機要求」，要等虛擬機裡的系統收到並照做。剛開機沒多久的虛擬機還沒準備好，常常等很久都不會關（實測剛建好的 <code>web01</code> 等了 90 秒沒反應，才改用 <code>destroy</code>）。所以考試時 <code>shutdown</code> 之後要用 <code>virsh domstate</code> 確認真的是 <code>shut off</code>，不然就 <code>destroy</code>。</p>
+        <h3>4-6 移除舊虛擬機和它的磁碟</h3>
+        <p>先造一台要被淘汰的 <code>legacy01</code>：用 <code>qemu-img</code> 建一個空磁碟，再 <code>virt-install</code> 建起來。移除的指令是 <code>virsh undefine 名稱 --remove-all-storage</code>。虛擬機還在跑時會被拒絕，訊息是 <code>Storage volume deletion is supported only on stopped domains</code>（實測），所以要先 <code>virsh destroy</code>。<code>destroy</code> 本身不會刪除任何東西，磁碟檔還在；要 <code>undefine</code> 加上 <code>--remove-all-storage</code> 才會連磁碟檔一起刪。</p>
+        <p><strong>刪之前先確認會刪到什麼：</strong>下面多一行 <code>virsh domblklist 名稱</code>，它列出這台虛擬機用到的所有磁碟檔，<code>--remove-all-storage</code> 刪的就是這些。如果 <code>Source</code> 欄是多台虛擬機共用的底層映像（例如圖 1 的 <code>ubuntu-24.04-minimal.img</code>），千萬不要加 <code>--remove-all-storage</code>，不然別台的磁碟會跟著壞掉。</p>
+        <p>單純 <code>virsh undefine 名稱</code>（不加 <code>--remove-all-storage</code>）對執行中的虛擬機是可以的：實測它照樣跑，但 <code>virsh dominfo</code> 的 <code>Persistent</code> 變成 <code>no</code>（不再有定義，停止後就消失），磁碟檔也都還在，之後要自己 <code>rm</code>。所以被拒絕的不是 <code>undefine</code>，而是「執行中又要連磁碟一起刪」這個組合。</p>
+<pre data-run><code>I=/var/lib/libvirt/images
+qemu-img create -q -f qcow2 $I/legacy01.qcow2 1G
+virt-install --name legacy01 --memory 256 --vcpus 1 --import --disk path=$I/legacy01.qcow2,bus=virtio --osinfo detect=on,require=off --network none --graphics none --noautoconsole
+virsh domblklist legacy01
+virsh undefine legacy01 --remove-all-storage || echo "（執行中不能連磁碟一起刪，要先 destroy）"
+virsh destroy legacy01
+ls $I
+virsh undefine legacy01 --remove-all-storage
+virsh list --all
+ls $I</code></pre>
+        <p>最後一行 <code>ls</code> 看到 <code>legacy01.qcow2</code> 不見了，只剩 <code>web01.qcow2</code> 和底層映像。</p>
+        <p>如果虛擬機是 UEFI 開機（建立時用了 <code>--boot uefi</code>），它還有一個存開機設定的 NVRAM 檔。實測直接 <code>virsh undefine</code> 會被拒絕，訊息是 <code>cannot undefine domain with nvram</code>，要加 <code>--nvram</code>（連 NVRAM 檔一起刪）才成功。本篇建的虛擬機不是 UEFI，沒有這個問題。</p>
+
+        <h2 id="persist">5. 讓設定撐過重開機</h2>
+        <ul>
+          <li>虛擬機的「定義」（那份 XML）和 qcow2 磁碟檔都存在主機磁碟上，主機重開機後還在；但虛擬機本身<strong>預設不會自己啟動</strong>。</li>
+          <li>要讓它開機自動啟動，一定要 <code>virsh autostart 名稱</code>，用 <code>virsh dominfo 名稱</code> 確認 <code>Autostart: enable</code>。</li>
+          <li><code>libvirtd</code> 本身在 Ubuntu 預設就是開機啟動（實測 <code>is-enabled</code> 是 enabled）。預設網路 <code>default</code> 也是 <code>Autostart yes</code>。</li>
+          <li>底層映像要留在原地、不要動它，不然疊在上面的 qcow2 全部壞掉。</li>
+        </ul>
+        <p>本站實測：主機重開機後，<code>web01</code> 自己回到 <code>running</code>，<code>legacy01</code> 沒有回來，磁碟檔也沒有。</p>
+
+        <h2 id="trouble">6. 常見錯誤</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th>現象</th><th>原因與處理</th></tr></thead>
+          <tbody>
+            <tr><td><code>virsh list</code> 什麼都沒有，但明明建過虛擬機</td><td>沒加 <code>sudo</code>，連到使用者層級的 libvirt 了。加 <code>sudo</code>，或用 <code>virsh -c qemu:///system</code>。</td></tr>
+            <tr><td><code>Storage volume deletion is supported only on stopped domains</code>（實測）</td><td>虛擬機還在跑。先 <code>virsh destroy 名稱</code>，再 <code>undefine --remove-all-storage</code>。</td></tr>
+            <tr><td>虛擬機移掉了，磁碟檔還在</td><td><code>undefine</code> 沒加 <code>--remove-all-storage</code>，或只做了 <code>destroy</code>。磁碟檔手動 <code>rm</code> 也可以。</td></tr>
+            <tr><td>重開機後虛擬機沒自己起來</td><td>忘了 <code>virsh autostart</code>。<code>virsh dominfo</code> 看 Autostart 欄。</td></tr>
+            <tr><td><code>virt-install</code> 找不到磁碟，或權限不足</td><td>磁碟路徑要寫完整；映像放在 <code>/var/lib/libvirt/images/</code> 最保險。映像檔要讓 libvirt 讀得到（<code>chmod 644</code>）。</td></tr>
+            <tr><td><code>qemu-img create</code> 後虛擬機開不起來</td><td>底層映像被移動或刪除（<code>qemu-img info</code> 會看到 backing file 的路徑）；或 <code>-F</code> 底層格式寫錯。</td></tr>
+            <tr><td><code>qemu-img info</code> 說 <code>Failed to get shared "write" lock</code>（實測）</td><td>那個磁碟檔正被執行中的虛擬機使用。只是要看資訊的話加 <code>-U</code>（<code>--force-share</code>）：<code>qemu-img info -U 檔案</code>。</td></tr>
+            <tr><td>想看虛擬機畫面卻沒有圖形</td><td>建立時用了 <code>--graphics none</code>。用 <code>virsh console 名稱</code> 連文字主控台，離開按 <code>Ctrl+]</code>。</td></tr>
+          </tbody>
+        </table></div>
+
+        <h2 id="docs">7. 考場上查哪裡</h2>
+        <ul>
+          <li><code>man virsh</code>（man 是指令的說明手冊，打 <code>man 名稱</code> 就能看）、<code>virsh help</code>、<code>virsh help autostart</code>：每個子指令都有說明。</li>
+          <li><code>man virt-install</code>：選項很多，最後的 EXAMPLES 有範例可以直接改。</li>
+          <li><code>man qemu-img</code>：<code>create</code> 的 <code>-b</code>、<code>-F</code>、<code>-f</code>。</li>
+          <li><code>virt-install --osinfo list</code>：列出可用的作業系統名稱（不確定就用 <code>detect=on,require=off</code>）。</li>
+        </ul>
+        <h3>延伸閱讀（考試時不能用，平常學習用）</h3>
+        <ul>
+          <li><a href="https://documentation.ubuntu.com/server/how-to/virtualisation/libvirt/" target="_blank" rel="noopener">Ubuntu Server 文件：libvirt</a></li>
+          <li><a href="https://documentation.ubuntu.com/server/explanation/virtualisation/" target="_blank" rel="noopener">Ubuntu Server 文件：虛擬化的觀念說明</a></li>
+          <li><a href="https://libvirt.org/manpages/virsh.html" target="_blank" rel="noopener">libvirt.org：virsh 指令手冊</a></li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man1/virt-install.1.html" target="_blank" rel="noopener">Ubuntu man page：virt-install(1)</a></li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man1/qemu-img.1.html" target="_blank" rel="noopener">Ubuntu man page：qemu-img(1)</a></li>
+        </ul>
+
+        <h2 id="rhel">8. RHEL 系差異</h2>
+        <div class="box box--rhel"><span class="box__label">RHEL／Rocky／Alma 9 跟 Ubuntu 不一樣的地方</span>
+          <ul>
+            <li><code>virsh</code>、<code>virt-install</code>、<code>qemu-img</code> 的用法相同。</li>
+            <li>RHEL 系的 libvirt 拆成多個小服務（例如負責 QEMU 的 <code>virtqemud</code>），不是 Ubuntu 24.04 的單一 <code>libvirtd</code>（實測 Ubuntu 的 <code>libvirtd</code> 是 active）。Fedora 45 實測：裝好 <code>libvirt-daemon-kvm</code> 後，<code>virtqemud.socket</code>、<code>virtnetworkd.socket</code>、<code>virtstoraged.socket</code> 等是 enabled，<code>libvirtd.service</code> 是 disabled。查狀態要看 <code>systemctl status virtqemud</code>，<code>virsh</code> 用法不變。</li>
+            <li>RHEL 開著 SELinux，但 libvirt 會自己處理磁碟檔的標籤。Fedora 45 實測：磁碟檔放在 <code>/srv/vm</code>（標籤 <code>var_t</code>）照樣開得起來，開機時 libvirt 把它暫時改成 <code>svirt_image_t</code>（每台虛擬機各一組編號），關機後改回原標籤；<code>/var/lib/libvirt/images/</code> 本身是 <code>virt_image_t</code>。放在 <code>/root</code> 底下反而失敗：<code>Cannot access storage file ... Permission denied</code>，原因是 qemu 帳號沒有進入 <code>/root</code> 的權限，不是 SELinux。磁碟檔放 <code>/var/lib/libvirt/images/</code> 最省事。</li>
+          </ul>
+        </div>
+
+        <h2 id="quiz">9. 自我檢查</h2>
+        <div class="quiz">
+          <details><summary>以 <code>/var/lib/libvirt/images/base.img</code> 為底，建一個 10G 的 qcow2 磁碟 <code>vm1.qcow2</code>，指令怎麼寫？</summary><p><code>qemu-img create -f qcow2 -F qcow2 -b /var/lib/libvirt/images/base.img /var/lib/libvirt/images/vm1.qcow2 10G</code>。用 <code>qemu-img info</code> 確認 backing file 與 virtual size。</p></details>
+          <details><summary>題目要求「主機重開機後虛擬機要自己起來」，建好之後還要做什麼？</summary><p><code>virsh autostart 名稱</code>，並用 <code>virsh dominfo 名稱</code> 確認 <code>Autostart: enable</code>。</p></details>
+          <details><summary>要移除一台正在執行的舊虛擬機和它的磁碟，指令順序是什麼？</summary><p>先 <code>virsh destroy 名稱</code>（停止），再 <code>virsh undefine 名稱 --remove-all-storage</code>。直接對執行中的虛擬機 undefine 加 <code>--remove-all-storage</code> 會被拒絕。</p></details>
+        </div>
+
+        <h2 id="practice">10. 去練習</h2>
+        <p>下面的題目會開一台已裝好 libvirt 的 Ubuntu，要你建一台新虛擬機、設成自動啟動，再移除一台舊的。驗收會重開機再檢查。</p>
+        <div class="related" id="related"></div>
+        <div class="note__next" id="note-next"></div>
+      </article>
+    </div>
+  </main>
+
+  <footer class="footer">
+    <div class="footer__inner">
+      本筆記依 libvirt 10.0、QEMU 8.2（Ubuntu 24.04）的 man page 與實機操作撰寫，2026-12-10 在 Ubuntu 24.04 測試機（巢狀虛擬化，實際用 KVM 啟動虛擬機）執行過全部標示的指令，並重開機檢查虛擬機自動啟動。 本站為個人練習用途，與 Linux Foundation、Canonical、Red Hat 無關。
+    </div>
+  </footer>
+</body>
+</html>

@@ -4,9 +4,9 @@
 document.addEventListener("DOMContentLoaded", async () => {
   const L = window.LFCS;
   const written = L.all().filter((c) => L.hasNote(c.id));
-  const read = written.filter((c) => L.readAll()[c.id]).length;
+  const read = written.filter((c) => L.checkedAll()[c.id]).length;
   const learn = document.getElementById("path-learn");
-  if (learn) learn.textContent = `已寫好 ${written.length} 份筆記${read ? `，你讀過 ${read} 份` : ""}（陸續增加中）`;
+  if (learn) learn.textContent = `已寫好 ${written.length} 份筆記${read ? `，你確認讀完 ${read} 份` : ""}${written.length < L.all().length ? "（陸續增加中）" : ""}`;
 
   let labs = [];
   try {

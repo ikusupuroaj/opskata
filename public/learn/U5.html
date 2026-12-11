@@ -1,0 +1,353 @@
+<!doctype html>
+<!-- 學習筆記 U5：使用 LDAP 帳號與群組。指令區塊標 data-run 的會由 scripts/run-note.js 抽出來在 Ubuntu 24.04 測試機上實際執行。 -->
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>U5 使用 LDAP 帳號與群組｜基礎學習｜opskata 維運修煉場</title>
+  <link rel="icon" href="../assets/img/terminal-window.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../assets/css/style.css">
+  <script src="../assets/js/theme.js"></script>
+  <script src="../assets/js/lfcs.js" defer></script>
+  <script src="../assets/js/progress.js" defer></script>
+  <script src="../assets/js/note.js" defer></script>
+</head>
+<body>
+  <header class="nav">
+    <div class="nav__inner">
+      <a class="nav__brand" href="../"><span class="nav__dot" aria-hidden="true"></span>opskata 維運修煉場</a>
+      <span class="pill">預覽版</span>
+      <nav class="nav__menu" aria-label="主選單">
+        <a class="nav__link" href="./" aria-current="page">基礎學習</a>
+        <a class="nav__link" href="../practice.html">題目練習</a>
+        <a class="nav__link" href="../exam.html">模擬考</a>
+      </nav>
+      <span class="nav__spacer"></span>
+    </div>
+  </header>
+
+  <main class="page">
+    <div class="note-layout">
+      <nav class="note-toc" id="note-toc" aria-label="本頁目錄"></nav>
+      <article class="note" data-comp="U5">
+        <p class="note__crumb"><a href="./">基礎學習</a> › 使用者與群組</p>
+        <h1 class="note__title">使用 LDAP 帳號與群組：讓一台機器認得公司集中管理的人</h1>
+        <p class="note__en">U5 · Configure the system to use LDAP user and group accounts</p>
+        <div class="note__meta"><span class="pill">使用者與群組・權重 10%</span><span class="pill">Ubuntu 24.04 實測</span><span class="pill">約 30 分鐘</span></div>
+
+        <h2 id="exam">1. 這項能力考什麼</h2>
+        <p>公司有幾十台伺服器時，不會在每一台都手動 <code>useradd</code>。常見做法是把所有人的帳號集中放在一台「目錄伺服器」上，每台機器要查「這個人是誰、屬於哪些群組」時，就去問它。LDAP（Lightweight Directory Access Protocol，輕量目錄存取協定）就是問這種伺服器的標準語言，可以把它想成公司的電子通訊錄。這一項考的是：把一台機器設定成「會去問通訊錄」，讓它認得集中管理的帳號與群組。</p>
+        <p><strong>實考是兩台主機</strong>：一台是已經架好的 LDAP 伺服器（題目會告訴你位址，例如 <code>ldap://node02</code>，以及搜尋起點 <code>dc=lab,dc=example</code>），另一台是你要設定的用戶端（例如 node01）。你只在用戶端做事，伺服器已經準備好。題目通常長這樣：</p>
+        <ul>
+          <li>「設定 node01 透過 sssd 使用 LDAP 帳號，讓使用者 jdoe（UID 10010）查得到」。</li>
+          <li>「jdoe 要是 LDAP 群組 devops 的成員」。</li>
+          <li>「第一次登入時自動建立家目錄」。</li>
+          <li>「重開機後仍然有效；不要在本機另外建立同名帳號」。</li>
+        </ul>
+        <p>看到下列字眼就是這一項：</p>
+        <ul>
+          <li><code>LDAP</code>、<code>base DN</code>（搜尋起點，例如 dc=lab,dc=example）、<code>ldap://</code></li>
+          <li><code>sssd</code>（System Security Services Daemon，負責跟 LDAP 伺服器溝通並快取結果的常駐程式）、<code>nslcd</code>（較舊的另一種做法）</li>
+          <li><code>nsswitch.conf</code>、<code>getent</code>、<code>pam</code>、<code>mkhomedir</code></li>
+        </ul>
+        <p>批改的方式：看 <code>getent passwd 帳號</code> 查不查得到、UID 對不對、<code>id 帳號</code> 有沒有那個群組、家目錄有沒有建好，並且重開機後再查一次。</p>
+        <p><strong>本篇的示範方式</strong>：為了讓一台機器就能完整練習，下面「4. 實作步驟」把 LDAP 伺服器與用戶端裝在同一台，用戶端連的是 <code>ldap://localhost</code>。你只要記得：實考時，用戶端設定檔裡連的是題目給的那一台（例如 <code>ldap://node02</code>），而且不用也不能自己裝伺服器。</p>
+
+        <h2 id="concept">2. 觀念</h2>
+        <p>LDAP 伺服器裡的資料像一棵樹，每一筆資料有一個唯一的名字叫 DN（Distinguished Name，識別名稱），從右往左讀代表由大到小：<code>uid=jdoe,ou=people,dc=lab,dc=example</code> 的意思是「lab.example 這家公司（dc）底下的 people 部門（ou），裡面的 jdoe」。樹的最上面那一層，也就是 <code>dc=lab,dc=example</code>，叫 base DN（搜尋起點），設定用戶端時要告訴它從哪裡開始找。</p>
+        <p>一筆帳號資料有很多欄位（LDAP 叫屬性），只要欄位齊全，就等於 <code>/etc/passwd</code> 的一行：</p>
+        <div class="table-wrap"><table>
+          <thead><tr><th>/etc/passwd 的欄位</th><th>LDAP 的屬性</th></tr></thead>
+          <tbody>
+            <tr><td>帳號名稱</td><td><code>uid</code></td></tr>
+            <tr><td>UID（使用者編號）</td><td><code>uidNumber</code></td></tr>
+            <tr><td>主要群組 GID</td><td><code>gidNumber</code></td></tr>
+            <tr><td>家目錄</td><td><code>homeDirectory</code></td></tr>
+            <tr><td>登入 shell</td><td><code>loginShell</code></td></tr>
+            <tr><td>群組名稱、GID（/etc/group）</td><td><code>cn</code>、<code>gidNumber</code>（<code>objectClass: posixGroup</code>）</td></tr>
+            <tr><td>群組的成員名單</td><td><code>memberUid</code>（一個成員一行）</td></tr>
+          </tbody>
+        </table></div>
+        <p>用戶端怎麼用這些資料？Linux 要查一個人是誰，不是直接讀 <code>/etc/passwd</code>，而是先問一張「查詢順序表」：<code>/etc/nsswitch.conf</code>（NSS，Name Service Switch，名稱服務切換）。表裡寫 <code>passwd: files systemd sss</code>，意思是先查本機檔案，查不到再問 <code>sss</code>，也就是 sssd。sssd 負責連到 LDAP 伺服器查，並把結果暫存起來（快取），所以伺服器暫時連不上時，已經查過的帳號還是查得到。登入的時候則是 PAM（Pluggable Authentication Modules，登入驗證層）去呼叫 sssd 驗證密碼，並呼叫 <code>pam_mkhomedir</code> 在第一次登入時建立家目錄。</p>
+        <figure class="fig">
+          <div class="fig__wrap">
+<svg viewBox="0 0 736 268" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="u5-flow-title u5-flow-desc">
+<title id="u5-flow-title">用戶端查 LDAP 帳號的路徑</title>
+<desc id="u5-flow-desc">使用者打 id 或 getent，系統依 nsswitch.conf 先查本機檔案，查不到再問 sssd，sssd 連到 LDAP 伺服器；登入時 PAM 也呼叫 sssd 驗證，並用 pam_mkhomedir 建立家目錄。</desc>
+<defs><marker id="u5-flow-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head" points="0 0, 8 3, 0 6"/></marker></defs>
+<line class="dg-line" x1="148" y1="52" x2="196" y2="52" marker-end="url(#u5-flow-arrow)"/>
+<line class="dg-line" x1="384" y1="52" x2="432" y2="52" marker-end="url(#u5-flow-arrow)"/>
+<line class="dg-line" x1="290" y1="80" x2="290" y2="140" marker-end="url(#u5-flow-arrow)"/>
+<line class="dg-line" x1="148" y1="172" x2="196" y2="172" marker-end="url(#u5-flow-arrow)"/>
+<line class="dg-line" x1="384" y1="172" x2="432" y2="172" marker-end="url(#u5-flow-arrow)"/>
+<rect class="dg-mask" x="388" y="28" width="40" height="16" rx="2"/><text class="dg-label" x="408" y="41" text-anchor="middle">1 先找</text>
+<rect class="dg-mask" x="298" y="102" width="56" height="16" rx="2"/><text class="dg-label" x="326" y="115" text-anchor="middle">2 查不到</text>
+<rect class="dg-mask" x="0" y="24" width="148" height="56" rx="6"/><rect class="dg-box" x="0" y="24" width="148" height="56" rx="6"/>
+<text class="dg-name" x="74" y="48" text-anchor="middle">你打的指令</text><text class="dg-sub" x="74" y="66" text-anchor="middle">id, getent, ls -l</text>
+<rect class="dg-mask" x="196" y="24" width="188" height="56" rx="6"/><rect class="dg-focal" x="196" y="24" width="188" height="56" rx="6"/>
+<text class="dg-name" x="290" y="48" text-anchor="middle">NSS 名稱查詢順序</text><text class="dg-sub" x="290" y="66" text-anchor="middle">/etc/nsswitch.conf</text>
+<rect class="dg-mask" x="432" y="24" width="304" height="56" rx="6"/><rect class="dg-store" x="432" y="24" width="304" height="56" rx="6"/>
+<text class="dg-name" x="584" y="48" text-anchor="middle">本機檔案</text><text class="dg-sub" x="584" y="66" text-anchor="middle">/etc/passwd, /etc/group</text>
+<rect class="dg-mask" x="0" y="140" width="148" height="64" rx="6"/><rect class="dg-box" x="0" y="140" width="148" height="64" rx="6"/>
+<text class="dg-name" x="74" y="164" text-anchor="middle">登入時的 PAM</text><text class="dg-sub" x="74" y="184" text-anchor="middle">pam_sss</text><text class="dg-sub" x="74" y="198" text-anchor="middle">pam_mkhomedir</text>
+<rect class="dg-mask" x="196" y="140" width="188" height="64" rx="6"/><rect class="dg-focal" x="196" y="140" width="188" height="64" rx="6"/>
+<text class="dg-name" x="290" y="164" text-anchor="middle">sssd 常駐程式</text><text class="dg-sub" x="290" y="184" text-anchor="middle">/etc/sssd/sssd.conf</text>
+<rect class="dg-mask" x="432" y="140" width="304" height="64" rx="6"/><rect class="dg-box" x="432" y="140" width="304" height="64" rx="6"/>
+<text class="dg-name" x="584" y="164" text-anchor="middle">LDAP 伺服器</text><text class="dg-sub" x="584" y="184" text-anchor="middle">ldap://node02</text>
+<text class="dg-note" x="0" y="252">實考是兩台主機：用戶端設 sssd，伺服器已備好；本篇示範把兩者放同一台。</text>
+</svg>
+          </div>
+          <figcaption>圖 1　查一個帳號的路徑。綠色兩格是你要設定的地方：nsswitch.conf 在安裝 libnss-sss 時就會自動加好，sssd.conf 要自己寫。</figcaption>
+        </figure>
+        <p>上面出現幾個 LDAP 名詞：<code>objectClass</code> 是「這筆資料是哪一類」，決定它可以有哪些欄位；<code>posixAccount</code> 代表它是一個可以當 Linux 使用者的帳號，<code>posixGroup</code> 代表是 Linux 群組；<code>ou</code>（organizationalUnit）是組織裡的「單位」資料夾，<code>dc</code>（domain component）是網域名稱的一段（lab.example 拆成 dc=lab 與 dc=example）。</p>
+        <p>sssd 與較舊的做法 nslcd（<code>libnss-ldapd</code>）作用相同。Ubuntu 官方文件與本站題目都用 sssd，本篇也只講 sssd。</p>
+        <p>實測還有兩個現象：<code>getent passwd</code>（不指定名字）不會列出 LDAP 的帳號，因為 sssd 預設不「列舉」全部帳號，要指名查，例如 <code>getent passwd jdoe</code>；<code>sssd</code> 剛安裝好時是關著的，要寫好設定檔才能啟動。</p>
+
+        <h2 id="commands">3. 常用指令與設定檔</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th>要做的事</th><th>指令或設定</th></tr></thead>
+          <tbody>
+            <tr><td>安裝用戶端套件</td><td><code>apt install sssd-ldap libnss-sss libpam-sss ldap-utils</code>。<code>sssd-ldap</code> 是 sssd 與 LDAP 的連接元件，<code>libnss-sss</code> 讓系統查帳號時會問 sssd，<code>libpam-sss</code> 讓登入也問 sssd，<code>ldap-utils</code> 提供 <code>ldapsearch</code></td></tr>
+            <tr><td>sssd 的設定檔</td><td><code>/etc/sssd/sssd.conf</code>：<strong>擁有者必須是 root、權限必須是 600</strong>，否則 sssd 拒絕啟動（實測）</td></tr>
+            <tr><td>設定檔最少要有的項目</td><td><code>[sssd]</code> 區塊：<code>services = nss, pam</code>、<code>domains = 網域名</code>；<code>[domain/網域名]</code> 區塊：<code>id_provider = ldap</code>、<code>auth_provider = ldap</code>、<code>ldap_uri = ldap://主機</code>、<code>ldap_search_base = dc=...</code></td></tr>
+            <tr><td>啟動並設成開機自動啟動</td><td><code>systemctl enable sssd</code>、<code>systemctl restart sssd</code></td></tr>
+            <tr><td>先確認伺服器查得到</td><td><code>ldapsearch -x -H ldap://主機 -b dc=lab,dc=example '(uid=jdoe)'</code>（<code>-x</code> 是不用密碼的匿名查詢，<code>-b</code> 是搜尋起點）</td></tr>
+            <tr><td>確認用戶端查得到</td><td><code>getent passwd jdoe</code>、<code>getent group devops</code>、<code>id jdoe</code></td></tr>
+            <tr><td>確認不是本機帳號</td><td><code>getent -s sss passwd jdoe</code>（只問 sssd）；<code>getent -s files passwd jdoe</code>（只查本機，應該查不到）</td></tr>
+            <tr><td>清除 sssd 的快取</td><td><code>sss_cache -E</code>（這個指令在 <code>sssd-tools</code> 套件裡，要另外裝；也可以 <code>systemctl restart sssd</code>）</td></tr>
+            <tr><td>第一次登入自動建家目錄</td><td><code>pam-auth-update --enable mkhomedir</code></td></tr>
+            <tr><td>測試登入並建出家目錄</td><td><code>su - jdoe</code> 或 <code>su - jdoe -c pwd</code></td></tr>
+          </tbody>
+        </table></div>
+        <p>兩個實考可能碰到的邊界（2026-12-10 在同一台測試機實測，不在上面那 8 個區塊裡）：</p>
+        <ul>
+          <li><strong>伺服器不允許匿名查詢</strong>：要在 <code>[domain/…]</code> 區塊加 <code>ldap_default_bind_dn</code>（用哪個帳號登入查詢）與 <code>ldap_default_authtok</code>（那個帳號的密碼）。要注意「不允許匿名」有兩種設法，效果不同。slapd 的 <code>olcDisallows: bind_anon</code> 只禁止「用匿名身分登入」，匿名的 <code>ldapsearch -x</code> 會被擋（<code>Inappropriate authentication (48)</code>），但 sssd 沒設帳號時根本不做登入動作（除錯日誌寫 <code>No authentication requested</code>），所以 <code>getent passwd jdoe</code> 照樣查得到，加不加 bind_dn 都一樣。真正擋得住 sssd 的是 <code>olcRequires: authc</code>（所有操作都要先驗證身分）：設了以後匿名的 <code>ldapsearch -x</code> 回 <code>Server is unwilling to perform (53)</code>，sssd 不設帳號時 <code>getent passwd jdoe</code> 沒有輸出、結束碼 2；加上 <code>ldap_default_bind_dn</code> 與 <code>ldap_default_authtok</code>（測試用一個 <code>simpleSecurityObject</code> 類型的 <code>cn=reader</code> 帳號）後查得到，<code>id jdoe</code> 也有群組。只設 bind_dn 沒設 authtok，或密碼寫錯，一樣查不到。</li>
+          <li><strong>伺服器的群組用 <code>groupOfNames</code> 加 <code>member</code>（值是成員的完整 DN）</strong>：先說明 Ubuntu 的 slapd 預設結構，<code>groupOfNames</code> 不能和 <code>posixGroup</code> 放在同一筆資料（<code>ldapadd</code> 回 <code>invalid structural object class chain</code>），而 sssd 需要 <code>gidNumber</code> 才認得群組。實測兩種寫法：(1) <code>posixGroup</code> 加 <code>extensibleObject</code>，再放 <code>member</code>：預設的 <code>ldap_schema</code>（rfc2307）查得到群組，但成員是空的，<code>id jdoe</code> 沒有這個群組；加了 <code>ldap_schema = rfc2307bis</code> 後，<code>id jdoe</code> 出現 <code>20003(gx)</code>，<code>getent group gx</code> 列出 jdoe。(2) 物件類別是 <code>groupOfNames</code>（為了放 gidNumber 另加 <code>extensibleObject</code>）：只加 <code>rfc2307bis</code> 仍然查不到，還要再加 <code>ldap_group_object_class = groupOfNames</code>（告訴 sssd 去找哪種類別的群組），<code>getent group gy</code> 才有成員 jdoe；只加後者不加 <code>rfc2307bis</code>，群組查得到但成員是空的。沒有 gidNumber 的純 <code>groupOfNames</code>，怎麼設都看不到。實考遇到時，先用 <code>ldapsearch</code> 看群組的 <code>objectClass</code> 與屬性，再決定要加哪幾行。</li>
+        </ul>
+        <p>關於連線安全：題目為了簡化，用的是沒加密的 <code>ldap://</code>，所以 sssd.conf 要加 <code>ldap_auth_disable_tls_never_use_in_production = true</code>（這行名字就在警告你：正式環境不要用）。真實環境應使用加密連線（<code>ldaps://</code> 或 start_tls，並設定 CA 憑證），細節見延伸閱讀的 Ubuntu 官方文件。</p>
+
+        <h2 id="steps">4. 實作步驟</h2>
+        <p>先看整體流程。這張圖是「用戶端」要做的六步，實考只做這一邊：</p>
+        <figure class="fig">
+          <div class="fig__wrap">
+<svg viewBox="0 0 736 316" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="u5-steps-title u5-steps-desc">
+<title id="u5-steps-title">設定 sssd 使用 LDAP 帳號的流程</title>
+<desc id="u5-steps-desc">依序安裝套件、寫 sssd.conf 並設權限 600、啟動 sssd、用 pam-auth-update 開啟自動建家目錄、用 su 登入一次、最後驗證查得到帳號；查不到就找原因（ldapsearch、設定檔權限、快取），修好再驗證。</desc>
+<defs><marker id="u5-steps-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head" points="0 0, 8 3, 0 6"/></marker></defs>
+<line class="dg-line" x1="160" y1="52" x2="190" y2="52" marker-end="url(#u5-steps-arrow)"/>
+<line class="dg-line" x1="352" y1="52" x2="382" y2="52" marker-end="url(#u5-steps-arrow)"/>
+<line class="dg-line" x1="544" y1="52" x2="574" y2="52" marker-end="url(#u5-steps-arrow)"/>
+<line class="dg-line" x1="656" y1="80" x2="656" y2="134" marker-end="url(#u5-steps-arrow)"/>
+<line class="dg-line" x1="576" y1="164" x2="546" y2="164" marker-end="url(#u5-steps-arrow)"/>
+<line class="dg-line" x1="384" y1="164" x2="330" y2="164" marker-end="url(#u5-steps-arrow)"/>
+<line class="dg-line" x1="216" y1="164" x2="162" y2="164" marker-end="url(#u5-steps-arrow)"/>
+<line class="dg-line" x1="272" y1="200" x2="272" y2="242" marker-end="url(#u5-steps-arrow)"/>
+<path class="dg-line" d="M352 272 H456 Q464 272 464 264 V194" marker-end="url(#u5-steps-arrow)"/>
+<rect class="dg-mask" x="166" y="142" width="44" height="16" rx="2"/><text class="dg-label" x="188" y="155" text-anchor="middle">查得到</text>
+<rect class="dg-mask" x="280" y="214" width="44" height="16" rx="2"/><text class="dg-label" x="302" y="227" text-anchor="middle">查不到</text>
+<rect class="dg-mask" x="376" y="250" width="56" height="16" rx="2"/><text class="dg-label" x="404" y="263" text-anchor="middle">再試一次</text>
+<rect class="dg-mask" x="0" y="24" width="160" height="56" rx="6"/><rect class="dg-box" x="0" y="24" width="160" height="56" rx="6"/>
+<text class="dg-name" x="80" y="48" text-anchor="middle">1 裝套件</text><text class="dg-sub" x="80" y="66" text-anchor="middle">sssd-ldap + libnss</text>
+<rect class="dg-mask" x="192" y="24" width="160" height="56" rx="6"/><rect class="dg-box" x="192" y="24" width="160" height="56" rx="6"/>
+<text class="dg-name" x="272" y="48" text-anchor="middle">2 寫設定檔</text><text class="dg-sub" x="272" y="66" text-anchor="middle">sssd.conf, chmod 600</text>
+<rect class="dg-mask" x="384" y="24" width="160" height="56" rx="6"/><rect class="dg-box" x="384" y="24" width="160" height="56" rx="6"/>
+<text class="dg-name" x="464" y="48" text-anchor="middle">3 啟動 sssd</text><text class="dg-sub" x="464" y="66" text-anchor="middle">systemctl restart</text>
+<rect class="dg-mask" x="576" y="24" width="160" height="56" rx="6"/><rect class="dg-box" x="576" y="24" width="160" height="56" rx="6"/>
+<text class="dg-name" x="656" y="48" text-anchor="middle">4 開家目錄功能</text><text class="dg-sub" x="656" y="66" text-anchor="middle">pam-auth-update</text>
+<rect class="dg-mask" x="576" y="136" width="160" height="56" rx="6"/><rect class="dg-box" x="576" y="136" width="160" height="56" rx="6"/>
+<text class="dg-name" x="656" y="160" text-anchor="middle">5 登入一次</text><text class="dg-sub" x="656" y="178" text-anchor="middle">su - jdoe -c pwd</text>
+<rect class="dg-mask" x="384" y="136" width="160" height="56" rx="6"/><rect class="dg-focal" x="384" y="136" width="160" height="56" rx="6"/>
+<text class="dg-name" x="464" y="160" text-anchor="middle">6 驗證</text><text class="dg-sub" x="464" y="178" text-anchor="middle">getent, id</text>
+<polygon class="dg-mask" points="216,164 272,128 328,164 272,200"/><polygon class="dg-box" points="216,164 272,128 328,164 272,200"/>
+<text class="dg-name" x="272" y="168" text-anchor="middle">查得到嗎？</text>
+<rect class="dg-mask" x="192" y="244" width="160" height="56" rx="6"/><rect class="dg-box" x="192" y="244" width="160" height="56" rx="6"/>
+<text class="dg-name" x="272" y="268" text-anchor="middle">找原因</text><text class="dg-sub" x="272" y="286" text-anchor="middle">ldapsearch, sss_cache</text>
+<rect class="dg-mask" x="0" y="136" width="160" height="56" rx="20"/><rect class="dg-box" x="0" y="136" width="160" height="56" rx="20"/>
+<text class="dg-name" x="80" y="160" text-anchor="middle">完成</text><text class="dg-sub" x="80" y="178" text-anchor="middle">sssd 要 enable</text>
+<text class="dg-note" x="496" y="244">查不到的常見原因：</text><text class="dg-sub" x="496" y="264">sssd.conf 權限不是 600</text><text class="dg-note" x="496" y="284">base DN 或位址寫錯、快取沒清</text>
+</svg>
+          </div>
+          <figcaption>圖 2　用戶端的設定流程。第 6 步查不到時，先用 <code>ldapsearch</code> 確認伺服器端查得到，再回頭檢查 sssd.conf 的權限、位址與 base DN。</figcaption>
+        </figure>
+        <p>實考時照下面做，伺服器位址換成題目給的：</p>
+<pre>apt install -y sssd-ldap libnss-sss libpam-sss ldap-utils
+# 寫 /etc/sssd/sssd.conf（內容見 4-3），其中 ldap_uri = ldap://node02
+chmod 600 /etc/sssd/sssd.conf
+systemctl enable sssd
+systemctl restart sssd
+pam-auth-update --enable mkhomedir
+su - jdoe -c pwd
+getent passwd jdoe</pre>
+        <p>下面是單機完整演練，全部以 root 執行，先打 <code>sudo -i</code>。</p>
+        <h3>4-1 （示範用）準備 LDAP 伺服器</h3>
+        <p>實考時伺服器已經有了，這一步與下一步是為了讓單機也能練習。先裝 <code>slapd</code>（OpenLDAP 伺服器）：用 <code>debconf-set-selections</code> 預先回答安裝時會問的問題，網域設成 <code>lab.example</code>（對應 base DN 的 <code>dc=lab,dc=example</code>），管理者密碼用 <code>openssl rand</code> 隨機產生，存在變數 <code>pw</code> 裡，下一個區塊還要用。</p>
+<pre data-run><code>export DEBIAN_FRONTEND=noninteractive
+pw=$(openssl rand -hex 16)
+debconf-set-selections &lt;&lt;EOF
+slapd slapd/no_configuration boolean false
+slapd slapd/domain string lab.example
+slapd shared/organization string Lab
+slapd slapd/password1 password $pw
+slapd slapd/password2 password $pw
+slapd slapd/purge_database boolean true
+slapd slapd/move_old_database boolean true
+EOF
+apt-get update -qq
+apt-get install -y -qq slapd ldap-utils &gt;/dev/null
+systemctl is-active slapd</code></pre>
+        <p>下面的 <code>&lt;&lt;EOF</code> 與 <code>&lt;&lt;'EOF'</code> 差別：兩種都是「到單獨一行 EOF 為止都當文字」，沒有引號的 <code>EOF</code> 會把文字裡的 <code>$pw</code> 換成變數的值（上一個區塊需要這樣）；加了單引號的 <code>'EOF'</code> 則原封不動照寫（寫設定檔、LDIF 時用，避免裡面的 <code>$</code> 被換掉）。</p>
+        <p>再把資料匯進去：兩個部門（people、groups）、使用者 jdoe（UID 10010，主要群組 GID 20000），以及兩個群組：devops（GID 20000，成員 jdoe）、research（GID 20001，成員也有 jdoe）。<code>ldapadd</code> 要用管理者的 DN 與密碼（<code>-D</code> 是用哪個身分登入，<code>-w</code> 是密碼）。</p>
+        <p>網路上常見的 <code>ldapadd -Y EXTERNAL -H ldapi:///</code> 在 Ubuntu 24.04 的 slapd 會失敗，實測訊息是 <code>Insufficient access (50)</code>、<code>no write access to parent</code>，所以這裡一律用管理者帳號。成功的樣子：印出五行 <code>adding new entry</code>。</p>
+<pre data-run><code>cat &gt; /root/lab.ldif &lt;&lt;'EOF'
+dn: ou=people,dc=lab,dc=example
+objectClass: organizationalUnit
+ou: people
+
+dn: ou=groups,dc=lab,dc=example
+objectClass: organizationalUnit
+ou: groups
+
+dn: uid=jdoe,ou=people,dc=lab,dc=example
+objectClass: inetOrgPerson
+objectClass: posixAccount
+objectClass: shadowAccount
+uid: jdoe
+cn: jdoe
+sn: jdoe
+uidNumber: 10010
+gidNumber: 20000
+homeDirectory: /home/jdoe
+loginShell: /bin/bash
+
+dn: cn=devops,ou=groups,dc=lab,dc=example
+objectClass: posixGroup
+cn: devops
+gidNumber: 20000
+memberUid: jdoe
+
+dn: cn=research,ou=groups,dc=lab,dc=example
+objectClass: posixGroup
+cn: research
+gidNumber: 20001
+memberUid: jdoe
+EOF
+ldapadd -x -H ldap://localhost -D cn=admin,dc=lab,dc=example -w "$pw" -f /root/lab.ldif
+rm -f /root/lab.ldif</code></pre>
+        <h3>4-2 先確認伺服器查得到</h3>
+        <p>用戶端的設定一出錯就很難找原因，所以第一件事是繞過 sssd，直接問伺服器。<code>-x</code> 是匿名查詢，<code>-LLL</code> 讓輸出乾淨一點，最後面列出的是想看的屬性。成功的樣子：看到 jdoe 的 uidNumber 是 10010，以及兩個群組。實考時把 <code>localhost</code> 換成題目給的主機。</p>
+<pre data-run><code>ldapsearch -x -LLL -H ldap://localhost -b dc=lab,dc=example '(uid=jdoe)' uid uidNumber gidNumber homeDirectory loginShell
+ldapsearch -x -LLL -H ldap://localhost -b ou=groups,dc=lab,dc=example '(objectClass=posixGroup)' cn gidNumber memberUid</code></pre>
+        <h3>4-3 用戶端：裝套件、寫設定、啟動 sssd</h3>
+        <p>裝完套件後看一眼 <code>/etc/nsswitch.conf</code>：<code>passwd</code> 與 <code>group</code> 那兩行後面已經自動多了 <code>sss</code>（實測 <code>files systemd sss</code>）。接著寫 sssd.conf：<code>services</code> 是要提供哪些服務（<code>nss</code> 負責查帳號、<code>pam</code> 負責登入驗證），<code>domains</code> 指向下面的 <code>[domain/lab]</code>，<code>ldap_uri</code> 是伺服器位址，<code>ldap_search_base</code> 是搜尋起點。寫好一定要改權限成 600。最後的 <code>for</code> 迴圈是在等 sssd 啟動好：<code>for _ in $(seq 1 10)</code> 是「重複最多 10 次」（<code>seq 1 10</code> 會產生 1 到 10 的數字），迴圈裡 <code>getent … &amp;&amp; break</code> 的意思是「查得到就跳出迴圈」，查不到就 <code>sleep 1</code> 等一秒再試。最後印出 jdoe 查到的結果。</p>
+<pre data-run><code>apt-get install -y -qq sssd-ldap libnss-sss libpam-sss &gt;/dev/null
+grep -E '^(passwd|group):' /etc/nsswitch.conf
+cat &gt; /etc/sssd/sssd.conf &lt;&lt;'EOF'
+[sssd]
+services = nss, pam
+domains = lab
+
+[domain/lab]
+id_provider = ldap
+auth_provider = ldap
+ldap_uri = ldap://localhost
+ldap_search_base = dc=lab,dc=example
+ldap_auth_disable_tls_never_use_in_production = true
+EOF
+chmod 600 /etc/sssd/sssd.conf
+systemctl enable sssd
+systemctl restart sssd
+for _ in $(seq 1 10); do getent passwd jdoe &gt;/dev/null &amp;&amp; break; sleep 1; done
+getent passwd jdoe</code></pre>
+        <p>成功的樣子：印出 <code>jdoe:*:10010:20000:jdoe:/home/jdoe:/bin/bash</code>。第二欄的 <code>*</code> 只是佔位符號，不代表有沒有密碼：實測不論 LDAP 裡有沒有 <code>userPassword</code>，這一欄都是 <code>*</code>，<code>getent shadow</code> 也查不到。密碼不會抄到本機，是登入時由 PAM 去問伺服器驗證。本篇只示範查得到帳號與建家目錄；真的要用密碼登入，伺服器那邊要有 <code>userPassword</code>，並走 PAM 驗證。</p>
+        <h3>4-4 自動建家目錄，並登入一次</h3>
+        <p>LDAP 帳號只是名單上的一筆資料，用戶端並沒有他的家目錄。<code>pam-auth-update --enable mkhomedir</code> 會在 PAM 設定裡加上 <code>pam_mkhomedir</code>，之後帳號第一次登入就會自動建立。接著用 <code>su - jdoe -c pwd</code> 以 jdoe 登入一次（<code>-c pwd</code> 是登入後只執行 pwd 就離開），<code>/home/jdoe</code> 就會被建出來，並且從 <code>/etc/skel</code> 複製預設檔案（見 U2）。成功的樣子：印出 <code>/home/jdoe</code>，<code>ls -ld</code> 顯示擁有者是 jdoe、群組是 devops。</p>
+<pre data-run><code>pam-auth-update --enable mkhomedir
+su - jdoe -c pwd
+ls -ld /home/jdoe</code></pre>
+        <h3>4-5 驗證</h3>
+        <p><code>getent -s sss</code> 只問 sssd，<code>getent -s files</code> 只看本機檔案：前者查得到、後者查不到，才證明帳號是從 LDAP 來的，而不是本機有同名帳號。<code>id jdoe</code> 要看到兩個群組，來自 LDAP 的 <code>memberUid</code>。</p>
+<pre data-run><code>getent -s sss passwd jdoe
+getent -s files passwd jdoe || echo "本機 /etc/passwd 沒有 jdoe，上面那行確實是從 LDAP 查到的"
+id jdoe
+getent group devops research</code></pre>
+        <h3>4-6 快取：改了資料卻看到舊的</h3>
+        <p>sssd 為了快，會把查過的資料暫存。伺服器端改了資料，用戶端可能一陣子都看到舊的。要立刻重查，用 <code>sss_cache -E</code>（把所有快取標成過期）。這個指令不在 sssd-ldap 套件裡，要另外裝 <code>sssd-tools</code>：</p>
+<pre data-run><code>apt-get install -y -qq sssd-tools &gt;/dev/null
+sss_cache -E
+getent passwd jdoe</code></pre>
+
+        <h2 id="persist">5. 讓設定撐過重開機</h2>
+        <ul>
+          <li>sssd 一定要 <code>systemctl enable</code>，不然重開機後它是關的，LDAP 帳號就查不到。用 <code>systemctl is-enabled sssd</code> 確認印出 <code>enabled</code>。</li>
+          <li><code>/etc/sssd/sssd.conf</code>、<code>/etc/nsswitch.conf</code>、PAM 設定與已經建好的家目錄都是檔案，重開機後還在。</li>
+          <li>實考是兩台主機：用戶端開機時網路與伺服器可能還沒好，sssd 會晚幾秒才連上，剛開機馬上查不到時，等一下再試。本站驗收也會等最多約 30 秒。</li>
+          <li>單機示範還要確認 <code>slapd</code> 也是 enabled（我們安裝時它預設就是）。實考的伺服器是另一台，不用管。</li>
+          <li>伺服器暫時連不上時，sssd 會用快取回答已經查過的帳號（實測：停掉 slapd 後 <code>getent passwd jdoe</code> 還是查得到）。所以「查得到」不代表現在連得上伺服器，排錯時要用 <code>ldapsearch</code> 確認。</li>
+        </ul>
+<pre data-run><code>systemctl is-enabled sssd
+systemctl is-enabled slapd
+stat -c '%a %U' /etc/sssd/sssd.conf</code></pre>
+
+        <h2 id="trouble">6. 常見錯誤</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th>現象</th><th>原因與處理</th></tr></thead>
+          <tbody>
+            <tr><td><code>systemctl restart sssd</code> 失敗，<code>journalctl -u sssd</code> 出現 <code>File ownership and permissions check failed</code></td><td>sssd.conf 的權限不是 600（實測 644 就會失敗）。<code>chmod 600 /etc/sssd/sssd.conf</code>，擁有者要是 root。</td></tr>
+            <tr><td><code>getent passwd jdoe</code> 沒有任何輸出（結束碼 2）</td><td>依序查：sssd 有沒有在跑（<code>systemctl status sssd</code>）；<code>ldap_uri</code> 與 <code>ldap_search_base</code> 有沒有打對（實測 base 寫錯就查不到）；用 <code>ldapsearch</code> 直接問伺服器，看資料在不在；改完設定後 <code>sss_cache -E</code> 或重啟 sssd。</td></tr>
+            <tr><td>查得到帳號，<code>id</code> 沒有群組</td><td>先用 <code>ldapsearch</code> 看伺服器的群組長怎樣：如果是 <code>posixGroup</code>，要有 <code>memberUid</code>，沒有的話是伺服器端資料問題，用戶端補救不了；如果是 <code>groupOfNames</code> 加 <code>member</code>，要在 sssd.conf 加 <code>ldap_schema = rfc2307bis</code>；如果群組的 <code>objectClass</code> 只有 <code>groupOfNames</code>、沒有 <code>posixGroup</code>，還要加 <code>ldap_group_object_class = groupOfNames</code>（實測，細節見上面「兩個實考可能碰到的邊界」）。</td></tr>
+            <tr><td><code>getent passwd</code>（不指定名字）看不到 LDAP 帳號</td><td>正常。sssd 預設不列舉所有帳號，要指名查（實測）。</td></tr>
+            <tr><td>登入成功但 <code>/home/帳號</code> 不存在，一登入就掉回 <code>/</code></td><td>沒開自動建家目錄：<code>pam-auth-update --enable mkhomedir</code>，再登入一次。</td></tr>
+            <tr><td>題目要查 LDAP 帳號，卻自己在本機建了同名帳號</td><td>本機檔案先被查，會蓋過 LDAP 的資料（UID 可能不同），驗收也會判錯。用 <code>getent -s files passwd 帳號</code> 檢查本機有沒有。</td></tr>
+            <tr><td><code>ldapadd -Y EXTERNAL</code> 出現 <code>Insufficient access (50)</code></td><td>Ubuntu 24.04 的 slapd 不讓 root 用這種方式寫資料。改用 <code>-x -D 管理者DN -w 密碼</code>（只有自己架伺服器時才會碰到）。</td></tr>
+            <tr><td><code>sss_cache: command not found</code></td><td>要另外裝 <code>sssd-tools</code>，或用 <code>systemctl restart sssd</code> 代替。</td></tr>
+          </tbody>
+        </table></div>
+
+        <h2 id="docs">7. 考場上查哪裡</h2>
+        <ul>
+          <li><code>man sssd.conf</code>：設定檔的區塊與通用選項（<code>id_provider</code>、<code>services</code>…）。</li>
+          <li><code>man sssd-ldap</code>：LDAP 專用選項，<code>ldap_uri</code>、<code>ldap_search_base</code> 都在這裡，最後有範例。</li>
+          <li><code>man ldapsearch</code>：<code>-x</code>、<code>-H</code>、<code>-b</code>、<code>-D</code> 的意思。</li>
+          <li><code>man nsswitch.conf</code>、<code>man pam-auth-update</code>：查詢順序與 PAM 設定工具。</li>
+          <li>題目通常會給 LDAP 伺服器位址與 base DN，照抄；不確定時先用 <code>ldapsearch</code> 驗證。</li>
+        </ul>
+        <h3>延伸閱讀（考試時不能用，平常學習用）</h3>
+        <ul>
+          <li><a href="https://documentation.ubuntu.com/server/how-to/sssd/with-ldap/" target="_blank" rel="noopener">Ubuntu Server 文件：How to set up SSSD with LDAP（含加密連線設定）</a></li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man5/sssd.conf.5.html" target="_blank" rel="noopener">Ubuntu man page：sssd.conf(5)</a></li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man1/ldapsearch.1.html" target="_blank" rel="noopener">Ubuntu man page：ldapsearch(1)</a></li>
+          <li><a href="https://man7.org/linux/man-pages/man5/nsswitch.conf.5.html" target="_blank" rel="noopener">man7.org：nsswitch.conf(5)</a></li>
+        </ul>
+
+        <h2 id="rhel">8. RHEL 系差異</h2>
+        <div class="box box--rhel"><span class="box__label">RHEL／Rocky／Alma 9 跟 Ubuntu 不一樣的地方（本站沒有在 RHEL 上實測，以下依官方說明與慣例）</span>
+          <ul>
+            <li>sssd 本身與 <code>/etc/sssd/sssd.conf</code> 的內容、權限 600 的規定相同。</li>
+            <li>套件名稱不同：RHEL 系是 <code>sssd</code>、<code>sssd-ldap</code>、<code>openldap-clients</code>（提供 ldapsearch），沒有 <code>libnss-sss</code>／<code>libpam-sss</code>。</li>
+            <li>設定 nsswitch 與 PAM 不用 <code>pam-auth-update</code>，改用 <code>authselect</code>，例如 <code>authselect select sssd with-mkhomedir</code>；自動建家目錄需要 <code>oddjob-mkhomedir</code> 套件與 <code>oddjobd</code> 服務。</li>
+            <li>RHEL 系的 SELinux 與防火牆可能擋住 LDAP 連線（389 埠），遇到查不到時也要看這兩個。</li>
+          </ul>
+        </div>
+
+        <h2 id="quiz">9. 自我檢查</h2>
+        <div class="quiz">
+          <details><summary>sssd 的設定寫好了，<code>systemctl restart sssd</code> 卻失敗，第一個該檢查什麼？</summary><p>設定檔權限：<code>/etc/sssd/sssd.conf</code> 必須是 root 擁有、權限 600。用 <code>ls -l</code> 看，不對就 <code>chmod 600</code>。再看 <code>journalctl -u sssd</code> 的錯誤訊息。</p></details>
+          <details><summary>怎麼證明 <code>getent passwd jdoe</code> 看到的是 LDAP 帳號，不是本機帳號？</summary><p><code>getent -s sss passwd jdoe</code> 查得到，而 <code>getent -s files passwd jdoe</code> 查不到（或 <code>grep jdoe /etc/passwd</code> 沒有結果）。</p></details>
+          <details><summary>LDAP 使用者第一次登入後 <code>/home/jdoe</code> 沒有出現，缺了什麼設定？</summary><p>沒開 <code>pam_mkhomedir</code>。<code>pam-auth-update --enable mkhomedir</code> 之後再登入一次。</p></details>
+        </div>
+
+        <h2 id="practice">10. 去練習</h2>
+        <p>下面的題目會開兩台 Ubuntu：node02 已經架好 LDAP 伺服器，你在 node01 設定 sssd，驗收會先檢查一次，再重開所有主機，確認帳號重開機後還查得到。</p>
+        <div class="related" id="related"></div>
+        <div class="note__next" id="note-next"></div>
+      </article>
+    </div>
+  </main>
+
+  <footer class="footer">
+    <div class="footer__inner">
+      本筆記依 sssd 2.9.4、OpenLDAP 2.6（Ubuntu 24.04）的 man page 與實機操作撰寫，2026-12-10 在 Ubuntu 24.04 測試機把 LDAP 伺服器與用戶端裝在同一台，執行過全部標示的指令。實考是兩台主機，本篇已在文字中標明差別。本站為個人練習用途，與 Linux Foundation、Canonical、Red Hat 無關。
+    </div>
+  </footer>
+</body>
+</html>

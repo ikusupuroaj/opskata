@@ -1,0 +1,314 @@
+<!doctype html>
+<!-- 學習筆記 S2：虛擬檔案系統。指令區塊標 data-run 的會由 scripts/run-note.js 抽出來在 Ubuntu 24.04 測試機上實際執行。 -->
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>S2 虛擬檔案系統｜基礎學習｜opskata 維運修煉場</title>
+  <link rel="icon" href="../assets/img/terminal-window.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../assets/css/style.css">
+  <script src="../assets/js/theme.js"></script>
+  <script src="../assets/js/lfcs.js" defer></script>
+  <script src="../assets/js/progress.js" defer></script>
+  <script src="../assets/js/note.js" defer></script>
+</head>
+<body>
+  <header class="nav">
+    <div class="nav__inner">
+      <a class="nav__brand" href="../"><span class="nav__dot" aria-hidden="true"></span>opskata 維運修煉場</a>
+      <span class="pill">預覽版</span>
+      <nav class="nav__menu" aria-label="主選單">
+        <a class="nav__link" href="./" aria-current="page">基礎學習</a>
+        <a class="nav__link" href="../practice.html">題目練習</a>
+        <a class="nav__link" href="../exam.html">模擬考</a>
+      </nav>
+      <span class="nav__spacer"></span>
+    </div>
+  </header>
+
+  <main class="page">
+    <div class="note-layout">
+      <nav class="note-toc" id="note-toc" aria-label="本頁目錄"></nav>
+      <article class="note" data-comp="S2">
+        <p class="note__crumb"><a href="./">基礎學習</a> › 儲存</p>
+        <h1 class="note__title">虛擬檔案系統：tmpfs、/proc、/sys 是什麼、怎麼用</h1>
+        <p class="note__en">S2 · Manage and configure the virtual file system</p>
+        <div class="note__meta"><span class="pill">儲存・權重 20%</span><span class="pill">Ubuntu 24.04 實測</span><span class="pill">約 15 分鐘</span></div>
+
+        <h2 id="exam">1. 這項能力考什麼</h2>
+        <p>Linux 把很多東西都做成「看起來像檔案」的樣子。有些真的存在磁碟上，有些只是核心（kernel，作業系統最底層、直接管理硬體與記憶體的那一塊）把「現在的狀態」排成資料夾與檔案給你讀。後者統稱<strong>虛擬檔案系統</strong>：打開它的檔案，不是讀磁碟，而是向核心問一句「現在是什麼狀況」。</p>
+        <p>這個題型常考的有三種：把一塊記憶體當成資料夾來用（tmpfs）、從 <code>/proc</code> 讀系統資訊、從 <code>/sys</code> 讀硬體資訊。實考題目是英文，通常長這樣：</p>
+        <ul>
+          <li>「在 <code>/mnt/cache</code> 掛一個 256 MiB 的 tmpfs，重開機後也要自動掛上」。</li>
+          <li>「從 <code>/proc/meminfo</code> 找出 <code>MemTotal</code>，把數字存到某個檔案」。</li>
+          <li>「找出預設網卡的 MAC 位址（網卡的硬體編號）」，答案藏在 <code>/sys/class/net/</code> 底下。</li>
+          <li>「把 <code>vm.swappiness</code> 設成 10，重開機後仍有效」（這個要用到 <code>sysctl</code>，第 3 段會講）。</li>
+        </ul>
+        <p>看到下列字眼就是這一項：</p>
+        <ul>
+          <li><code>tmpfs</code>、<code>ramfs</code>、<code>RAM disk</code>、<code>size=</code>（放在記憶體裡的暫存空間，和它的大小上限）</li>
+          <li><code>/proc</code>、<code>/sys</code>、<code>/dev</code>、<code>/run</code>（這幾個都是虛擬的資料夾）</li>
+          <li><code>procfs</code>、<code>sysfs</code>、<code>devtmpfs</code>（它們各自的檔案系統名稱）</li>
+          <li><code>kernel parameter</code>、<code>sysctl</code>（核心參數，用 <code>sysctl</code> 指令讀寫）</li>
+          <li><code>persistent</code>、<code>survive a reboot</code>（要撐過重開機）</li>
+        </ul>
+        <p>批改只看結果：tmpfs 的大小對不對、掛載點對不對、重開機後還在不在；讀出來的數字存在指定的檔案裡、內容正確。用什麼指令讀都可以。</p>
+
+        <h2 id="concept">2. 觀念</h2>
+        <p>先講一個前提：你下 <code>ls</code>、<code>cat</code> 這些指令時，程式並不知道檔案放在哪種磁碟上。核心裡有一層叫 <strong>VFS（Virtual File System，虛擬檔案系統層）</strong>，它像總機：所有程式都用同一套「開啟、讀、寫」的呼叫，VFS 再轉給背後真正負責的檔案系統（檔案存放與管理的方式）去處理。這就是為什麼 <code>cat</code> 可以讀磁碟上的 ext4 檔案，也可以讀 <code>/proc</code> 裡根本不在磁碟上的「檔案」。</p>
+        <figure class="fig">
+          <div class="fig__wrap">
+<svg viewBox="0 0 736 400" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="vfs-stack-title vfs-stack-desc">
+<title id="vfs-stack-title">VFS 把不同來源的檔案系統接成同一棵目錄樹</title>
+<desc id="vfs-stack-desc">程式與指令都透過核心裡的 VFS 層存取檔案；VFS 再分給 ext4 或 xfs（資料在磁碟）、tmpfs、proc、sysfs、devtmpfs（資料在記憶體與核心內部）。</desc>
+<defs><marker id="vfs-stack-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head" points="0 0, 8 3, 0 6"/></marker></defs>
+<line class="dg-line" x1="368" y1="72" x2="368" y2="110" marker-end="url(#vfs-stack-arrow)"/>
+<line class="dg-line" x1="64" y1="168" x2="64" y2="222" marker-end="url(#vfs-stack-arrow)"/>
+<line class="dg-line" x1="216" y1="168" x2="216" y2="222" marker-end="url(#vfs-stack-arrow)"/>
+<line class="dg-line" x1="368" y1="168" x2="368" y2="222" marker-end="url(#vfs-stack-arrow)"/>
+<line class="dg-line" x1="520" y1="168" x2="520" y2="222" marker-end="url(#vfs-stack-arrow)"/>
+<line class="dg-line" x1="672" y1="168" x2="672" y2="222" marker-end="url(#vfs-stack-arrow)"/>
+<line class="dg-line" x1="64" y1="280" x2="64" y2="326" marker-end="url(#vfs-stack-arrow)"/>
+<line class="dg-line" x1="216" y1="280" x2="216" y2="326" marker-end="url(#vfs-stack-arrow)"/>
+<line class="dg-line" x1="368" y1="280" x2="368" y2="326" marker-end="url(#vfs-stack-arrow)"/>
+<line class="dg-line" x1="520" y1="280" x2="520" y2="326" marker-end="url(#vfs-stack-arrow)"/>
+<line class="dg-line" x1="672" y1="280" x2="672" y2="326" marker-end="url(#vfs-stack-arrow)"/>
+<rect class="dg-mask" x="232" y="16" width="272" height="56" rx="6"/><rect class="dg-box" x="232" y="16" width="272" height="56" rx="6"/>
+<text class="dg-name" x="368" y="40" text-anchor="middle">程式與指令</text><text class="dg-sub" x="368" y="58" text-anchor="middle">ls、cat、df、mount</text>
+<rect class="dg-mask" x="0" y="112" width="736" height="56" rx="6"/><rect class="dg-focal" x="0" y="112" width="736" height="56" rx="6"/>
+<text class="dg-name" x="368" y="136" text-anchor="middle">VFS（核心裡的虛擬檔案系統層）</text><text class="dg-sub" x="368" y="154" text-anchor="middle">同一套開啟／讀／寫，再轉給各種檔案系統</text>
+<rect class="dg-mask" x="0" y="224" width="128" height="56" rx="6"/><rect class="dg-box" x="0" y="224" width="128" height="56" rx="6"/>
+<text class="dg-name" x="64" y="248" text-anchor="middle">ext4／xfs</text><text class="dg-sub" x="64" y="266" text-anchor="middle">一般的檔案</text>
+<rect class="dg-mask" x="152" y="224" width="128" height="56" rx="6"/><rect class="dg-box" x="152" y="224" width="128" height="56" rx="6"/>
+<text class="dg-name" x="216" y="248" text-anchor="middle">tmpfs</text><text class="dg-sub" x="216" y="266" text-anchor="middle">/run、/dev/shm</text>
+<rect class="dg-mask" x="304" y="224" width="128" height="56" rx="6"/><rect class="dg-box" x="304" y="224" width="128" height="56" rx="6"/>
+<text class="dg-name" x="368" y="248" text-anchor="middle">procfs</text><text class="dg-sub" x="368" y="266" text-anchor="middle">/proc</text>
+<rect class="dg-mask" x="456" y="224" width="128" height="56" rx="6"/><rect class="dg-box" x="456" y="224" width="128" height="56" rx="6"/>
+<text class="dg-name" x="520" y="248" text-anchor="middle">sysfs</text><text class="dg-sub" x="520" y="266" text-anchor="middle">/sys</text>
+<rect class="dg-mask" x="608" y="224" width="128" height="56" rx="6"/><rect class="dg-box" x="608" y="224" width="128" height="56" rx="6"/>
+<text class="dg-name" x="672" y="248" text-anchor="middle">devtmpfs</text><text class="dg-sub" x="672" y="266" text-anchor="middle">/dev</text>
+<rect class="dg-mask" x="0" y="328" width="128" height="56" rx="6"/><rect class="dg-store" x="0" y="328" width="128" height="56" rx="6"/>
+<text class="dg-name" x="64" y="352" text-anchor="middle">磁碟</text><text class="dg-sub" x="64" y="370" text-anchor="middle">關機後還在</text>
+<rect class="dg-mask" x="152" y="328" width="584" height="56" rx="6"/><rect class="dg-store" x="152" y="328" width="584" height="56" rx="6"/>
+<text class="dg-name" x="444" y="352" text-anchor="middle">記憶體與核心內部</text><text class="dg-sub" x="444" y="370" text-anchor="middle">關機或重開機就消失，每次開機重新產生</text>
+</svg>
+          </div>
+          <figcaption>圖 1　程式只看到同一棵目錄樹。最上面的核心層 VFS 負責把請求分給各個檔案系統：左邊那塊最後存到磁碟，其餘四種的內容都在記憶體或核心內部，重開機就消失。</figcaption>
+        </figure>
+        <p>下面這張表是 Ubuntu 24.04 開機後實際看到的虛擬檔案系統（用 <code>findmnt</code> 查得）。「掛載」的意思是把某個檔案系統接到目錄樹的某個資料夾（掛載點）上，之後打開那個資料夾，看到的就是它的內容：</p>
+        <div class="table-wrap"><table>
+          <thead><tr><th>掛載點</th><th>檔案系統</th><th>裡面是什麼</th><th>重開機後</th></tr></thead>
+          <tbody>
+            <tr><td><code>/proc</code></td><td><code>proc</code></td><td>系統與每個程序（process，正在執行的程式）的即時狀態：記憶體、CPU、掛載清單…</td><td>每次開機自動產生</td></tr>
+            <tr><td><code>/sys</code></td><td><code>sysfs</code></td><td>硬體與驅動程式的資訊：網卡、磁碟、電源…</td><td>每次開機自動產生</td></tr>
+            <tr><td><code>/dev</code></td><td><code>devtmpfs</code></td><td>裝置檔（例如磁碟 <code>/dev/sda</code>），開機時由核心建立</td><td>每次開機自動產生</td></tr>
+            <tr><td><code>/run</code>、<code>/dev/shm</code></td><td><code>tmpfs</code></td><td><code>/run</code> 放服務執行中才需要的暫存檔；<code>/dev/shm</code> 讓程式共用記憶體</td><td>清空</td></tr>
+            <tr><td><code>/sys/fs/cgroup</code></td><td><code>cgroup2</code></td><td>限制與統計各個服務用多少 CPU、記憶體（容器也靠它）。考試很少考</td><td>每次開機自動產生</td></tr>
+          </tbody>
+        </table></div>
+        <p><code>/proc</code>、<code>/sys</code>、<code>/dev</code> 這三個不用你設定，開機時系統自己掛好。你要自己動手的只有 <strong>tmpfs</strong>。</p>
+        <p>tmpfs 的運作方式：把一塊記憶體（RAM）當成資料夾用。優點是非常快；缺點是內容放在記憶體裡，關機或重開機就消失，所以只適合放暫存檔。幾個重點：</p>
+        <ul>
+          <li>用多少才佔多少記憶體：掛一個 256M 的 tmpfs，不代表一掛上就吃掉 256M，裡面存了多少檔案才用多少。</li>
+          <li><code>size=</code> 是上限。沒寫的話預設是實體記憶體的一半（實測這台 1 GB 記憶體的測試機，不指定大小的 tmpfs 顯示 478M）。</li>
+          <li>寫滿上限就會出現 <code>No space left on device</code>，和一般硬碟寫滿的錯誤一樣。</li>
+          <li>記憶體不夠時，tmpfs 的內容也有可能被系統換到 swap（磁碟上備用記憶體的區域，S5 會講）。</li>
+          <li>還有一個長得很像的 <strong>ramfs</strong>：它也放在記憶體裡，但沒有大小上限（可能把記憶體吃光）、也不會被換到 swap。所以一般都用 tmpfs，題目寫 <code>RAM disk</code> 時也是掛 tmpfs。</li>
+        </ul>
+
+        <h2 id="commands">3. 常用指令與設定檔</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th>要做的事</th><th>指令（通用）</th></tr></thead>
+          <tbody>
+            <tr><td>看目前有哪些掛載、各是什麼類型</td><td><code>findmnt</code>（樹狀）、<code>findmnt -t tmpfs</code>（只看某一種）、<code>df -hT</code>（含容量）、<code>cat /proc/mounts</code></td></tr>
+            <tr><td>看核心支援哪些檔案系統</td><td><code>cat /proc/filesystems</code>（開頭有 <code>nodev</code> 的是虛擬的，不需要磁碟裝置）</td></tr>
+            <tr><td>臨時掛一個 tmpfs</td><td><code>mount -t tmpfs -o size=64M tmpfs /mnt/cache</code></td></tr>
+            <tr><td>調整已掛上的 tmpfs 大小</td><td><code>mount -o remount,size=128M /mnt/cache</code>（內容不會消失）</td></tr>
+            <tr><td>永久掛載 tmpfs</td><td>在 <code>/etc/fstab</code> 加一行：<code>tmpfs /mnt/cache tmpfs size=256M 0 0</code></td></tr>
+            <tr><td>讀記憶體資訊</td><td><code>/proc/meminfo</code>（<code>MemTotal</code>、<code>MemAvailable</code>、<code>CommitLimit</code>…，單位是 kB）</td></tr>
+            <tr><td>讀 CPU 資訊</td><td><code>/proc/cpuinfo</code>（每個邏輯 CPU 一段，<code>grep -c ^processor</code> 數有幾個）</td></tr>
+            <tr><td>讀負載、開機多久</td><td><code>/proc/loadavg</code>、<code>/proc/uptime</code>（秒）</td></tr>
+            <tr><td>看某個程序的資訊</td><td><code>/proc/&lt;PID&gt;/</code>：<code>status</code>、<code>cmdline</code>、<code>fd/</code>（它開著的檔案）。PID 是程序編號，用 <code>ps</code> 或 <code>pgrep</code> 查</td></tr>
+            <tr><td>讀硬體屬性</td><td><code>/sys/class/net/&lt;網卡&gt;/address</code>（MAC 位址）、<code>/sys/block/&lt;磁碟&gt;/size</code>（磁碟大小，單位是 512 位元組的磁區數）</td></tr>
+            <tr><td>讀或改核心參數</td><td><code>sysctl vm.swappiness</code>（讀）、<code>sysctl -w vm.swappiness=10</code>（改，立即生效）；參數也能在 <code>/proc/sys/</code> 底下用 <code>cat</code> 讀，點換成斜線：<code>vm.swappiness</code> 就是 <code>/proc/sys/vm/swappiness</code></td></tr>
+            <tr><td>讓核心參數撐過重開機</td><td>寫進 <code>/etc/sysctl.d/99-自取名稱.conf</code>，再執行 <code>sysctl --system</code> 套用</td></tr>
+          </tbody>
+        </table></div>
+        <p>設定檔要記兩個：<code>/etc/fstab</code>（開機自動掛載，tmpfs 也寫在這裡，欄位說明見 <code>man fstab</code>：裝置、掛載點、類型、選項、dump、fsck 順序，共六欄），以及 <code>/etc/sysctl.d/*.conf</code>（開機時套用的核心參數）。tmpfs 沒有真正的「裝置」，第一欄寫 <code>tmpfs</code> 這個字就行。</p>
+
+        <h2 id="steps">4. 實作步驟</h2>
+        <p>遇到「要找某個系統資訊」或「要放暫存資料」時，不確定該用哪一個，照下面這張圖由左到右問自己，第一個答「是」的就是答案。下面的步驟全部以 root（系統管理員帳號）執行，先打 <code>sudo -i</code> 切換成 root。</p>
+        <figure class="fig">
+          <div class="fig__wrap">
+<svg viewBox="0 0 736 288" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="vfs-flow-title vfs-flow-desc">
+<title id="vfs-flow-title">該用 tmpfs、/sys、sysctl 還是 /proc 的判斷順序</title>
+<desc id="vfs-flow-desc">依序問三個問題：要放暫存檔案就用 tmpfs；要看硬體屬性就讀 /sys；要改核心參數就用 sysctl；三個都不是，就是讀目前系統狀態，去 /proc 找。</desc>
+<defs><marker id="vfs-flow-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head" points="0 0, 8 3, 0 6"/></marker></defs>
+<line class="dg-line" x1="152" y1="80" x2="202" y2="80" marker-end="url(#vfs-flow-arrow)"/>
+<line class="dg-line" x1="356" y1="80" x2="406" y2="80" marker-end="url(#vfs-flow-arrow)"/>
+<line class="dg-line" x1="560" y1="80" x2="606" y2="80" marker-end="url(#vfs-flow-arrow)"/>
+<line class="dg-line" x1="76" y1="120" x2="76" y2="174" marker-end="url(#vfs-flow-arrow)"/>
+<line class="dg-line" x1="280" y1="120" x2="280" y2="174" marker-end="url(#vfs-flow-arrow)"/>
+<line class="dg-line" x1="484" y1="120" x2="484" y2="174" marker-end="url(#vfs-flow-arrow)"/>
+<rect class="dg-mask" x="166" y="52" width="24" height="16" rx="2"/><text class="dg-label" x="178" y="65" text-anchor="middle">否</text>
+<rect class="dg-mask" x="370" y="52" width="24" height="16" rx="2"/><text class="dg-label" x="382" y="65" text-anchor="middle">否</text>
+<rect class="dg-mask" x="574" y="52" width="24" height="16" rx="2"/><text class="dg-label" x="586" y="65" text-anchor="middle">否</text>
+<rect class="dg-mask" x="86" y="140" width="24" height="16" rx="2"/><text class="dg-label" x="98" y="153" text-anchor="middle">是</text>
+<rect class="dg-mask" x="290" y="140" width="24" height="16" rx="2"/><text class="dg-label" x="302" y="153" text-anchor="middle">是</text>
+<rect class="dg-mask" x="494" y="140" width="24" height="16" rx="2"/><text class="dg-label" x="506" y="153" text-anchor="middle">是</text>
+<polygon class="dg-mask" points="0,80 76,40 152,80 76,120"/><polygon class="dg-box" points="0,80 76,40 152,80 76,120"/>
+<text class="dg-name" x="76" y="84" text-anchor="middle">要放暫存檔案？</text>
+<polygon class="dg-mask" points="204,80 280,40 356,80 280,120"/><polygon class="dg-box" points="204,80 280,40 356,80 280,120"/>
+<text class="dg-name" x="280" y="84" text-anchor="middle">要看硬體屬性？</text>
+<polygon class="dg-mask" points="408,80 484,40 560,80 484,120"/><polygon class="dg-box" points="408,80 484,40 560,80 484,120"/>
+<text class="dg-name" x="484" y="84" text-anchor="middle">要改核心參數？</text>
+<rect class="dg-mask" x="0" y="176" width="152" height="56" rx="6"/><rect class="dg-box" x="0" y="176" width="152" height="56" rx="6"/>
+<text class="dg-name" x="76" y="200" text-anchor="middle">tmpfs</text><text class="dg-sub" x="76" y="218" text-anchor="middle">mount -t tmpfs</text>
+<rect class="dg-mask" x="204" y="176" width="152" height="56" rx="6"/><rect class="dg-box" x="204" y="176" width="152" height="56" rx="6"/>
+<text class="dg-name" x="280" y="200" text-anchor="middle">/sys</text><text class="dg-sub" x="280" y="218" text-anchor="middle">/sys/class/net/…</text>
+<rect class="dg-mask" x="408" y="176" width="152" height="56" rx="6"/><rect class="dg-box" x="408" y="176" width="152" height="56" rx="6"/>
+<text class="dg-name" x="484" y="200" text-anchor="middle">sysctl</text><text class="dg-sub" x="484" y="218" text-anchor="middle">sysctl -w、sysctl.d</text>
+<rect class="dg-mask" x="608" y="52" width="128" height="56" rx="6"/><rect class="dg-focal" x="608" y="52" width="128" height="56" rx="6"/>
+<text class="dg-name" x="672" y="76" text-anchor="middle">/proc</text><text class="dg-sub" x="672" y="94" text-anchor="middle">cat /proc/meminfo</text>
+<text class="dg-note" x="0" y="268">三個都不是，就是想知道「系統現在的狀態」，去 /proc 找。</text>
+</svg>
+          </div>
+          <figcaption>圖 2　四種情況對應四個地方。往右依序問，三個問題都答「否」才輪到 /proc。</figcaption>
+        </figure>
+        <h3>4-1 臨時掛一個 tmpfs，看它的行為</h3>
+        <p>下面六行：建立掛載點目錄 <code>/mnt/cache</code>；用 <code>mount -t tmpfs -o size=64M</code> 掛上一個上限 64 MiB 的 tmpfs（<code>-t</code> 指定類型，<code>-o</code> 給選項）；<code>df -h</code> 看容量；<code>findmnt</code> 看掛載選項；再寫一個檔案進去確認能用。成功的樣子是 <code>df</code> 顯示 <code>tmpfs</code> 64M，<code>findmnt</code> 的 OPTIONS 欄有 <code>size=65536k</code>（65536 kB 就是 64 MiB）。</p>
+<pre data-run><code>mkdir -p /mnt/cache
+mount -t tmpfs -o size=64M tmpfs /mnt/cache
+df -h /mnt/cache
+findmnt /mnt/cache
+echo hello &gt; /mnt/cache/hello.txt
+ls -l /mnt/cache</code></pre>
+        <p>接著故意寫超過上限：寫一個 80 MiB 的檔案。<code>dd</code> 是複製資料的指令，這裡拿來產生指定大小的檔案：<code>if=/dev/zero</code> 是輸入來源（一個會源源不絕吐出 0 的特殊檔案），<code>of=</code> 是要寫到哪個檔案，<code>bs=1M</code> 是每次寫 1 MiB，<code>count=80</code> 是寫 80 次。64M 裝不下，輸出裡會有 <code>No space left on device</code>（所以 <code>tail</code> 要多留幾行才看得到）。最後的 <code>|| true</code> 只是讓示範腳本在這裡出錯後還能繼續，平常操作不用加。接著用 <code>remount</code> 把上限放大到 128M，同一個檔案就寫得進去，而且原本的 <code>hello.txt</code> 還在：</p>
+<pre data-run><code>dd if=/dev/zero of=/mnt/cache/big bs=1M count=80 2&gt;&amp;1 | tail -4 || true
+mount -o remount,size=128M /mnt/cache
+df -h /mnt/cache
+dd if=/dev/zero of=/mnt/cache/big bs=1M count=80 2&gt;&amp;1 | tail -1
+ls -l /mnt/cache
+rm /mnt/cache/big</code></pre>
+        <p>最後卸載（<code>umount</code>，把檔案系統從目錄上拆下來），再看資料夾：內容整個消失，因為資料只存在那塊記憶體裡。卸載後 <code>/mnt/cache</code> 回到一個普通的空資料夾，輸出 <code>0</code> 代表裡面沒有任何檔案。</p>
+<pre data-run><code>umount /mnt/cache
+ls -A /mnt/cache | wc -l</code></pre>
+        <h3>4-2 永久掛載 tmpfs（寫進 fstab）</h3>
+        <p>題目要求「重開機後仍要掛著」就一定要寫 <code>/etc/fstab</code>。這一行的意思是：裝置寫 <code>tmpfs</code>、掛載點 <code>/mnt/cache</code>、類型 <code>tmpfs</code>、選項 <code>size=256M</code>，後面兩個 <code>0</code> 是備份與檢查順序，tmpfs 不需要，寫 0。<code>systemctl daemon-reload</code> 通知 systemd（管理開機與服務的程式）重讀 fstab；<code>mount -a</code> 照 fstab 把所有該掛的都掛上，沒有錯誤訊息就是成功。</p>
+<pre data-run><code>echo 'tmpfs /mnt/cache tmpfs size=256M 0 0' &gt;&gt; /etc/fstab
+systemctl daemon-reload
+mount -a
+df -h /mnt/cache
+findmnt /mnt/cache
+ls -ld /mnt/cache</code></pre>
+        <p><code>ls -ld</code> 顯示 <code>drwxrwxrwt</code>：tmpfs 預設任何人都能寫，最後的 <code>t</code> 代表一般使用者只能刪自己的檔案（和 <code>/tmp</code> 一樣）。最後一行寫進 <code>hello.txt</code>，是為了等一下重開機後確認：資料會消失，掛載本身仍在。</p>
+        <h3>4-3 從 /proc 讀系統資訊</h3>
+        <p><code>/proc</code> 裡多數檔案的大小都顯示 0，但 <code>cat</code> 會看到內容，因為內容是核心當場產生的。下面依序：取出總記憶體（<code>awk</code> 是處理文字的工具，<code>'/^MemTotal:/ {print $2}'</code> 的意思是找出以 <code>MemTotal:</code> 開頭的那一行，只印第二欄，也就是不含單位的數字）、數 CPU 個數、看最近 1／5／15 分鐘的平均負載、開機到現在的秒數、前三筆掛載。</p>
+<pre data-run><code>awk '/^MemTotal:/ {print $2}' /proc/meminfo
+grep -c '^processor' /proc/cpuinfo
+cat /proc/loadavg
+cat /proc/uptime
+head -3 /proc/mounts
+cat /proc/1/comm</code></pre>
+        <p>最後一行讀的是編號 1 的程序叫什麼名字（Ubuntu 上是 <code>systemd</code>）。「題目要你把某個值存起來」時，用 <code>tee</code>（把輸出同時印在畫面並寫進檔案）接在後面就好：</p>
+<pre data-run><code>mkdir -p /opt/answers
+awk '/^MemTotal:/ {print $2}' /proc/meminfo | tee /opt/answers/meminfo.txt
+cat /opt/answers/meminfo.txt</code></pre>
+        <h3>4-4 從 /sys 讀硬體資訊</h3>
+        <p>題目通常不告訴你網卡名稱（有 <code>eth0</code>、<code>ens3</code>、<code>enp1s0</code> 等好幾種），要先找出來。<code>ip route show default</code> 列出預設路由（封包要出去外面時走的那條路），第 5 欄就是它用的網卡名稱。變數 <code>dev</code> 存下網卡名稱後，MAC 位址就在 <code>/sys/class/net/$dev/address</code>。</p>
+<pre data-run><code>ls /sys/class/net
+dev=$(ip route show default | awk '{print $5; exit}')
+echo "預設路由用的網卡：$dev"
+cat /sys/class/net/$dev/address
+cat /sys/class/net/$dev/operstate /sys/class/net/$dev/mtu</code></pre>
+        <p>磁碟大小也能從 <code>/sys</code> 讀（下面找磁碟的那一行，假設根目錄 <code>/</code> 放在一般的分割區上，例如 <code>/dev/sda1</code>；根目錄在 LVM 或其他結構時，<code>PKNAME</code> 查到的會是別的東西，要改用 <code>lsblk</code> 自己看）。<code>/sys/block/磁碟名/size</code> 的單位是「磁區」，一個磁區 512 位元組，所以要乘 512 才是位元組數。下面找出根目錄所在的那顆磁碟，用兩種方式算出大小，兩個數字會一樣：</p>
+<pre data-run><code>disk=$(lsblk -no PKNAME "$(findmnt -no SOURCE /)")
+echo "根目錄所在的磁碟：$disk"
+echo $(( $(cat /sys/block/$disk/size) * 512 ))
+lsblk -bdno SIZE /dev/$disk</code></pre>
+        <h3>4-5 讀與改核心參數（sysctl）</h3>
+        <p>核心參數是控制系統行為的開關，例如 <code>vm.swappiness</code> 決定系統多愛用 swap（0～100，越大越早把記憶體裡的東西換到磁碟，預設 60）。它們都放在 <code>/proc/sys/</code> 底下。<code>sysctl</code> 指令是讀寫的正式做法：不加 <code>-w</code> 是讀，加 <code>-w</code> 是改，立刻生效，但<strong>重開機就會變回去</strong>。</p>
+<pre data-run><code>sysctl vm.swappiness
+cat /proc/sys/vm/swappiness
+sysctl -w vm.swappiness=10
+cat /proc/sys/vm/swappiness</code></pre>
+        <div class="box box--tip"><span class="box__label">名稱打錯會怎樣</span><p>參數名稱打錯，<code>sysctl</code> 會直接告訴你找不到，例如把 <code>swappiness</code> 少打一個 p：<code>sysctl: cannot stat /proc/sys/vm/swapiness: No such file or directory</code>。看到 <code>cannot stat</code> 先檢查拼字，用 <code>sysctl -a | grep 關鍵字</code> 可以搜尋有哪些參數。</p></div>
+
+        <h2 id="persist">5. 讓設定撐過重開機</h2>
+        <p>三種東西，處理方式不一樣：</p>
+        <ul>
+          <li><strong>tmpfs 的掛載</strong>：要寫進 <code>/etc/fstab</code>（4-2 已經做了）。重開機後掛載還在、大小照 fstab 寫的，但裡面的檔案一定是空的。</li>
+          <li><strong>/proc、/sys、/dev</strong>：不用設定，每次開機系統自己掛好。</li>
+          <li><strong>核心參數</strong>：用 <code>sysctl -w</code> 或 <code>echo 值 &gt; /proc/sys/…</code> 改的值，重開機就沒了。要永久生效，寫進 <code>/etc/sysctl.d/</code> 底下一個 <code>.conf</code> 檔，開機時系統會自動讀。檔名開頭的數字決定讀取順序，同一個參數出現在多個檔案時，<strong>後讀的蓋掉先讀的</strong>，所以自己加的檔案習慣取 <code>99-</code> 開頭，確保最後讀。另外要注意 <code>sysctl -p</code>（不帶檔名）預設只讀 <code>/etc/sysctl.conf</code>，不會讀 <code>sysctl.d</code> 底下的檔案；要全部重讀請用 <code>sysctl --system</code>。</li>
+        </ul>
+        <p>下面第一個區塊建立設定檔、立刻套用；<code>sysctl --system</code> 會把所有 sysctl 設定檔重新讀一遍，用 <code>grep</code> 篩出我們關心的那一行。第二個區塊用來模擬重開機前的檢查：先卸載再依 fstab 全部掛回來，確認 fstab 沒寫錯；最後寫一個 <code>hello.txt</code>，等重開機後確認它是不是不見了。</p>
+<pre data-run><code>echo 'vm.swappiness = 10' &gt; /etc/sysctl.d/99-lab.conf
+sysctl --system | grep swappiness
+sysctl -n vm.swappiness</code></pre>
+<pre data-run><code>findmnt --verify
+umount /mnt/cache &amp;&amp; mount -a &amp;&amp; findmnt /mnt/cache
+echo hello &gt; /mnt/cache/hello.txt</code></pre>
+        <p>以上兩段實測在重開機後檢查過：<code>/mnt/cache</code> 仍掛著、大小是 262144k（256 MiB）、<code>hello.txt</code> 不見了、<code>vm.swappiness</code> 還是 10。</p>
+
+        <h2 id="trouble">6. 常見錯誤</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th>現象</th><th>原因與處理</th></tr></thead>
+          <tbody>
+            <tr><td>重開機後 tmpfs 裡的檔案不見了</td><td>正常，tmpfs 存在記憶體。要留住的資料不能放 tmpfs，只有「掛載」本身會被 fstab 重新建立。</td></tr>
+            <tr><td><code>mount -a</code> 出現 <code>mount point does not exist</code></td><td>掛載點資料夾沒先建立。<code>mkdir -p</code> 建好再試。fstab 寫了不存在的資料夾，重開機也會出問題，所以改完一定先跑 <code>mount -a</code>。</td></tr>
+            <tr><td>寫入時 <code>No space left on device</code>，但 <code>free</code> 看記憶體還很多</td><td>撞到 tmpfs 自己的 <code>size=</code> 上限。<code>df -h 掛載點</code> 確認，需要的話 <code>mount -o remount,size=更大 掛載點</code>，並且同步改 fstab。</td></tr>
+            <tr><td><code>sysctl -w</code> 改了，重開機後又變回去</td><td><code>sysctl -w</code> 只改目前的狀態。永久生效要寫進 <code>/etc/sysctl.d/99-xxx.conf</code>，再 <code>sysctl --system</code>。</td></tr>
+            <tr><td><code>sysctl: cannot stat /proc/sys/…</code></td><td>參數名稱打錯，或這個核心沒有這個參數。用 <code>sysctl -a | grep 關鍵字</code> 找正確名稱。</td></tr>
+            <tr><td>讀 <code>/proc/meminfo</code> 的數字，題目要 MiB 卻給你 kB</td><td>檔案裡的單位是 kB（<code>1 MiB = 1024 kB</code>）。題目沒說就照原樣交數字，題目指定單位就換算。</td></tr>
+            <tr><td>在 <code>/proc</code> 或 <code>/sys</code> 裡用文字編輯器存檔失敗</td><td>它們不是一般檔案，不能用編輯器編輯。要改值只能用 <code>echo 值 &gt; 檔案</code>（要有 root 權限）；而且很多檔案是唯讀的。</td></tr>
+          </tbody>
+        </table></div>
+
+        <h2 id="docs">7. 考場上查哪裡</h2>
+        <ul>
+          <li><code>man 5 proc</code>：<code>/proc</code> 底下每一個檔案的意思，要找某項資訊在哪個檔案先查這頁，內容很長，用 <code>/關鍵字</code> 搜尋（在 man 裡按 <code>/</code> 後打字、按 Enter，按 <code>n</code> 找下一個）。</li>
+          <li><code>man 5 tmpfs</code>：tmpfs 可用的選項（<code>size=</code>、<code>mode=</code>、<code>nr_inodes=</code>…）。</li>
+          <li><code>man 5 sysfs</code>：<code>/sys</code> 的整體說明；<code>man 8 sysctl</code> 與 <code>man 5 sysctl.d</code>：核心參數的指令與設定檔。</li>
+          <li><code>man fstab</code>：fstab 六個欄位的意思。</li>
+        </ul>
+        <h3>延伸閱讀（考試時不能用，平常學習用）</h3>
+        <ul>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man5/proc.5.html" target="_blank" rel="noopener">Ubuntu man page：proc(5) /proc 檔案系統</a></li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man5/tmpfs.5.html" target="_blank" rel="noopener">Ubuntu man page：tmpfs(5) 記憶體檔案系統</a></li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man5/sysfs.5.html" target="_blank" rel="noopener">Ubuntu man page：sysfs(5) /sys 檔案系統</a></li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man8/sysctl.8.html" target="_blank" rel="noopener">Ubuntu man page：sysctl(8) 讀寫核心參數</a></li>
+          <li><a href="https://docs.kernel.org/filesystems/vfs.html" target="_blank" rel="noopener">Linux 核心文件：VFS 概觀（英文，進階）</a></li>
+        </ul>
+
+        <h2 id="rhel">8. RHEL 系差異</h2>
+        <div class="box box--rhel"><span class="box__label">RHEL／Rocky／Alma 9 跟 Ubuntu 不一樣的地方</span>
+          <ul>
+            <li>tmpfs、<code>/proc</code>、<code>/sys</code>、<code>sysctl</code> 的指令與用法在兩邊相同，fstab 的寫法也一樣。</li>
+            <li>核心參數的設定檔位置相同：<code>/etc/sysctl.d/*.conf</code>，套用指令也是 <code>sysctl --system</code>。差別只在系統預設附帶的檔案內容不同，所以先 <code>sysctl 參數名</code> 看目前值再改，不要憑印象。</li>
+            <li>RHEL 的 <code>/tmp</code> 一般放在磁碟上（沒有在 RHEL 實測）。Ubuntu 24.04 的 <code>/tmp</code> 同樣在磁碟上（實測 <code>df</code> 沒有 <code>/tmp</code> 的 tmpfs）；有些發行版（例如 Fedora）預設把 <code>/tmp</code> 做成 tmpfs，所以「重開機後 <code>/tmp</code> 還在不在」不要想當然。</li>
+            <li>網卡名稱的命名規則兩邊相近（<code>ens3</code>、<code>enp1s0</code> 等），但實際名稱依主機硬體而異，一律用 <code>ip route show default</code> 現場查。</li>
+          </ul>
+        </div>
+
+        <h2 id="quiz">9. 自我檢查</h2>
+        <div class="quiz">
+          <details><summary>掛 tmpfs 時沒寫 <code>size=</code>，上限是多少？寫了 <code>size=256M</code> 會馬上吃掉 256 MiB 記憶體嗎？</summary><p>沒寫的話預設是實體記憶體的一半。不會馬上吃掉：裡面存多少檔案，才佔用多少記憶體，<code>size=</code> 只是上限。</p></details>
+          <details><summary>重開機後，fstab 裡寫了 tmpfs 的那個資料夾會是什麼狀態？</summary><p>掛載還在，大小照 fstab 寫的；但裡面的檔案全部消失，因為資料放在記憶體裡。</p></details>
+          <details><summary>用 <code>sysctl -w</code> 把 <code>vm.swappiness</code> 設成 10，重開機後還是 10 嗎？怎麼讓它永久生效？</summary><p>不是，<code>sysctl -w</code> 只改目前狀態，重開機就變回預設。要把 <code>vm.swappiness = 10</code> 寫進 <code>/etc/sysctl.d/99-xxx.conf</code>，再執行 <code>sysctl --system</code>。</p></details>
+        </div>
+
+        <h2 id="practice">10. 去練習</h2>
+        <p>下面的題目是一台 Ubuntu：要掛一個 tmpfs 並撐過重開機，再從 /proc、/sys 讀資料存檔，照實考的方式驗收。</p>
+        <div class="related" id="related"></div>
+        <div class="note__next" id="note-next"></div>
+      </article>
+    </div>
+  </main>
+
+  <footer class="footer">
+    <div class="footer__inner">
+      本筆記依 Ubuntu 24.04（核心 6.8）的 man page 與實機操作撰寫，2026-12-09 在 Ubuntu 24.04 測試機執行過全部標示的指令。 本站為個人練習用途，與 Linux Foundation、Canonical、Red Hat 無關。
+    </div>
+  </footer>
+</body>
+</html>

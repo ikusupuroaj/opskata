@@ -20,21 +20,21 @@
   :root {
     --c-primary: #3ecf8e;
     --c-primary-deep: #24b47e;
-    --c-primary-tint: #e0f1e7;
+    --c-primary-tint: #d3e9da;
     --c-on-primary: #171717;
-    --c-ink: #1f1f1d;
-    --c-ink-2: #2b2b28;
-    --c-mute: #5f5e59;
-    --c-faint: #8f8d86;
-    --c-canvas: #efeee9;
-    --c-surface: #f8f7f3;
-    --c-canvas-soft: #e7e6e0;
+    --c-ink: #141413;
+    --c-ink-2: #1f1f1d;
+    --c-mute: #4a4945;
+    --c-faint: #6b6963;
+    --c-canvas: #e4e2db;
+    --c-surface: #efede7;
+    --c-canvas-soft: #d9d7cf;
     --c-night: #1c1c1c;
     --c-night-soft: #262626;
     --c-on-dark: #f5f5f5;
-    --c-hair: #d6d4cc;
-    --c-hair-strong: #bdbbb2;
-    --c-hair-cool: #dfddd6;
+    --c-hair: #c4c1b7;
+    --c-hair-strong: #a6a399;
+    --c-hair-cool: #cfccc3;
     --c-pass: #14784e;
     --c-fail: #c0261a;
     --c-fail-tint: #f9e3e1;
@@ -339,7 +339,37 @@
   .learn-item--ready a { font-weight: 500; text-decoration: none; }
   .learn-item--ready a:hover { text-decoration: underline; }
   .learn-item__state { font-size: 12px; color: var(--c-faint); white-space: nowrap; }
-  .learn-item__read { font-size: 12px; color: var(--c-pass); white-space: nowrap; }
+  .learn-item__check { display: inline-flex; align-items: center; gap: 6px; flex: none; font-size: 13px; color: var(--c-mute); cursor: pointer; white-space: nowrap; }
+  .learn-item__check input { width: 18px; height: 18px; margin: 0; accent-color: var(--c-pass); cursor: pointer; }
+  .learn-item__check:has(input:checked) { color: var(--c-pass); font-weight: 500; }
+
+  /* 可展開收合的區塊（基礎學習的六大區塊、題目練習的五大領域） */
+  .fold-tools { display: flex; gap: var(--s-sm); flex-wrap: wrap; }
+  .folds { display: flex; flex-direction: column; gap: var(--s-md); }
+  #learn-groups { display: flex; flex-direction: column; gap: var(--s-md); margin-bottom: var(--s-xl); }
+  .fold { border: 1px solid var(--c-hair); border-radius: var(--r-lg); background: var(--c-surface); }
+  .fold.domain { display: block; padding: 0; gap: 0; }
+  .fold__head { display: flex; align-items: center; gap: var(--s-md); padding: var(--s-lg) var(--s-xl); cursor: pointer; list-style: none; border-radius: var(--r-lg); }
+  .fold__head::-webkit-details-marker { display: none; }
+  .fold__head::before { content: ""; flex: none; width: 8px; height: 8px; border-right: 2px solid var(--c-mute); border-bottom: 2px solid var(--c-mute); transform: rotate(-45deg); transition: transform 0.15s; margin-right: 4px; }
+  .fold[open] > .fold__head::before { transform: rotate(45deg); }
+  .fold__head:hover { background: var(--c-canvas-soft); }
+  .fold__head:focus-visible { outline: 2px solid var(--c-primary-deep); outline-offset: 2px; }
+  .fold__title { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+  .fold__name { font-size: 18px; font-weight: 500; line-height: 1.4; }
+  .fold__note { font-size: 13px; color: var(--c-mute); }
+  .fold__count { flex: none; font-size: 13px; color: var(--c-mute); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .fold__count--done { color: var(--c-pass); font-weight: 500; }
+  .fold > .learn-list, .fold__body { padding: 0 var(--s-xl) var(--s-xl); }
+  .fold__body { display: flex; flex-direction: column; gap: var(--s-lg); }
+
+  /* 首頁：網站怎麼用 */
+  .howto { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-lg) var(--s-xl); counter-reset: howto; }
+  .howto__item { counter-increment: howto; border-top: 1px solid var(--c-hair); padding-top: var(--s-md); }
+  .howto__title { font-size: 16px; font-weight: 500; line-height: 1.4; }
+  .howto__title::before { content: counter(howto); display: inline-grid; place-items: center; width: 24px; height: 24px; margin-right: 8px; border-radius: var(--r-full); background: var(--c-ink); color: var(--c-canvas); font-size: 13px; font-weight: 600; vertical-align: 1px; }
+  .howto__text { margin-top: var(--s-xs); font-size: 15px; color: var(--c-ink-2); line-height: 1.7; }
+  .howto__foot { margin-top: var(--s-lg); font-size: 14px; color: var(--c-mute); }
 
   /* ---- 學習筆記單頁 ---- */
   .note-layout { display: grid; grid-template-columns: 220px minmax(0, 760px); gap: var(--s-huge); padding: var(--s-xxl) 0 var(--s-huge); }
@@ -365,6 +395,7 @@
   .note pre { margin: var(--s-md) 0; background: var(--c-night); color: var(--c-on-dark); border-radius: var(--r-md); padding: var(--s-md) var(--s-lg); overflow-x: auto; font-size: 13px; line-height: 1.65; }
   .note pre code { font-size: inherit; }
   .note pre .c { color: #8fa39a; }
+  .note td:first-child code { overflow-wrap: normal; }   /* 表格第一欄多是參數名、設定值：不要從中間折斷（太長的仍會撐寬欄位，表格外層 .table-wrap 可橫向捲動） */
   .note table { width: 100%; border-collapse: collapse; margin: var(--s-md) 0; font-size: 14px; }
   .note th, .note td { text-align: left; vertical-align: top; padding: 8px 10px; border-bottom: 1px solid var(--c-hair); line-height: 1.6; }
   .note th { font-weight: 500; color: var(--c-mute); font-size: 13px; }
@@ -436,6 +467,9 @@
   .facts__item:nth-child(n + 3) { border-top: 1px solid var(--c-hair); }
   .domains { grid-template-columns: minmax(0, 1fr); }
   .rules { grid-template-columns: minmax(0, 1fr); }
+  .howto { grid-template-columns: minmax(0, 1fr); }
+  .fold__head { padding: var(--s-md) var(--s-lg); }
+  .fold > .learn-list, .fold__body { padding: 0 var(--s-lg) var(--s-lg); }
   .exam__kinds { grid-template-columns: minmax(0, 1fr); }
   .exam__domain { grid-template-columns: minmax(0, 1fr) 4em; }
   .exam__domain .domain__bar { grid-column: 1 / -1; grid-row: 2; }

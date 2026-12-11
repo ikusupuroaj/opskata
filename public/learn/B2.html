@@ -1,0 +1,429 @@
+<!doctype html>
+<!-- 學習筆記 B2：檔案、目錄與 find（基礎篇）。指令區塊標 data-run 的會由 scripts/run-note.js 抽出來在 Ubuntu 24.04 測試機上實際執行。 -->
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>B2 檔案、目錄與 find｜基礎學習｜opskata 維運修煉場</title>
+  <link rel="icon" href="../assets/img/terminal-window.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../assets/css/style.css">
+  <script src="../assets/js/theme.js"></script>
+  <script src="../assets/js/lfcs.js" defer></script>
+  <script src="../assets/js/progress.js" defer></script>
+  <script src="../assets/js/note.js" defer></script>
+</head>
+<body>
+  <header class="nav">
+    <div class="nav__inner">
+      <a class="nav__brand" href="../"><span class="nav__dot" aria-hidden="true"></span>opskata 維運修煉場</a>
+      <span class="pill">預覽版</span>
+      <nav class="nav__menu" aria-label="主選單">
+        <a class="nav__link" href="./" aria-current="page">基礎學習</a>
+        <a class="nav__link" href="../practice.html">題目練習</a>
+        <a class="nav__link" href="../exam.html">模擬考</a>
+      </nav>
+      <span class="nav__spacer"></span>
+    </div>
+  </header>
+
+  <main class="page">
+    <div class="note-layout">
+      <nav class="note-toc" id="note-toc" aria-label="本頁目錄"></nav>
+      <article class="note" data-comp="B2" data-related="E5,U1,S3">
+        <p class="note__crumb"><a href="./">基礎學習</a> › 基礎篇</p>
+        <h1 class="note__title">檔案、目錄與 find：在檔案系統裡走動、整理、找東西</h1>
+        <p class="note__en">B2 · Files, directories, links and find（LFCS 各領域共用的基礎）</p>
+        <div class="note__meta"><span class="pill">基礎篇</span><span class="pill">Ubuntu 24.04 實測</span><span class="pill">約 25 分鐘</span></div>
+
+        <h2 id="exam">1. 這項能力考什麼</h2>
+        <p>Linux 把所有東西都放在一棵「樹」裡：最上面的根是 <code>/</code>，底下分出一層層目錄（directory，也就是資料夾），檔案放在目錄裡。操作這棵樹，是所有題目的基本動作：進到某個位置、建立或搬動檔案、找出符合條件的檔案。</p>
+        <p>LFCS 沒有把這些單獨列成一項，但很多題目都會用到：</p>
+        <ul>
+          <li>磁碟空間不夠時，用 <code>find</code> 依大小找出最大的檔案，屬於 E5「磁碟空間排錯」。</li>
+          <li>建立共用資料夾、整理檔案給某個群組，屬於 U1「帳號與群組」。</li>
+          <li>掛載（mount，把一個磁碟接到目錄樹上某個位置）前，要先 <code>mkdir</code> 建立那個位置，屬於 S3「檔案系統」。</li>
+          <li>改設定檔之前先 <code>cp</code> 備份；服務開機自動啟動，底層其實是建立符號連結。</li>
+        </ul>
+        <p>題目裡會看到的英文字眼：<code>symbolic link</code>、<code>hard link</code>、<code>larger than</code>、<code>modified within the last</code>、<code>owned by</code>、<code>copy ... preserving</code>。意思分別是符號連結、硬連結、比某個大小大、最近多少天內修改過、擁有者是誰、複製時保留原本的屬性。</p>
+
+        <h2 id="concept">2. 觀念</h2>
+        <h3>絕對路徑與相對路徑</h3>
+        <p>路徑（path）是「檔案在樹上的位置」，像地址一樣。寫法有兩種：</p>
+        <ul>
+          <li><strong>絕對路徑</strong>：從最上面的 <code>/</code> 開始寫，例如 <code>/etc/hosts</code>。不管你現在在哪裡，意思都一樣，就像寫完整地址。</li>
+          <li><strong>相對路徑</strong>：從「你目前所在的目錄」開始寫，例如 <code>project/src</code>。同一串字在不同位置執行，指到的東西不同，就像說「對面那家店」。</li>
+        </ul>
+        <p>幾個特殊符號：<code>.</code> 是目前這個目錄，<code>..</code> 是上一層，<code>~</code> 是你自己的家目錄（home，每個帳號專屬的資料夾，一般帳號在 <code>/home/帳號名稱</code>，root 在 <code>/root</code>），<code>cd -</code> 是回到上一個所在位置。<code>pwd</code>（print working directory）會印出你目前在哪。</p>
+
+        <h3>用 ls -l 讀檔案資訊</h3>
+        <p><code>ls -l</code> 以長格式列出檔案，一行一個。權限那一串（<code>-rw-r--r--</code>）怎麼讀，B3 已經講過；這裡看其他欄位。以下是本篇練習時實際印出的一行：</p>
+<pre><code>-rw-r--r-- 1 root root    0 Jan 15  2026 notes.txt
+│          │ │    │    │    └────┬────┘ └ 檔名
+│          │ │    │    │         └ 最後修改時間
+│          │ │    │    └ 大小（位元組 byte）
+│          │ │    └ 群組
+│          │ └ 擁有者
+│          └ 連結數（第 2 段會講）
+└ 權限與類型：- 一般檔案、d 目錄、l 符號連結</code></pre>
+        <p>時間欄有個細節：最近半年內修改的，顯示「月 日 時:分」；超過半年的，改顯示「月 日 年」（上面的 <code>Jan 15  2026</code> 就是，因為練習機的日期比它晚了快一年）。想看完整時間用 <code>ls -l --time-style=long-iso</code>。</p>
+
+        <h3>硬連結與符號連結</h3>
+        <p>要先認識 inode（索引節點）。檔案系統（磁碟上存放檔案的結構）真正存檔案的方式是：內容、權限、擁有者、時間這些資料放在一個叫 inode 的記錄裡，每個 inode 有一個編號。你看到的「檔名」只是目錄裡的一筆記錄：「這個名字，對應到第幾號 inode」。所以檔名和檔案本身是兩件事。</p>
+        <p>連結（link）就是替檔案多取一個入口，有兩種：</p>
+        <ul>
+          <li><strong>硬連結（hard link）</strong>：多一個名字，指向同一個 inode。兩個名字完全平等，分不出哪個是原本的。inode 裡記著「連結數」（有幾個名字指向我），名字全部刪光，連結數歸零，內容才真的被釋放。</li>
+          <li><strong>符號連結（symbolic link，也叫 symlink 或軟連結）</strong>：一個特殊的小檔案，內容只是一串「路徑」文字，像 Windows 的捷徑。它有自己的 inode，開啟時系統再照路徑去找目標。</li>
+        </ul>
+        <figure class="fig">
+          <div class="fig__wrap">
+<svg viewBox="0 0 736 288" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="b2-link-title b2-link-desc">
+<title id="b2-link-title">硬連結與符號連結的差別</title>
+<desc id="b2-link-desc">硬連結 app-hard.conf 和原本的名字 app.conf 都直接指向同一個 inode；符號連結 app-soft.conf 只記著路徑文字，要先找到 app.conf 這個名字，才到得了 inode。</desc>
+<defs><marker id="b2-link-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head" points="0 0, 8 3, 0 6"/></marker></defs>
+<line class="dg-line" x1="464" y1="56" x2="528" y2="56" marker-end="url(#b2-link-arrow)"/>
+<line class="dg-line" x1="464" y1="232" x2="528" y2="232" marker-end="url(#b2-link-arrow)"/>
+<line class="dg-line" x1="200" y1="56" x2="288" y2="56" stroke-dasharray="5 4" marker-end="url(#b2-link-arrow)"/>
+<rect class="dg-mask" x="24" y="24" width="176" height="64" rx="6"/><rect class="dg-box" x="24" y="24" width="176" height="64" rx="6"/>
+<text class="dg-name" x="112" y="50" text-anchor="middle">app-soft.conf</text><text class="dg-label" x="112" y="70" text-anchor="middle">符號連結（捷徑）</text>
+<rect class="dg-mask" x="288" y="24" width="176" height="64" rx="6"/><rect class="dg-box" x="288" y="24" width="176" height="64" rx="6"/>
+<text class="dg-name" x="376" y="50" text-anchor="middle">app.conf</text><text class="dg-label" x="376" y="70" text-anchor="middle">原本的名字</text>
+<rect class="dg-mask" x="288" y="200" width="176" height="64" rx="6"/><rect class="dg-box" x="288" y="200" width="176" height="64" rx="6"/>
+<text class="dg-name" x="376" y="226" text-anchor="middle">app-hard.conf</text><text class="dg-label" x="376" y="246" text-anchor="middle">硬連結（第二個名字）</text>
+<rect class="dg-mask" x="528" y="24" width="184" height="240" rx="6"/><rect class="dg-focal" x="528" y="24" width="184" height="240" rx="6"/>
+<text class="dg-name" x="620" y="116" text-anchor="middle">inode 262227</text>
+<text class="dg-label" x="620" y="142" text-anchor="middle">檔案真正的內容</text><text class="dg-label" x="620" y="162" text-anchor="middle">權限、擁有者、時間</text><text class="dg-label" x="620" y="182" text-anchor="middle">連結數 = 2</text>
+</svg>
+          </div>
+          <figcaption>圖 1　虛線代表「靠路徑文字找過去」，實線代表「直接指向」。兩個實線名字都消失，內容才會被釋放；只刪掉 app.conf，虛線那條就斷了。</figcaption>
+        </figure>
+        <div class="table-wrap"><table>
+          <thead><tr><th></th><th>硬連結</th><th>符號連結</th></tr></thead>
+          <tbody>
+            <tr><td>指向什麼</td><td>同一個 inode（同一份檔案）</td><td>一串路徑文字</td></tr>
+            <tr><td>刪掉原本的名字</td><td>還能用，內容完整</td><td>斷掉，變成找不到</td></tr>
+            <tr><td>能不能連到資料夾</td><td>不行（實測 <code>ln: docs: hard link not allowed for directory</code>）</td><td>可以</td></tr>
+            <tr><td>能不能跨磁碟分割區</td><td>不行（inode 編號只在同一個檔案系統內有意義）</td><td>可以</td></tr>
+            <tr><td><code>ls -l</code> 看起來</td><td>跟一般檔案一樣，連結數大於 1</td><td>最前面是 <code>l</code>，後面有 <code>-&gt; 目標路徑</code></td></tr>
+          </tbody>
+        </table></div>
+        <p>日常用的幾乎都是符號連結。系統自己就在用：實測 <code>/usr/bin/editor</code> 是指向 <code>/etc/alternatives/editor</code> 的符號連結，而它又指向 <code>/bin/nano</code>，這就是「預設編輯器可以切換」的原理。</p>
+
+        <h3>find：依條件找檔案</h3>
+        <p><code>find</code> 的做法是：從你指定的起點出發，把底下每一個檔案和目錄都走過一遍，逐一檢查條件，符合的才印出來（或對它做某件事）。所以它永遠是最新的結果，但資料夾很大時會慢。</p>
+        <figure class="fig">
+          <div class="fig__wrap">
+<svg viewBox="0 0 736 232" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="b2-find-title b2-find-desc">
+<title id="b2-find-title">find 指令的組成</title>
+<desc id="b2-find-desc">find 後面依序是起點、條件一、條件二與動作；條件由左到右判斷，全部符合才執行動作。</desc>
+<defs><marker id="b2-find-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head" points="0 0, 8 3, 0 6"/></marker></defs>
+<line class="dg-line" x1="102" y1="84" x2="102" y2="108" marker-end="url(#b2-find-arrow)"/>
+<line class="dg-line" x1="282" y1="84" x2="282" y2="108" marker-end="url(#b2-find-arrow)"/>
+<line class="dg-line" x1="462" y1="84" x2="462" y2="108" marker-end="url(#b2-find-arrow)"/>
+<line class="dg-line" x1="642" y1="84" x2="642" y2="108" marker-end="url(#b2-find-arrow)"/>
+<text class="dg-label" x="102" y="24" text-anchor="middle">起點</text>
+<text class="dg-label" x="282" y="24" text-anchor="middle">條件 1</text>
+<text class="dg-label" x="462" y="24" text-anchor="middle">條件 2</text>
+<text class="dg-label" x="642" y="24" text-anchor="middle">動作（可省略）</text>
+<rect class="dg-mask" x="24" y="36" width="156" height="48" rx="6"/><rect class="dg-box" x="24" y="36" width="156" height="48" rx="6"/>
+<text class="dg-name" x="102" y="65" text-anchor="middle">find ~/b2-find</text>
+<rect class="dg-mask" x="204" y="36" width="156" height="48" rx="6"/><rect class="dg-box" x="204" y="36" width="156" height="48" rx="6"/>
+<text class="dg-name" x="282" y="65" text-anchor="middle">-type f</text>
+<rect class="dg-mask" x="384" y="36" width="156" height="48" rx="6"/><rect class="dg-box" x="384" y="36" width="156" height="48" rx="6"/>
+<text class="dg-name" x="462" y="65" text-anchor="middle">-size +1M</text>
+<rect class="dg-mask" x="564" y="36" width="156" height="48" rx="6"/><rect class="dg-box" x="564" y="36" width="156" height="48" rx="6"/>
+<text class="dg-name" x="642" y="65" text-anchor="middle">-exec ls -l {} \;</text>
+<text class="dg-label" x="102" y="128" text-anchor="middle">從哪個資料夾開始找</text>
+<text class="dg-label" x="282" y="128" text-anchor="middle">只要一般檔案</text>
+<text class="dg-label" x="462" y="128" text-anchor="middle">大小超過 1 MB</text>
+<text class="dg-label" x="642" y="128" text-anchor="middle">對每個結果做這件事</text>
+<rect class="dg-mask" x="24" y="164" width="696" height="48" rx="6"/><rect class="dg-focal" x="24" y="164" width="696" height="48" rx="6"/>
+<text class="dg-name" x="372" y="193" text-anchor="middle">條件預設是「而且」：由左到右判斷，全部符合，才會對它執行動作</text>
+</svg>
+          </div>
+          <figcaption>圖 2　一行 find 由四塊組成。沒有寫動作時，預設是把符合的路徑印出來。</figcaption>
+        </figure>
+
+        <h2 id="commands">3. 常用指令</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th>要做的事</th><th>指令</th></tr></thead>
+          <tbody>
+            <tr><td>我在哪、換地方</td><td><code>pwd</code>、<code>cd 路徑</code>、<code>cd ..</code>、<code>cd ~</code>、<code>cd -</code></td></tr>
+            <tr><td>列出內容</td><td><code>ls</code>、<code>ls -l</code>（詳細）、<code>ls -a</code>（含隱藏檔，也就是名稱以 <code>.</code> 開頭的）、<code>ls -lh</code>（大小用 K、M 顯示）、<code>ls -ld 目錄</code>（看目錄本身）、<code>ls -lt</code>（依時間排，新的在前）</td></tr>
+            <tr><td>建立資料夾</td><td><code>mkdir 名稱</code>、<code>mkdir -p a/b/c</code>（連同中間缺少的層級一起建）、<code>rmdir 名稱</code>（只能刪空的）</td></tr>
+            <tr><td>建立空檔案、改時間</td><td><code>touch 檔案</code>（檔案不存在就建立空的；存在就把修改時間改成現在）</td></tr>
+            <tr><td>複製</td><td><code>cp 來源 目的</code>、<code>cp -r 資料夾 目的</code>（資料夾要加 <code>-r</code>）、<code>cp -p</code>（保留時間與權限）、<code>cp -a</code>（連同連結等屬性完整複製，備份用）、<code>cp -i</code>（蓋掉前先問）</td></tr>
+            <tr><td>搬移、改名</td><td><code>mv 來源 目的</code>（同一個資料夾內搬移就等於改名）、<code>mv -i</code>（蓋掉前先問）</td></tr>
+            <tr><td>刪除</td><td><code>rm 檔案</code>、<code>rm -r 資料夾</code>、<code>rm -i</code>（刪前先問）；Linux 沒有資源回收筒，刪了就沒了</td></tr>
+            <tr><td>萬用字元（wildcard，shell 先幫你展開成檔名清單的符號）</td><td><code>*</code> 任意多個字、<code>?</code> 剛好一個字、<code>[ab]</code> 其中一個字、<code>{a,b}</code> 列舉（<code>touch f{1,2,3}.txt</code> 會建 f1.txt、f2.txt、f3.txt）</td></tr>
+            <tr><td>連結</td><td><code>ln 原檔 新名字</code>（硬連結）、<code>ln -s 目標 連結名稱</code>（符號連結）、<code>readlink 連結</code>（看它指向哪）、<code>readlink -f 連結</code>（解開成完整絕對路徑）</td></tr>
+            <tr><td>看 inode 與連結數</td><td><code>ls -i</code>、<code>stat 檔案</code>、<code>stat -c '%i %h %n' 檔案</code></td></tr>
+            <tr><td>依名稱找</td><td><code>find 起點 -name '*.log'</code>（不分大小寫用 <code>-iname</code>；萬用字元一定要加引號）</td></tr>
+            <tr><td>依類型找</td><td><code>-type f</code> 檔案、<code>-type d</code> 資料夾、<code>-type l</code> 符號連結</td></tr>
+            <tr><td>依大小找</td><td><code>-size +100M</code>（大於）、<code>-size -10k</code>（小於）、<code>-size 0</code>；單位 <code>k</code>、<code>M</code>、<code>G</code></td></tr>
+            <tr><td>依時間找</td><td><code>-mtime +7</code>（滿 8 天以上沒修改，天數先取整數，見 4-7）、<code>-mtime -1</code>（一天內）、<code>-mmin -30</code>（30 分鐘內）、<code>-newer 檔案</code>（比某個檔案新）</td></tr>
+            <tr><td>依擁有者、權限找</td><td><code>-user 帳號</code>、<code>-group 群組</code>、<code>-perm 600</code>（剛好）、<code>-perm -644</code>（至少有這些）、<code>-perm /111</code>（任何一組有 x）</td></tr>
+            <tr><td>組合條件</td><td>預設是 AND（而且）；<code>-o</code> 或者（要用 <code>\( ... \)</code> 括起來）；<code>!</code> 不是</td></tr>
+            <tr><td>對結果執行動作</td><td><code>-exec 指令 {} \;</code>（一個一個）、<code>-exec 指令 {} +</code>（一次多個）、<code>-delete</code>、<code>-print</code>、<code>-ls</code>、<code>-printf '%s %p\n'</code></td></tr>
+            <tr><td>限制深度、擋錯誤訊息</td><td><code>-maxdepth 1</code>；<code>2&gt;/dev/null</code>（把沒權限進去的錯誤訊息丟掉）</td></tr>
+            <tr><td>用索引找檔名（要先裝）</td><td><code>sudo apt install plocate</code>；<code>locate 關鍵字</code>；<code>sudo updatedb</code> 更新索引</td></tr>
+          </tbody>
+        </table></div>
+        <p>關於 <code>-size</code> 的小陷阱：<code>find</code> 會把大小「進位」到單位再比。實測 2000 位元組的檔案，<code>-size -10k</code> 會找得到（算成 2 k），連 0 位元組的空檔案也算「小於 10k」。想精確用位元組寫法：<code>-size +1000c</code>（<code>c</code> 是 byte）。</p>
+
+        <h2 id="steps">4. 實作步驟：整理檔案、連結、依條件找檔案</h2>
+        <p>以下全部在你自己建立的練習資料夾 <code>~/b2-lab</code> 與 <code>~/b2-find</code> 裡進行，刪除的指令也只動這兩個資料夾，不會碰到系統檔案。</p>
+        <h3>4-1 在資料夾之間走動</h3>
+<pre data-run><code><span class="c"># 建立練習資料夾：之後所有操作都在 ~/b2-lab 裡面，不會動到系統檔案</span>
+mkdir -p ~/b2-lab/project/src ~/b2-lab/project/docs
+cd ~/b2-lab
+pwd
+<span class="c"># 相對路徑：從目前所在位置往下找</span>
+ls project
+<span class="c"># 絕對路徑：從最上層 / 開始寫，在哪裡執行都一樣</span>
+ls "$HOME/b2-lab/project"
+cd project/src
+pwd
+<span class="c"># .. 是上一層；回上兩層</span>
+cd ../..
+pwd
+<span class="c"># ~ 是你的家目錄；cd - 回到上一個所在位置</span>
+cd ~
+cd -</code></pre>
+        <p>每一個 <code>pwd</code> 會印出目前位置。照著做你會看到：位置從 <code>~/b2-lab</code> 走到 <code>~/b2-lab/project/src</code>，用 <code>../..</code> 回上兩層，最後 <code>cd -</code> 把你帶回前一個位置並印出它。（印出來的開頭，root 是 <code>/root</code>，一般帳號是 <code>/home/你的帳號</code>。）</p>
+        <h3>4-2 讀懂 ls -l</h3>
+<pre data-run><code>cd ~/b2-lab
+echo "hello" &gt; project/src/app.conf
+<span class="c"># touch -d 可以指定時間，這裡故意設成一個很久以前的日期</span>
+touch -d '2026-01-15 10:30' project/notes.txt
+ls -l project
+<span class="c"># -a 連 . 開頭的隱藏檔一起列出；-d 只看目錄本身，不看裡面</span>
+ls -la project
+ls -ld project</code></pre>
+<pre><code>total 8
+drwxr-xr-x 2 root root 4096 Dec 10 18:17 docs
+-rw-r--r-- 1 root root    0 Jan 15  2026 notes.txt
+drwxr-xr-x 2 root root 4096 Dec 10 18:17 src</code></pre>
+        <p>這是第一個 <code>ls -l</code> 的輸出（日期依你執行時為準）。<code>total 8</code> 是這些項目佔用的磁碟區塊數，可以先不管。每個資料夾（<code>d</code> 開頭）的大小固定顯示 4096，那是資料夾本身的記錄大小，不是裡面檔案的總和。<code>ls -ld project</code> 只顯示 <code>project</code> 這個資料夾本身的一行，而不是它裡面的東西。</p>
+        <h3>4-3 複製、搬移、刪除</h3>
+<pre data-run><code>cd ~/b2-lab
+mkdir -p backup
+cp project/notes.txt backup/
+<span class="c"># 複製整個資料夾要加 -r</span>
+cp -r project backup/project-copy
+<span class="c"># -p 保留原本的時間與權限</span>
+cp -p project/notes.txt backup/notes-keep.txt
+<span class="c"># mv 搬移，也用來改名</span>
+mv backup/notes.txt backup/old-notes.txt
+ls -l backup
+<span class="c"># 萬用字元：* 代表任意多個字，? 代表剛好一個字</span>
+touch backup/a1.log backup/a2.log backup/b1.log
+ls backup/a*.log
+ls backup/?1.log
+<span class="c"># 刪除：只刪練習資料夾裡的東西</span>
+rm backup/old-notes.txt
+rm -r backup/project-copy
+rm backup/*.log
+ls backup</code></pre>
+        <p>成功的樣子：<code>cp -p</code> 複製出的 <code>notes-keep.txt</code> 保留了 <code>Jan 15  2026</code> 這個舊時間，而沒加 <code>-p</code> 的複本時間是「現在」。<code>ls backup/a*.log</code> 列出 <code>a1.log</code>、<code>a2.log</code>；<code>ls backup/?1.log</code> 列出 <code>a1.log</code>、<code>b1.log</code>。最後 <code>ls backup</code> 只剩 <code>notes-keep.txt</code>。</p>
+        <div class="box box--warn"><span class="box__label">rm -r 與 rm * 沒有後悔藥</span><p>刪除前先用 <code>ls</code> 把同樣的路徑或萬用字元列出來看一次。<code>rm -r</code> 會連同底下所有東西一起刪，一個空白打錯位置（<code>rm -r ~/b2-lab /backup</code>，多了空白，就變成刪兩個地方）就可能刪到不該刪的。養成習慣：路徑一律從練習資料夾開頭寫，不要在 <code>/</code> 或 <code>~</code> 附近用 <code>rm -r</code>。</p></div>
+        <h3>4-4 建立硬連結與符號連結</h3>
+<pre data-run><code>cd ~/b2-lab/project
+<span class="c"># 硬連結：替同一份檔案多取一個名字</span>
+ln src/app.conf app-hard.conf
+<span class="c"># 符號連結：一個寫著「路徑」的捷徑</span>
+ln -s src/app.conf app-soft.conf
+ls -li src/app.conf app-hard.conf app-soft.conf
+stat -c 'inode=%i 連結數=%h %n' src/app.conf app-hard.conf
+readlink app-soft.conf
+<span class="c"># 透過硬連結改內容，原本的檔案也跟著變</span>
+echo "added" &gt;&gt; app-hard.conf
+cat src/app.conf
+<span class="c"># 系統裡本來就有的符號連結</span>
+ls -l /usr/bin/editor /etc/alternatives/editor</code></pre>
+<pre><code>262227 -rw-r--r-- 2 root root  6 Dec 10 18:17 app-hard.conf
+262231 lrwxrwxrwx 1 root root 12 Dec 10 18:17 app-soft.conf -&gt; src/app.conf
+262227 -rw-r--r-- 2 root root  6 Dec 10 18:17 src/app.conf</code></pre>
+        <p>這是 <code>ls -li</code> 的輸出（最前面的數字是 inode 編號，每次執行的數字不同，重點是比較）。可以看到：</p>
+        <ul>
+          <li><code>app-hard.conf</code> 和 <code>src/app.conf</code> 的 inode 編號一樣，連結數都是 2，所以它們是同一份檔案。</li>
+          <li><code>app-soft.conf</code> 有自己的 inode 編號，開頭是 <code>l</code>，後面寫著 <code>-&gt; src/app.conf</code>，大小是 12，剛好就是「<code>src/app.conf</code>」這 12 個字元，證明它存的真的只是路徑文字。</li>
+          <li>透過 <code>app-hard.conf</code> 追加一行後，用 <code>cat src/app.conf</code> 看到兩行（<code>hello</code> 與 <code>added</code>），因為它們本來就是同一份。</li>
+        </ul>
+        <h3>4-5 刪掉原本的名字會怎樣</h3>
+<pre data-run><code>cd ~/b2-lab/project
+<span class="c"># 刪掉原本的名字</span>
+rm src/app.conf
+<span class="c"># 硬連結還在，內容完整</span>
+cat app-hard.conf
+<span class="c"># 符號連結變成「斷掉的捷徑」（|| true 讓腳本不因為預期的錯誤停下來）</span>
+cat app-soft.conf || true
+ls -l app-soft.conf
+<span class="c"># 找出斷掉的符號連結</span>
+find . -xtype l
+<span class="c"># 硬連結不能連到資料夾</span>
+ln docs docs-hard || true
+<span class="c"># 符號連結的相對路徑，是從「連結所在的資料夾」算起，不是從你目前的位置算</span>
+cd ~/b2-lab
+ln -s src/app.conf wrong-link
+cat wrong-link || true</code></pre>
+        <p>實測結果：硬連結 <code>app-hard.conf</code> 照常讀得到兩行內容；符號連結 <code>app-soft.conf</code> 還在列表裡（<code>ls -l</code> 仍顯示 <code>-&gt; src/app.conf</code>），但 <code>cat</code> 回 <code>No such file or directory</code>，這叫「斷掉的連結」。<code>find . -xtype l</code> 能把這種斷掉的連結找出來。</p>
+        <p>最後兩行示範一個常見的坑：符號連結裡寫的相對路徑，是從「連結所在的資料夾」算起。<code>wrong-link</code> 建在 <code>~/b2-lab</code>，裡面寫著 <code>src/app.conf</code>，系統就去找 <code>~/b2-lab/src/app.conf</code>，而這個檔案不存在（它在 <code>project/src</code>），所以一建好就是斷的。要避免這個問題，建連結時目標寫絕對路徑（<code>ln -s /完整/路徑/app.conf 連結名稱</code>），或先 <code>cd</code> 到連結要放的資料夾再建。</p>
+        <h3>4-6 準備一批檔案，練習 find</h3>
+<pre data-run><code><span class="c"># 另開一個練習資料夾，專門用來練習 find</span>
+mkdir -p ~/b2-find
+cd ~/b2-find
+mkdir -p logs data scripts
+echo "line1" &gt; logs/app.log
+echo "error here" &gt; logs/error.log
+touch logs/old.log
+touch -d '10 days ago' logs/old.log
+<span class="c"># 3 MB 與 2 KB 的空檔案，用來練習依大小找</span>
+head -c 3000000 /dev/zero &gt; data/big.bin
+head -c 2000 /dev/zero &gt; data/small.bin
+chmod 600 data/small.bin
+touch data/nobody.dat
+sudo chown nobody:nogroup data/nobody.dat
+printf '#!/bin/bash\n' &gt; scripts/run.sh
+chmod 755 scripts/run.sh
+touch scripts/Readme.TXT</code></pre>
+        <p>這段建立了一個小資料夾，裡面有大小、時間、擁有者、權限各不相同的檔案：<code>big.bin</code>（3 MB）、<code>small.bin</code>（2000 位元組、權限 600）、<code>old.log</code>（10 天前修改）、<code>nobody.dat</code>（擁有者改成系統內建的帳號 <code>nobody</code>）、<code>run.sh</code>（權限 755）。其中 <code>sudo chown</code> 只對這個練習檔案使用，用來示範「依擁有者找」。為什麼不用 root 當例子：其他檔案都是你自己建立的，擁有者就是你（本篇的指令是以 root 在測試機跑的，所以其他檔案的擁有者也是 root），<code>-user root</code> 會把它們全部列出來，看不出篩選的效果。</p>
+        <h3>4-7 依條件找</h3>
+<pre data-run><code>cd ~/b2-find
+<span class="c"># 依名稱（引號一定要加）</span>
+find . -name '*.log' | sort
+<span class="c"># -iname 不分大小寫</span>
+find . -iname 'readme*'
+<span class="c"># 依類型：d 資料夾、f 一般檔案、l 符號連結</span>
+find . -type d | sort
+<span class="c"># 依大小：大於 1 MB</span>
+find . -type f -size +1M
+<span class="c"># 依時間：滿 8 天以上沒修改（-mtime +7 的算法見下面的說明）</span>
+find . -type f -mtime +7
+<span class="c"># 依擁有者（只有 nobody.dat 的擁有者被改過）</span>
+find . -user nobody
+<span class="c"># 依權限：剛好 600；以及「任何一組有 x」</span>
+find . -perm 600
+find . -type f -perm /111
+<span class="c"># 組合條件：而且（預設）、或者（-o，要用括號包起來）、不是（!）</span>
+find . -type f \( -name '*.log' -o -name '*.bin' \) -size +0 | sort
+find . -type f ! -name '*.log' | sort
+<span class="c"># 只找這一層</span>
+find . -maxdepth 1 | sort</code></pre>
+        <p>每一條的結果（實測，已經用 <code>sort</code> 排好，因為 <code>find</code> 不保證輸出順序）：</p>
+        <ul>
+          <li><code>-name '*.log'</code>：<code>app.log</code>、<code>error.log</code>、<code>old.log</code> 三個。<code>-iname 'readme*'</code> 找到 <code>scripts/Readme.TXT</code>，如果用 <code>-name</code> 就找不到，因為大小寫不同。</li>
+          <li><code>-size +1M</code>：只有 <code>data/big.bin</code>。<code>-mtime +7</code>：只有 <code>logs/old.log</code>（它是 10 天前改的）。注意 <code>-mtime</code> 的天數會先取整數，<code>+7</code> 實際上是「滿 8 天（8×24 小時）以上」，剛好 7 天多一點的檔案不算。（用 <code>touch</code> 造出 7 天又 23 小時、8 天又 1 小時的檔案實測：前者只符合 <code>-mtime 7</code>，後者才符合 <code>-mtime +7</code>。）<code>-user nobody</code>：只有 <code>data/nobody.dat</code>。如果改成寫你自己的帳號（<code>-user $(whoami)</code>），其他檔案都會列出來，只有 <code>nobody.dat</code> 不在裡面。</li>
+          <li><code>-perm 600</code>：只有 <code>data/small.bin</code>。<code>-perm /111</code>：只有 <code>scripts/run.sh</code>。</li>
+          <li><code>-o</code>（或者）那一行找出 <code>.log</code> 或 <code>.bin</code> 的檔案，加上 <code>-size +0</code>（不是空的）；<code>!</code>（不是）那一行列出所有名稱不是 <code>.log</code> 的檔案。</li>
+        </ul>
+        <h3>4-8 對找到的檔案做事：-exec</h3>
+<pre data-run><code>cd ~/b2-find
+<span class="c"># -exec：對每個找到的檔案執行指令，{} 代表檔案名稱，\; 代表指令到此結束</span>
+find . -name '*.log' -exec ls -l {} \;
+<span class="c"># 找出內容含有 error 的檔案</span>
+find logs -name '*.log' -exec grep -l error {} \;
+<span class="c"># 結尾用 + 會把很多檔案一次交給指令，比較快</span>
+find . -name '*.log' -exec wc -c {} +
+<span class="c"># -printf 自訂輸出：大小、路徑</span>
+find . -type f -printf '%s %p\n' | sort -n</code></pre>
+        <p>三種做法的差別：<code>\;</code> 是找到幾個檔案就執行幾次指令；<code>+</code> 是把所有檔案接在同一個指令後面只執行一次（實測 <code>wc -c</code> 只印出一個 <code>17 total</code> 的合計，就是證據）。<code>-exec grep -l error {} \;</code> 是很常用的組合：找出「內容含有 error」的檔案，結果是 <code>logs/error.log</code>。</p>
+        <h3>4-9 安全地刪除：先看、再刪</h3>
+<pre data-run><code>cd ~/b2-find
+touch ~/b2-find/tmp1.tmp ~/b2-find/tmp2.tmp
+<span class="c"># 刪除前先把同樣的條件只印出來看看，確認範圍沒錯（起點寫清楚是哪個資料夾）</span>
+find ~/b2-find -name '*.tmp'
+<span class="c"># 確認後才加 -delete（只用在練習資料夾；-delete 一定要放在所有條件的最後面）</span>
+find ~/b2-find -name '*.tmp' -delete
+find ~/b2-find -name '*.tmp'</code></pre>
+        <p>第一次 <code>find</code> 印出 <code>/…/b2-find/tmp1.tmp</code>、<code>tmp2.tmp</code>（前面是你家目錄的完整路徑），確認就是這兩個之後，才加 <code>-delete</code>；第三行再找一次，沒有輸出，代表刪掉了。<code>-delete</code> 與 <code>-exec rm</code> 都沒有確認、沒有資源回收筒，所以一定先把同樣的條件單獨跑一次看結果。</p>
+        <div class="box box--warn"><span class="box__label">find -delete 的範圍</span><p>起點要寫到具體的資料夾（像 <code>~/b2-find</code>），不要只寫 <code>/</code>、<code>~</code> 或 <code>.</code>：前兩個範圍太大，<code>.</code> 則是「目前所在的資料夾」，不確定你在哪裡時尤其危險。條件的順序也有影響：<code>-delete</code> 要放在所有條件的最後面。如果放在最前面，每個走過的檔案都會先被刪掉（實測 <code>find . -delete -name '*.tmp'</code> 把整個資料夾連同其他檔案都刪光了，後面的條件根本沒機會擋）。要一個一個確認可以用 <code>-ok rm {} \;</code>，每個檔案都會問你 y 或 n。</p></div>
+        <h3>4-10 locate：用索引找檔名</h3>
+<pre data-run><code><span class="c"># Ubuntu 預設沒有裝 locate，要先安裝 plocate 這個套件</span>
+sudo apt-get update -qq
+sudo apt-get install -y -qq plocate
+touch ~/b2-find/zz-unique-9.txt
+<span class="c"># locate 查的是「索引」，剛建立的檔案還不在裡面</span>
+locate zz-unique-9 || echo "找不到：索引還沒更新"
+sudo updatedb
+locate zz-unique-9</code></pre>
+        <p>實測 Ubuntu 24.04（測試機用的是 Multipass 官方映像）預設<strong>沒有</strong>預裝 <code>locate</code>，要安裝 <code>plocate</code> 套件，它會把 <code>/usr/bin/locate</code> 設成可用。<code>locate</code> 不是現場走訪磁碟，而是查一份事先建好的索引資料庫，所以比 <code>find</code> 快很多；代價是剛建立的檔案不在索引裡，要等排程更新或手動 <code>sudo updatedb</code>。實測第一次 <code>locate zz-unique-9</code> 找不到，<code>updatedb</code> 之後就找得到。</p>
+        <h3>4-11 清理練習資料夾</h3>
+        <p>練完之後，可以把兩個練習資料夾刪掉。這一段不是「照著打會自動測試」的指令，所以放在一般區塊；而且先看再刪：</p>
+<pre><code><span class="c"># 先確認這兩個資料夾真的是你要刪的</span>
+ls -d ~/b2-lab ~/b2-find
+<span class="c"># 確認無誤才刪（沒有資源回收筒；路徑一個字都不要多打）</span>
+rm -r ~/b2-lab ~/b2-find</code></pre>
+        <div class="box box--warn"><span class="box__label">rm -r 只貼這兩個路徑</span><p>這兩行只適用於本篇建立的 <code>~/b2-lab</code> 與 <code>~/b2-find</code>。<code>rm -r</code> 的路徑中間多一個空白，就會變成刪兩個不同的地方。如果 <code>rm -r</code> 問「remove write-protected …?」（因為 <code>nobody.dat</code> 的擁有者是別人），確認是練習檔案後回答 <code>y</code>。</p></div>
+
+        <h2 id="persist">5. 讓設定撐過重開機</h2>
+        <ul>
+          <li>檔案、資料夾、硬連結、符號連結，都是存在檔案系統（磁碟）裡的資料，重開機不會消失。本篇的實測在重開機後檢查：符號連結還在、硬連結內容還在、<code>locate</code> 的索引也還在。</li>
+          <li>這一篇沒有「設定值」需要持久化。要注意的是：存在 <code>/tmp</code>（臨時資料夾）或 <code>/run</code> 的東西，重開機後可能被清掉，重要的檔案不要放那裡。</li>
+          <li><code>plocate</code> 安裝後會自動啟用一個每天更新索引的排程（實測安裝時出現 <code>plocate-updatedb.timer</code> 的 <code>Created symlink</code> 訊息），所以平常不必手動更新。</li>
+        </ul>
+
+        <h2 id="trouble">6. 常見錯誤</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th>現象</th><th>原因與處理</th></tr></thead>
+          <tbody>
+            <tr><td><code>find . -name *.log</code> 結果不對，或出現 <code>paths must precede expression</code></td><td>萬用字元沒加引號，被 shell 先展開成目前資料夾裡的檔名，剛好有兩個以上符合時 find 就看不懂。實測會印 <code>find: paths must precede expression</code>。改成 <code>-name '*.log'</code>。</td></tr>
+            <tr><td><code>find / ...</code> 一堆 <code>Permission denied</code></td><td>一般帳號進不去某些資料夾。在最後加 <code>2&gt;/dev/null</code> 把錯誤訊息丟掉，或用 <code>sudo</code>。</td></tr>
+            <tr><td><code>cp: -r not specified; omitting directory</code></td><td>複製資料夾沒加 <code>-r</code>。</td></tr>
+            <tr><td><code>rm: cannot remove 'x': Is a directory</code></td><td>刪資料夾要 <code>rm -r</code>（空的可以用 <code>rmdir</code>）。</td></tr>
+            <tr><td>符號連結一建好就斷（<code>No such file or directory</code>）</td><td>目標寫了相對路徑，卻不是從連結所在的資料夾算起。改寫絕對路徑。</td></tr>
+            <tr><td><code>ln: ... hard link not allowed for directory</code></td><td>硬連結不能連到資料夾，改用 <code>ln -s</code>。</td></tr>
+            <tr><td><code>cp</code> 或 <code>mv</code> 悄悄把同名檔案蓋掉了</td><td>預設不問。重要的檔案加 <code>-i</code>，或改成 <code>cp --update=none</code>（已經有同名檔案就不蓋掉；舊寫法 <code>-n</code> 在這個版本會印出「建議改用 --update=none」的警告）。</td></tr>
+            <tr><td>檔名有空白，<code>rm</code> 或 <code>find ... -exec</code> 刪錯東西或找不到</td><td>空白會把一個檔名拆成兩個。手打時用引號包起來（<code>rm "my file.txt"</code>）；<code>find</code> 的結果要接給其他指令時，用 <code>-print0</code> 搭配 <code>xargs -0</code>（<code>xargs</code> 是把前一個指令的輸出，當成後一個指令的參數；<code>-print0</code> 與 <code>-0</code> 讓檔名用「空字元」分隔，空白就不會被誤拆），或直接用 <code>-exec ... {} +</code>（它會正確處理空白）。</td></tr>
+            <tr><td><code>locate</code> 找不到剛建立的檔案，或 <code>command not found</code></td><td>沒裝 plocate，或索引還沒更新。<code>sudo apt install plocate</code>、<code>sudo updatedb</code>。</td></tr>
+            <tr><td><code>find -mtime</code> 的數字搞反</td><td><code>+7</code> 是「滿 8 天以上」（天數先取整數，所以不是 7 天多一點），<code>-7</code> 是「不到 7 天」，<code>7</code> 是「7 天到不滿 8 天之間」。想要近 3 天的檔案，是 <code>-mtime -3</code>。</td></tr>
+          </tbody>
+        </table></div>
+
+        <h2 id="docs">7. 考場上查哪裡</h2>
+        <ul>
+          <li><code>man find</code>：開起來後輸入 <code>/^ +-exec </code> 之類的搜尋，直接跳到條件；<code>man find</code> 結尾有 EXAMPLES 段（實測有）。想看某個條件，例如時間：輸入 <code>/^ +-mtime</code>。</li>
+          <li><code>man ls</code>、<code>man cp</code>、<code>man mv</code>、<code>man rm</code>、<code>man ln</code>：每個選項都在 OPTIONS，用 <code>/^ +-r</code> 這種寫法找。</li>
+          <li><code>man 7 symlink</code>：符號連結的行為（怎麼解開、什麼時候算斷掉）；<code>man 7 inode</code> 講檔案的類型與屬性。</li>
+          <li><code>man locate</code>、<code>man updatedb</code>：安裝 plocate 後才有。</li>
+          <li><code>info coreutils</code>：基本檔案指令的完整說明。</li>
+        </ul>
+        <h3>延伸閱讀（考試時不能用，平常學習用）</h3>
+        <ul>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/en/man1/find.1.html" target="_blank" rel="noopener">manpages.ubuntu.com：find(1) 完整說明（Ubuntu 24.04）</a></li>
+          <li><a href="https://www.gnu.org/software/coreutils/manual/html_node/ln-invocation.html" target="_blank" rel="noopener">www.gnu.org：coreutils 手冊的 ln 一頁（硬連結與符號連結）</a></li>
+          <li><a href="https://man7.org/linux/man-pages/man7/symlink.7.html" target="_blank" rel="noopener">man7.org：symlink(7) 符號連結的運作方式</a></li>
+          <li><a href="https://man7.org/linux/man-pages/man7/inode.7.html" target="_blank" rel="noopener">man7.org：inode(7) 檔案的類型與屬性</a></li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/en/man1/plocate.1.html" target="_blank" rel="noopener">manpages.ubuntu.com：plocate(1) locate 的說明</a></li>
+        </ul>
+
+        <h2 id="rhel">8. RHEL 系差異</h2>
+        <div class="box box--rhel"><span class="box__label">RHEL／Rocky／Alma 9 跟 Ubuntu 不一樣的地方</span>
+          <ul>
+            <li><code>ls</code>、<code>cp</code>、<code>find</code>、<code>ln</code> 的用法完全相同，兩邊都是 GNU 版本。</li>
+            <li><code>locate</code>：預設沒裝，由 <code>plocate</code> 套件提供（<code>dnf provides '*/bin/locate'</code> 查得到），<code>sudo dnf install plocate</code> 後用法相同。（Fedora 45 測試機實測；Fedora 與 RHEL 同一家族，套件預設值仍可能不同，以考場實際環境為準）</li>
+            <li><code>ls -Z</code> 會多一欄 SELinux 標籤（例如 <code>/etc/passwd</code> 是 <code>passwd_file_t</code>），Ubuntu 預設沒有這一欄；SELinux 見 O8。實測：用 <code>cp</code> 複製到別處，新檔案會換成新位置的標籤；用 <code>mv</code> 搬過去，則保留原本的標籤（從 /root 搬到 /srv 仍是 <code>admin_home_t</code>）。這是 RHEL 上「檔案權限明明對卻被拒絕」的常見原因，修正方式見 O8 的 <code>restorecon</code>。</li>
+          </ul>
+        </div>
+
+        <h2 id="quiz">9. 自我檢查</h2>
+        <div class="quiz">
+          <details><summary>刪掉符號連結指向的原本檔案後，符號連結和硬連結各會怎樣？</summary><p>符號連結變成斷掉的連結，開啟時回 <code>No such file or directory</code>；硬連結不受影響，內容完整。因為硬連結和原本的名字指向同一個 inode，只要還有一個名字存在，內容就不會被釋放。</p></details>
+          <details><summary>用一行指令，找出 <code>/var/log</code> 底下大於 10 MB 的檔案？再補一個選項，不要顯示「沒有權限」的錯誤？</summary><p><code>find /var/log -type f -size +10M 2&gt;/dev/null</code>。<code>2&gt;/dev/null</code> 把錯誤訊息丟掉（B4 會講這個符號）。</p></details>
+          <details><summary><code>find . -name *.log</code> 為什麼不可靠？該怎麼寫？</summary><p>沒加引號時，<code>*.log</code> 會被 shell 先展開成目前資料夾裡符合的檔名，再交給 find，結果依資料夾內容而變。要寫成 <code>find . -name '*.log'</code>，讓 find 自己比對每個檔名。</p></details>
+        </div>
+
+        <h2 id="practice">10. 去練習</h2>
+        <p>基礎篇沒有自己的題目。檔案與 find 會直接用到的是下面這些題目：找出佔滿磁碟的檔案、建立共用資料夾、建立掛載點。</p>
+        <div class="related" id="related"></div>
+        <div class="note__next" id="note-next"></div>
+      </article>
+    </div>
+  </main>
+
+  <footer class="footer">
+    <div class="footer__inner">
+      本筆記依 coreutils 9.4、findutils 4.9、plocate（Ubuntu 24.04）的 man page 與實機操作撰寫，2026-12-10 在 Ubuntu 24.04 測試機執行過全部標示的指令。本站為個人練習用途，與 Linux Foundation、Canonical、Red Hat 無關。
+    </div>
+  </footer>
+</body>
+</html>

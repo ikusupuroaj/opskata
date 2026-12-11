@@ -36,17 +36,24 @@
         <div class="note__meta"><span class="pill">儲存・權重 20%</span><span class="pill">Ubuntu 24.04 實測</span><span class="pill">約 15 分鐘</span></div>
 
         <h2 id="exam">1. 這項能力考什麼</h2>
-        <p>實考題目是英文，通常長這樣：「用兩顆新磁碟建立一個 volume group，切出一個 500 MiB 的 logical volume，格式化成 ext4 掛到某個目錄，重開機後要自動掛上」，或是「把某個 LV 加大到 800 MiB，資料不能遺失」。看到下列字眼就是這一項：</p>
+        <p>LVM 解決的是「磁碟空間不夠用，又不想搬資料」的問題。一般的分割區切好就固定了，LVM 則可以把好幾顆磁碟合在一起用，之後空間不夠時直接加大，不用停機、不用重灌。</p>
+        <p>實考題目是英文，通常長這樣：</p>
         <ul>
-          <li><code>physical volume</code>、<code>volume group</code>、<code>logical volume</code>（PV、VG、LV）</li>
-          <li><code>extend</code>／<code>resize</code>／<code>grow</code>（加大）、<code>reduce</code>／<code>shrink</code>（縮小）</li>
-          <li><code>physical extent size</code>（PE 大小，建立 VG 時指定）</li>
-          <li><code>mount persistently</code>、<code>survive a reboot</code>（要寫進 <code>/etc/fstab</code>）</li>
+          <li>「用兩顆新磁碟建立一個 volume group，切出一個 500 MiB 的 logical volume，格式化成 ext4 掛到某個目錄，重開機後要自動掛上」。</li>
+          <li>「把某個 LV 加大到 800 MiB，資料不能遺失」。</li>
         </ul>
-        <p>批改只看結果：VG／LV 的名稱與大小對不對、檔案系統類型、掛載點、重開機後還在不在。用什麼指令做出來都可以。</p>
+        <p>看到下列字眼就是這一項：</p>
+        <ul>
+          <li><code>physical volume</code>、<code>volume group</code>、<code>logical volume</code>（PV、VG、LV，下一段會解釋這三層）</li>
+          <li><code>extend</code>／<code>resize</code>／<code>grow</code>（加大）、<code>reduce</code>／<code>shrink</code>（縮小）</li>
+          <li><code>physical extent size</code>（PE 大小，建立 VG 時指定；PE 是 LVM 分配空間的最小單位）</li>
+          <li><code>mount persistently</code>、<code>survive a reboot</code>（要寫進 <code>/etc/fstab</code>，這個檔案記錄開機時要自動掛上哪些空間）</li>
+        </ul>
+        <p>批改只看結果：VG 與 LV 的名稱和大小對不對、檔案系統（磁碟上存放檔案的格式，例如 ext4）的類型、掛載點（空間掛在哪個目錄底下）、重開機後還在不在。用什麼指令做出來都可以。</p>
 
         <h2 id="concept">2. 觀念</h2>
-        <p>LVM（Logical Volume Manager）在「實體磁碟」和「檔案系統」中間多加一層，讓空間可以跨磁碟合併、線上加大，不必一開始就把分割區切死。三層由下往上：</p>
+        <p>LVM（Logical Volume Manager，邏輯卷管理員）在「實體磁碟」和「檔案系統」中間多加一層，讓空間可以跨磁碟合併、線上加大，不必一開始就把分割區（把一顆磁碟切成幾塊固定大小的區域）切死。</p>
+        <p>這一層又分成三個階段，由下往上疊起來。表格的「類比」欄用土地來比喻：</p>
         <div class="table-wrap"><table>
           <thead><tr><th>層</th><th>是什麼</th><th>類比</th><th>建立指令</th></tr></thead>
           <tbody>
@@ -140,10 +147,12 @@
           </div>
           <figcaption>圖 1　由下往上建：磁碟先變成 PV，兩個 PV 合成一個 VG 儲存池；VG 切成一格一格的 PE，LV 就是「拿了幾格」。綠色是 lvweb 用掉的 PE，灰色是 lvswap，空格是還沒分配、可以拿來加大的空間。</figcaption>
         </figure>
-        <p>VG 以 <strong>PE（physical extent）</strong>為單位分配空間，預設 4 MiB。LV 的大小一定是 PE 的整數倍：PE 是 16 MiB 時，要 100 MiB 會被進位成 112 MiB。題目指定 PE 大小時，在 <code>vgcreate -s</code> 設定，VG 建好後就不方便改了。</p>
-        <p>LV 建好後會出現兩個名字，指的是同一個裝置：<code>/dev/<em>VG名</em>/<em>LV名</em></code> 與 <code>/dev/mapper/<em>VG名</em>-<em>LV名</em></code>。寫 fstab 時兩種都可以，用 UUID 也可以。</p>
+        <p>VG 把空間切成一格一格來分配，每一格叫 <strong>PE（physical extent）</strong>，預設是 4 MiB（MiB 是容量單位，1 MiB 約等於 1 百萬位元組）。LV 的大小一定是 PE 的整數倍，所以 PE 是 16 MiB 時，要 100 MiB 會被進位成 112 MiB。</p>
+        <p>題目指定 PE 大小時，在 <code>vgcreate -s</code> 設定。VG 建好後就不方便改了。</p>
+        <p>LV 建好後會出現兩個名字，指的是同一個裝置：<code>/dev/<em>VG名</em>/<em>LV名</em></code> 與 <code>/dev/mapper/<em>VG名</em>-<em>LV名</em></code>。寫 fstab 時兩種都可以，用 UUID（每個裝置獨有的識別碼）也可以。</p>
 
         <h2 id="commands">3. 常用指令與設定檔</h2>
+        <p>下表的 <code>/dev/sdb</code>、<code>vgdata</code>、<code>lvweb</code> 是範例名稱。<code>/dev/sdb</code> 代表系統裡第二顆磁碟，實際操作時以 <code>lsblk</code> 看到的名稱為準。</p>
         <div class="table-wrap"><table>
           <thead><tr><th>要做的事</th><th>指令（通用）</th></tr></thead>
           <tbody>
@@ -153,17 +162,17 @@
             <tr><td>建立 LV：指定大小</td><td><code>lvcreate -n lvweb -L 500M vgdata</code></td></tr>
             <tr><td>建立 LV：指定 PE 數或比例</td><td><code>lvcreate -n lvlog -l 50 vgdata</code>、<code>-l 100%FREE</code></td></tr>
             <tr><td>加大 LV（連檔案系統一起）</td><td><code>lvextend -r -L +200M /dev/vgdata/lvweb</code></td></tr>
-            <tr><td>縮小 LV（只有 ext4 能縮，先卸載）</td><td><code>lvreduce -r -L 300M /dev/vgdata/lvweb</code></td></tr>
+            <tr><td>縮小 LV（只有 ext4 能縮，先卸載，也就是先把它從目錄上拆下來）</td><td><code>lvreduce -r -L 300M /dev/vgdata/lvweb</code></td></tr>
             <tr><td>VG 加入新磁碟</td><td><code>vgextend vgdata /dev/sdd</code></td></tr>
             <tr><td>把資料搬離一顆 PV、再移出 VG</td><td><code>pvmove /dev/sdb</code>（同一個 VG 的其他 PV 要有足夠空間）→ <code>vgreduce vgdata /dev/sdb</code> → <code>pvremove /dev/sdb</code></td></tr>
             <tr><td>查看（簡表／詳細）</td><td><code>pvs vgs lvs</code>／<code>pvdisplay vgdisplay lvdisplay</code></td></tr>
             <tr><td>刪除（由上往下）</td><td>先 <code>umount</code>、刪掉 fstab 那一行，再 <code>lvremove</code> → <code>vgremove</code> → <code>pvremove</code>（fstab 留著不存在的 LV，下次開機會出錯）</td></tr>
           </tbody>
         </table></div>
-        <p>設定檔：<code>/etc/fstab</code>（開機自動掛載）。LVM 本身的設定在 <code>/etc/lvm/lvm.conf</code>，考試幾乎用不到；PV、VG、LV 的資訊存在磁碟上，不需要另外存檔。</p>
+        <p>設定檔只需要記一個：<code>/etc/fstab</code>，負責開機自動掛載。LVM 本身的設定在 <code>/etc/lvm/lvm.conf</code>，考試幾乎用不到。PV、VG、LV 的資訊存在磁碟上，不需要另外存檔。</p>
 
         <h2 id="steps">4. 實作步驟</h2>
-        <p>下面用本站練習機的兩顆練習磁碟 <code>/dev/loop10</code>、<code>/dev/loop11</code>（各 1 GB）示範；真實主機上換成 <code>lsblk</code> 看到的新磁碟，例如 <code>/dev/sdb</code>。全部以 root 執行（先 <code>sudo -i</code>）。</p>
+        <p>下面用本站練習機的兩顆練習磁碟 <code>/dev/loop10</code>、<code>/dev/loop11</code>（各 1 GB）示範。真實主機上換成 <code>lsblk</code> 看到的新磁碟，例如 <code>/dev/sdb</code>。全部以 root（系統管理員帳號）執行，先打 <code>sudo -i</code> 切換成 root。</p>
         <figure class="fig">
           <div class="fig__wrap">
 <svg viewBox="0 0 736 316" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="lvm-flow-title lvm-flow-desc">
@@ -203,9 +212,22 @@
 <text class="dg-note" x="496" y="244">之後空間不夠：</text><text class="dg-sub" x="496" y="264">lvextend -r -L +200M</text><text class="dg-note" x="496" y="284">不用卸載，檔案系統一起加大</text>
 </svg>
           </div>
-          <figcaption>圖 2　建置流程。第 6 步最常被省略：寫完 fstab 一定先 <code>mount -a</code>，沒有錯誤訊息才算完成，否則重開機可能卡在緊急模式。</figcaption>
+          <figcaption>圖 2　建置流程。第 6 步最容易被省略：寫完 fstab 一定先 <code>mount -a</code>，沒有錯誤訊息才算完成，否則重開機可能卡在緊急模式。</figcaption>
         </figure>
         <h3>4-1 建立 PV、VG、LV，格式化並掛載</h3>
+        <p>這一段把兩顆磁碟一路做成可以用的空間。下面九行依序做的事：</p>
+        <ol>
+          <li><code>pvcreate</code>：把兩顆磁碟初始化成 PV。</li>
+          <li><code>vgcreate -s 16M</code>：把兩個 PV 合成名為 <code>vgdata</code> 的 VG，PE 設為 16 MiB。</li>
+          <li><code>lvcreate</code>：從 VG 切出 400 MiB，命名為 <code>lvweb</code>。</li>
+          <li><code>mkfs.ext4</code>：格式化成 ext4（寫入檔案系統的架構，格式化後才能存檔案）。</li>
+          <li><code>mkdir</code>：建立掛載點目錄 <code>/srv/web</code>。</li>
+          <li>寫一行進 <code>/etc/fstab</code>：開機時自動掛上。</li>
+          <li><code>systemctl daemon-reload</code>：通知 systemd（管理開機與服務的程式）重新讀取設定。</li>
+          <li><code>mount -a</code>：依照 fstab 把所有該掛的空間掛上。</li>
+          <li><code>findmnt</code>：確認 <code>/srv/web</code> 真的掛上了。</li>
+        </ol>
+        <p>成功的樣子是：沒有出現錯誤訊息，最後一行 <code>findmnt</code> 有列出 <code>/srv/web</code>。</p>
 <pre data-run><code>pvcreate /dev/loop10 /dev/loop11
 vgcreate -s 16M vgdata /dev/loop10 /dev/loop11
 lvcreate -n lvweb -L 400M vgdata
@@ -216,17 +238,18 @@ echo '/dev/vgdata/lvweb /srv/web ext4 defaults 0 2' &gt;&gt; /etc/fstab
 systemctl daemon-reload
 mount -a
 findmnt /srv/web</code></pre>
-        <p>確認結果。<code>df</code> 看到的大小會比 LV 小一點（400 MiB 的 LV 約顯示 359M），差的是 ext4 自己的管理資料，不是做錯：</p>
+        <p>下面四行用 <code>pvs</code>、<code>vgs</code>、<code>lvs</code> 看三層的狀態，再用 <code>df</code> 看掛上去的空間有多大。<code>df</code> 看到的大小會比 LV 小一點（400 MiB 的 LV 約顯示 359M），差的是 ext4 自己的管理資料，不是做錯：</p>
 <pre data-run><code>pvs
 vgs -o vg_name,vg_extent_size,vg_size,vg_free vgdata
 lvs vgdata
 df -h /srv/web</code></pre>
         <h3>4-2 線上加大（不用卸載）</h3>
-        <p><code>-r</code>（<code>--resizefs</code>）會在加大 LV 之後順便把檔案系統撐大。忘了加的話，<code>lvs</code> 看到 LV 變大了，<code>df</code> 卻沒變。</p>
+        <p>LV 加大之後，裡面的檔案系統還沒跟著變大，要再撐大一次才能用到新空間。<code>-r</code>（<code>--resizefs</code>）會在加大 LV 之後順便把檔案系統撐大。忘了加的話，<code>lvs</code> 看到 LV 變大了，<code>df</code> 卻沒變。</p>
 <pre data-run><code>lvextend -r -L +200M /dev/vgdata/lvweb
 df -h /srv/web</code></pre>
-        <p>實際執行會看到 <code>Rounding size to boundary between physical extents: 208.00 MiB</code>：這個 VG 的 PE 是 16 MiB，200 不是 16 的倍數，所以進位成 208，LV 從 400 MiB 變成 608 MiB。PE 用預設的 4 MiB 就不會有這個進位。</p>
+        <p>實際執行會看到 <code>Rounding size to boundary between physical extents: 208.00 MiB</code>。這個 VG 的 PE 是 16 MiB，200 不是 16 的倍數，所以進位成 208，LV 從 400 MiB 變成 608 MiB。PE 用預設的 4 MiB 就不會有這個進位。</p>
         <h3>4-3 用剩下的空間再切一個 LV 當 swap</h3>
+        <p>swap（交換空間）是磁碟上留給系統當「備用記憶體」的區域，記憶體不夠時會借用它。這一段從 VG 剩下的空間再切一個 128 MiB 的 LV，用 <code>mkswap</code> 做成 swap，寫進 fstab，再用 <code>swapon -a</code> 啟用。最後的 <code>swapon --show</code> 會列出一筆 128M 的 swap 裝置，代表啟用成功。</p>
 <pre data-run><code>lvcreate -n lvswap -L 128M vgdata
 mkswap /dev/vgdata/lvswap
 echo '/dev/vgdata/lvswap none swap defaults 0 0' &gt;&gt; /etc/fstab
@@ -234,13 +257,16 @@ systemctl daemon-reload
 swapon -a
 swapon --show</code></pre>
         <h3>4-4 縮小（只有 ext4 可以，xfs 不能縮）</h3>
-        <p>縮小要先卸載，而且要先縮檔案系統、再縮 LV，順序反了資料就壞了。<code>-r</code> 會照正確順序一起做（先 <code>fsck</code> 檢查、再 <code>resize2fs</code>、最後縮 LV），<code>-y</code> 是先回答「確定要縮」。同樣因為 PE 是 16 MiB，300M 會變成 304 MiB。縮完記得掛回去。</p>
+        <p>縮小比加大危險，要注意兩件事。第一，要先卸載。第二，要先縮檔案系統、再縮 LV，順序反了資料就壞了。</p>
+        <p><code>-r</code> 會照正確順序一起做：先用 <code>fsck</code> 檢查檔案系統有沒有毛病，再用 <code>resize2fs</code> 縮檔案系統，最後縮 LV。<code>-y</code> 是先回答「確定要縮」。同樣因為 PE 是 16 MiB，300M 會變成 304 MiB。縮完記得用 <code>mount -a</code> 掛回去。</p>
 <pre data-run><code>umount /srv/web
 lvreduce -y -r -L 300M /dev/vgdata/lvweb
 mount -a
 df -h /srv/web</code></pre>
         <h3>4-5 xfs 的做法（RHEL 系預設、題目也常指定）</h3>
-        <p>xfs 只能加大、不能縮小，而且 Ubuntu 24.04 的 xfsprogs 6.6 不讓你建立小於 300 MB 的 xfs（實測 200M 會出現 <code>Filesystem must be larger than 300MB</code>）。加大一樣用 <code>lvextend -r</code>；如果忘了 <code>-r</code>，補做的指令是 <code>xfs_growfs 掛載點</code>（注意給的是掛載點，不是裝置）。</p>
+        <p>xfs 是另一種檔案系統，RHEL 系預設用它。它有兩個限制：只能加大、不能縮小；Ubuntu 24.04 的 xfsprogs 6.6（建立與管理 xfs 的工具套件）不讓你建立小於 300 MB 的 xfs，實測 200M 會出現 <code>Filesystem must be larger than 300MB</code>。</p>
+        <p>加大一樣用 <code>lvextend -r</code>。如果忘了 <code>-r</code>，補做的指令是 <code>xfs_growfs 掛載點</code>，注意給的是掛載點，不是裝置。</p>
+        <p>下面的步驟先建立 320M 的 LV 並格式化成 xfs，掛上去，再加大 112M，最後 <code>df -hT</code> 顯示的類型會是 xfs。因為只是示範，最後一行把它卸載。</p>
 <pre data-run><code>lvcreate -n lvdata -L 320M vgdata
 mkfs.xfs -q /dev/vgdata/lvdata
 mkdir -p /srv/data
@@ -248,17 +274,17 @@ mount /dev/vgdata/lvdata /srv/data
 lvextend -r -L +112M /dev/vgdata/lvdata
 df -hT /srv/data
 umount /srv/data</code></pre>
-        <div class="box box--tip"><span class="box__label">大小的寫法</span><p><code>-L 500M</code> 是「變成 500 MiB」，<code>-L +200M</code> 是「再加 200 MiB」；<code>-l 100%FREE</code> 是「VG 剩下的全部」，<code>-l +50%FREE</code> 是「剩下的一半」。題目寫 MiB／GiB 就照填 M／G，LVM 的 M 是 MiB。</p></div>
+        <div class="box box--tip"><span class="box__label">大小的寫法</span><p>大寫 <code>-L</code> 指定容量：<code>-L 500M</code> 是「變成 500 MiB」，<code>-L +200M</code> 是「再加 200 MiB」。小寫 <code>-l</code> 指定 PE 數或比例：<code>-l 100%FREE</code> 是「VG 剩下的全部」，<code>-l +50%FREE</code> 是「剩下的一半」。題目寫 MiB／GiB 就照填 M／G，LVM 的 M 是 MiB。</p></div>
 
         <h2 id="persist">5. 讓設定撐過重開機</h2>
         <ul>
           <li>PV、VG、LV 本身寫在磁碟上，開機會自動啟用，不用另外存檔。</li>
-          <li><strong>掛載一定要寫進 <code>/etc/fstab</code></strong>，swap 也一樣。只用 <code>mount</code> 掛上去，重開機就不見了。</li>
-          <li>改完 fstab 一定先跑 <code>mount -a</code>（swap 用 <code>swapon -a</code>）；沒有任何輸出才代表沒寫錯。也可以用 <code>findmnt --verify</code> 檢查整份 fstab。</li>
-          <li>Ubuntu 用 systemd 管開機掛載，它讀的是 fstab 轉出來的設定。改完 fstab 要 <code>systemctl daemon-reload</code>，不然 <code>findmnt --verify</code> 會警告「systemd still uses the old version」。</li>
-          <li>fstab 寫錯（打錯裝置名、掛載點不存在）時，重開機可能卡在緊急模式。實考是批改前重開機，等於整份考卷都受影響，所以這一步不能省。</li>
+          <li>掛載一定要寫進 <code>/etc/fstab</code>，swap 也一樣。只用 <code>mount</code> 掛上去，重開機就不見了。</li>
+          <li>改完 fstab 一定先跑 <code>mount -a</code>（swap 用 <code>swapon -a</code>）。沒有任何輸出才代表沒寫錯。也可以用 <code>findmnt --verify</code> 檢查整份 fstab。</li>
+          <li>Ubuntu 用 systemd 管開機掛載，它讀的是 fstab 轉出來的設定。改完 fstab 要執行 <code>systemctl daemon-reload</code>，不然 <code>findmnt --verify</code> 會警告「systemd still uses the old version」。</li>
+          <li>fstab 寫錯（打錯裝置名、掛載點不存在）時，重開機可能卡在緊急模式（emergency mode，系統只開出最簡單的修復畫面）。實考是批改前重開機，一個錯誤會讓整份考卷受影響，所以這一步不能省。</li>
         </ul>
-        <p>題目要求「用 UUID 掛載」時，先查 UUID，fstab 第一欄寫 <code>UUID=查到的值</code>；換磁碟順序或裝置名稱改變也不會掛錯：</p>
+        <p>題目要求「用 UUID 掛載」時，先用 <code>blkid</code> 查 UUID，再把 fstab 第一欄寫成 <code>UUID=查到的值</code>。UUID 是裝置自己的識別碼，磁碟順序或裝置名稱改變時也不會掛錯：</p>
 <pre data-run><code>blkid -s UUID -o value /dev/vgdata/lvweb
 lsblk -f /dev/vgdata/lvweb</code></pre>
 <pre data-run><code>findmnt --verify
@@ -270,18 +296,18 @@ umount /srv/web &amp;&amp; mount -a &amp;&amp; findmnt /srv/web</code></pre>
           <thead><tr><th>現象</th><th>原因與處理</th></tr></thead>
           <tbody>
             <tr><td><code>lvs</code> 變大了，<code>df -h</code> 還是舊大小</td><td>加大時沒加 <code>-r</code>。補做：ext4 用 <code>resize2fs /dev/vgdata/lvweb</code>，xfs 用 <code>xfs_growfs /掛載點</code>。</td></tr>
-            <tr><td><code>pvcreate</code> 問 <code>WARNING: ... signature detected. Wipe it?</code></td><td>磁碟上有舊的檔案系統或分割表。確定不要了就回 <code>y</code>，或先 <code>wipefs -a /dev/sdb</code>。</td></tr>
+            <tr><td><code>pvcreate</code> 問 <code>WARNING: ... signature detected. Wipe it?</code></td><td>磁碟上有舊的檔案系統或分割表（記錄分割區位置的資料）。確定不要了就回 <code>y</code>，或先 <code>wipefs -a /dev/sdb</code> 清掉舊的標記。</td></tr>
             <tr><td><code>Insufficient free space</code></td><td>VG 剩下的不夠。用 <code>vgs</code> 看 <code>VFree</code>；不夠就 <code>vgextend</code> 加磁碟，或改用 <code>-l 100%FREE</code>。</td></tr>
-            <tr><td>大小跟題目差一點（例如要 100M 變 112M）</td><td>PE 大小造成的進位。題目若同時指定 PE 與大小，通常會給整數倍；不然就用 <code>-l</code> 指定 PE 數。</td></tr>
-            <tr><td>xfs 要縮小</td><td>xfs 不支援縮小。只能備份、刪掉重建、還原；題目要求可縮小時應選 ext4。</td></tr>
-            <tr><td>重開機後進入 emergency mode</td><td>fstab 有錯。能進救援 shell 時用 <code>journalctl -xb</code> 找是哪一行，改好 <code>/etc/fstab</code> 後 <code>systemctl daemon-reload</code>、<code>mount -a</code>，再重開機。但 Ubuntu 預設沒有設定 root 密碼，常會看到 <code>root account is locked</code> 而進不去 shell，只能從開機選單救（見 O5）。所以改 fstab 後一定先 <code>mount -a</code> 驗證；不影響開機的資料碟可以在選項加 <code>nofail</code>，掛不上也不會卡住開機。</td></tr>
+            <tr><td>大小跟題目差一點（例如要 100M 變 112M）</td><td>PE 大小造成的進位。題目若同時指定 PE 與大小，通常會給整數倍。不然就用 <code>-l</code> 指定 PE 數。</td></tr>
+            <tr><td>xfs 要縮小</td><td>xfs 不支援縮小。只能備份、刪掉重建、再還原。題目要求可縮小時應選 ext4。</td></tr>
+            <tr><td>重開機後進入 emergency mode</td><td>fstab 有錯。能進救援 shell 時，用 <code>journalctl -xb</code>（查看這次開機的紀錄）找是哪一行，改好 <code>/etc/fstab</code> 後執行 <code>systemctl daemon-reload</code>、<code>mount -a</code>，再重開機。<br>但 Ubuntu 預設沒有設定 root 密碼，常會看到 <code>root account is locked</code> 而進不去 shell，只能從開機選單救（見 O5）。所以改 fstab 後一定先 <code>mount -a</code> 驗證。不影響開機的資料碟，可以在選項加 <code>nofail</code>，掛不上也不會卡住開機。</td></tr>
           </tbody>
         </table></div>
 
         <h2 id="docs">7. 考場上查哪裡</h2>
         <ul>
-          <li><code>man lvm</code>：列出所有 LVM 指令，忘了指令名稱時先看這頁。</li>
-          <li><code>man lvcreate</code>、<code>man lvextend</code>、<code>man vgcreate</code>：每頁最後都有 EXAMPLES，<code>-L</code>／<code>-l</code>／<code>-s</code> 的寫法照抄就好。</li>
+          <li><code>man lvm</code>（man 是指令的說明手冊，打 <code>man 名稱</code> 就能看）：列出所有 LVM 指令，忘了指令名稱時先看這頁。</li>
+          <li><code>man lvcreate</code>、<code>man lvextend</code>、<code>man vgcreate</code>：每頁最後都有 EXAMPLES（範例），<code>-L</code>／<code>-l</code>／<code>-s</code> 的寫法可以直接照抄。</li>
           <li><code>man fstab</code>：六個欄位的意思；<code>man swapon</code>：swap 寫法。</li>
           <li><code>lvcreate --help</code>：只要快速看選項時比 man 快。</li>
         </ul>
@@ -296,9 +322,9 @@ umount /srv/web &amp;&amp; mount -a &amp;&amp; findmnt /srv/web</code></pre>
         <div class="box box--rhel"><span class="box__label">RHEL／Rocky／Alma 9 跟 Ubuntu 不一樣的地方</span>
           <ul>
             <li>LVM 指令完全相同（都是 lvm2）。</li>
-            <li>RHEL 9 預設開啟 LVM 的裝置清單檔 <code>/etc/lvm/devices/system.devices</code>，只有列在清單裡的磁碟 LVM 才看得到；<code>pvcreate</code> 會自動加進去，但從別台搬來的磁碟要用 <code>vgimportdevices</code> 加入。Ubuntu 24.04 預設沒開這個機制（<code>lvmconfig devices/use_devicesfile</code> 是 0），不用管它。</li>
+            <li>RHEL 9 預設開啟 LVM 的裝置清單檔 <code>/etc/lvm/devices/system.devices</code>，只有列在清單裡的磁碟，LVM 才看得到。<code>pvcreate</code> 會自動加進去，但從別台搬來的磁碟要用 <code>vgimportdevices</code> 加入。Ubuntu 24.04 預設沒開這個機制（<code>lvmconfig devices/use_devicesfile</code> 是 0），不用管它。</li>
             <li>RHEL 安裝時預設的檔案系統是 xfs（不能縮小）；Ubuntu 預設 ext4。</li>
-            <li>RHEL 教材常先用 <code>gdisk</code>／<code>fdisk</code> 切分割區、把類型設成 Linux LVM 再 <code>pvcreate</code>；直接用整顆磁碟當 PV 也可以，題目沒要求分割區就不必切。</li>
+            <li>RHEL 教材常先用 <code>gdisk</code>／<code>fdisk</code>（切分割區的工具）切出分割區，把類型設成 Linux LVM，再 <code>pvcreate</code>。直接用整顆磁碟當 PV 也可以，題目沒要求分割區就不必切。</li>
           </ul>
         </div>
 
@@ -310,7 +336,7 @@ umount /srv/web &amp;&amp; mount -a &amp;&amp; findmnt /srv/web</code></pre>
         </div>
 
         <h2 id="practice">10. 去練習</h2>
-        <p>下面的題目會開一台有兩顆練習磁碟的 Ubuntu，照實考的方式驗收（含重開機後檢查）。</p>
+        <p>下面的題目會開一台有兩顆練習磁碟的 Ubuntu，照實考的方式驗收，包含重開機後再檢查一次。</p>
         <div class="related" id="related"></div>
         <div class="note__next" id="note-next"></div>
       </article>

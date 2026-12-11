@@ -21,7 +21,6 @@ async function render() {
     /* 後端沒開時仍顯示考試範圍 */
   }
   const DOMAINS = window.LFCS.DOMAINS;
-  const maxWeight = Math.max(...DOMAINS.map((d) => d.weight));
   const prog = window.LabProgress ? window.LabProgress.all() : {};
 
   // 暖身題：放在最上方，做過就改成小一點的提醒
@@ -49,18 +48,26 @@ async function render() {
     });
   }
 
+  // 五大領域各是一個可展開收合的區塊；展開狀態記在這個瀏覽器（第一次來全部收合，只看各領域的完成數）
+  const OPEN_KEY = "lp.practice.open.v1";
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(OPEN_KEY) || "null"); } catch { /* 沒有就用預設 */ }
+  const saveOpen = () => {
+    const open = [...grid.querySelectorAll("details.fold")].filter((x) => x.open).map((x) => x.dataset.key);
+    try { localStorage.setItem(OPEN_KEY, JSON.stringify(open)); } catch { /* 存不了就算了 */ }
+  };
   for (const d of DOMAINS) {
-    const card = el("article", "domain");
-    const top = el("div", "domain__top");
-    const names = el("div");
-    names.append(el("h3", "domain__name", d.name), el("p", "domain__en", d.en));
-    top.append(names, el("p", "domain__weight", `${d.weight}%`));
-    const bar = el("div", "domain__bar");
-    const fill = el("div", "domain__fill");
-    fill.style.setProperty("--w", `${(d.weight / maxWeight) * 100}%`);
-    bar.append(fill);
-    bar.setAttribute("role", "img");
-    bar.setAttribute("aria-label", `考試權重 ${d.weight}%`);
+    const card = el("details", "fold domain");
+    card.dataset.key = d.name;
+    card.open = saved ? saved.includes(d.name) : false;
+    card.addEventListener("toggle", saveOpen);
+    const top = el("summary", "fold__head domain__top");
+    const names = el("span", "fold__title");
+    names.append(el("span", "fold__name domain__name", d.name), el("span", "fold__note domain__en", `${d.en}・考試權重 ${d.weight}%`));
+    const domLabs = labs.filter((l) => l.exam === "LFCS" && !l.warmup && d.comps.some(([cid]) => cid === l.competencyId));
+    const domDone = domLabs.filter((l) => prog[l.id]?.doneAt).length;
+    const cnt = el("span", `fold__count${domLabs.length && domDone === domLabs.length ? " fold__count--done" : ""}`, `完成 ${domDone}／${domLabs.length} 題`);
+    top.append(names, cnt);
 
     const list = el("ul", "comp");
     for (const [id, zh, en] of d.comps) {
@@ -89,9 +96,16 @@ async function render() {
       }
       list.append(li);
     }
-    card.append(top, bar, list);
+    const inner = el("div", "fold__body");
+    inner.append(list);
+    card.append(top, inner);
     grid.append(card);
   }
 }
 
-document.addEventListener("DOMContentLoaded", render);
+document.addEventListener("DOMContentLoaded", () => {
+  render();
+  const all = (open) => () => document.querySelectorAll("#domain-grid details.fold").forEach((x) => { x.open = open; });
+  document.getElementById("fold-open").addEventListener("click", all(true));
+  document.getElementById("fold-close").addEventListener("click", all(false));
+});

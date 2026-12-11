@@ -1,0 +1,254 @@
+<!doctype html>
+<!-- 學習筆記 U3：使用者資源限制。指令區塊標 data-run 的會由 scripts/run-note.js 抽出來在 Ubuntu 24.04 測試機上實際執行。 -->
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>U3 使用者資源限制｜基礎學習｜opskata 維運修煉場</title>
+  <link rel="icon" href="../assets/img/terminal-window.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../assets/css/style.css">
+  <script src="../assets/js/theme.js"></script>
+  <script src="../assets/js/lfcs.js" defer></script>
+  <script src="../assets/js/progress.js" defer></script>
+  <script src="../assets/js/note.js" defer></script>
+</head>
+<body>
+  <header class="nav">
+    <div class="nav__inner">
+      <a class="nav__brand" href="../"><span class="nav__dot" aria-hidden="true"></span>opskata 維運修煉場</a>
+      <span class="pill">預覽版</span>
+      <nav class="nav__menu" aria-label="主選單">
+        <a class="nav__link" href="./" aria-current="page">基礎學習</a>
+        <a class="nav__link" href="../practice.html">題目練習</a>
+        <a class="nav__link" href="../exam.html">模擬考</a>
+      </nav>
+      <span class="nav__spacer"></span>
+    </div>
+  </header>
+
+  <main class="page">
+    <div class="note-layout">
+      <nav class="note-toc" id="note-toc" aria-label="本頁目錄"></nav>
+      <article class="note" data-comp="U3">
+        <p class="note__crumb"><a href="./">基礎學習</a> › 使用者與群組</p>
+        <h1 class="note__title">使用者資源限制：不讓某一個人把機器用光</h1>
+        <p class="note__en">U3 · Configure user resource limits</p>
+        <div class="note__meta"><span class="pill">使用者與群組・權重 10%</span><span class="pill">Ubuntu 24.04 實測</span><span class="pill">約 20 分鐘</span></div>
+
+        <h2 id="exam">1. 這項能力考什麼</h2>
+        <p>一台伺服器有很多人共用，只要有一個人寫出失控的程式（例如不停地開新程序，或同時開了幾萬個檔案），整台機器就會被拖垮，其他人也跟著不能用。「資源限制」就是替每個使用者設定天花板：最多能開幾個程序、最多能同時開幾個檔案，超過就被系統擋下來。</p>
+        <p>實考題目是英文，通常長這樣：</p>
+        <ul>
+          <li>「限制 devteam 群組的所有成員，最多只能有 50 個程序（hard limit）」。</li>
+          <li>「把使用者 alice 同時開啟的檔案數限制為 2048（soft 與 hard 都要）」。</li>
+          <li>「這個限制要在登入時套用，而且不能影響其他使用者」。</li>
+        </ul>
+        <p>看到下列字眼就是這一項：</p>
+        <ul>
+          <li><code>limits</code>、<code>ulimit</code>、<code>/etc/security/limits.conf</code>、<code>limits.d</code></li>
+          <li><code>soft limit</code>（軟上限）、<code>hard limit</code>（硬上限）</li>
+          <li><code>nproc</code>（number of processes，程序數）、<code>nofile</code>（number of open files，同時開啟的檔案數）</li>
+          <li><code>maxlogins</code>（同時登入的次數）、<code>pam_limits</code></li>
+        </ul>
+        <p>批改的方式：用該使用者開新的登入工作階段，再用 <code>ulimit</code> 讀數字，所以設定要寫進檔案，並且對「新登入」生效。</p>
+
+        <h2 id="concept">2. 觀念</h2>
+        <p><strong>程序（process）</strong>就是一個正在執行的程式。你每打一個指令，系統就開一個程序；<strong>開啟檔案數</strong>則是一個程序同時打開了幾個檔案（網路連線、日誌也算檔案）。這兩種資源都有上限，而且上限是從父程序一路繼承下來的：你登入時 shell 拿到一組上限，你從 shell 開的每個程式都沿用這組。</p>
+        <p>上限分兩種：</p>
+        <ul>
+          <li><strong>軟上限（soft limit）</strong>：程式實際碰到的天花板。使用者自己可以把它調高，但最多調到硬上限；往下調也行。</li>
+          <li><strong>硬上限（hard limit）</strong>：軟上限能調到的最大值。一般使用者只能把它調低、不能調高（實測：調低之後想調回來會被拒絕），只有 root 能提高。</li>
+        </ul>
+        <p>打個比方：硬上限是公司規定每人最多領 50 張公務車券，軟上限是你今天出門實際帶幾張。你可以多帶，但帶不過 50；想把 50 改成 100，只有老闆能改。</p>
+        <p>那這些上限是誰設定的？登入的時候，系統的登入驗證層 PAM（Pluggable Authentication Modules）會呼叫 <code>pam_limits</code> 這個元件，去讀 <code>/etc/security/limits.conf</code> 與 <code>/etc/security/limits.d/*.conf</code>，把裡面符合這個人的設定套到他的 shell 上。</p>
+        <figure class="fig">
+          <div class="fig__wrap">
+<svg viewBox="0 0 736 252" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="u3-flow-title u3-flow-desc">
+<title id="u3-flow-title">資源限制從設定檔到你的程式的路徑</title>
+<desc id="u3-flow-desc">使用者登入（ssh、su、sudo）時，PAM 的 pam_limits 讀取 limits.conf 與 limits.d 的設定，套到使用者的 shell 上，shell 開出來的程式繼承同樣的上限；由 systemd 啟動的服務不經過這條路。</desc>
+<defs><marker id="u3-flow-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head" points="0 0, 8 3, 0 6"/></marker></defs>
+<line class="dg-line" x1="148" y1="52" x2="196" y2="52" marker-end="url(#u3-flow-arrow)"/>
+<line class="dg-line" x1="352" y1="52" x2="400" y2="52" marker-end="url(#u3-flow-arrow)"/>
+<line class="dg-line" x1="548" y1="52" x2="596" y2="52" marker-end="url(#u3-flow-arrow)"/>
+<line class="dg-line" x1="274" y1="136" x2="274" y2="82" marker-end="url(#u3-flow-arrow)"/>
+<rect class="dg-mask" x="0" y="24" width="148" height="56" rx="6"/><rect class="dg-box" x="0" y="24" width="148" height="56" rx="6"/>
+<text class="dg-name" x="74" y="48" text-anchor="middle">使用者登入</text><text class="dg-sub" x="74" y="66" text-anchor="middle">ssh, su -, sudo -i</text>
+<rect class="dg-mask" x="196" y="24" width="156" height="56" rx="6"/><rect class="dg-focal" x="196" y="24" width="156" height="56" rx="6"/>
+<text class="dg-name" x="274" y="48" text-anchor="middle">PAM 登入驗證層</text><text class="dg-sub" x="274" y="66" text-anchor="middle">pam_limits.so</text>
+<rect class="dg-mask" x="400" y="24" width="148" height="56" rx="6"/><rect class="dg-box" x="400" y="24" width="148" height="56" rx="6"/>
+<text class="dg-name" x="474" y="48" text-anchor="middle">你的 shell</text><text class="dg-sub" x="474" y="66" text-anchor="middle">ulimit -Sn -Hn</text>
+<rect class="dg-mask" x="596" y="24" width="140" height="56" rx="6"/><rect class="dg-box" x="596" y="24" width="140" height="56" rx="6"/>
+<text class="dg-name" x="666" y="52" text-anchor="middle">你開的程式</text>
+<rect class="dg-mask" x="164" y="138" width="220" height="56" rx="6"/><rect class="dg-store" x="164" y="138" width="220" height="56" rx="6"/>
+<text class="dg-name" x="274" y="162" text-anchor="middle">設定檔</text><text class="dg-sub" x="274" y="180" text-anchor="middle">/etc/security/limits.d/*.conf</text>
+<rect class="dg-mask" x="416" y="138" width="320" height="56" rx="6"/><rect class="dg-opt" x="416" y="138" width="320" height="56" rx="6"/>
+<text class="dg-name" x="576" y="162" text-anchor="middle">systemd 啟動的服務不走這條路</text><text class="dg-sub" x="576" y="180" text-anchor="middle">改在 unit 檔寫 LimitNOFILE=</text>
+<text class="dg-note" x="0" y="232">改設定檔不影響已經登入的人，下次登入才生效。</text>
+</svg>
+          </div>
+          <figcaption>圖 1　限制是「登入的那一刻」套上去的。設定檔寫好之後，要新登入的 shell 才讀得到，已經開著的 shell 與程式不變。服務（由 systemd 開機啟動的背景程式）不經過 PAM 登入，限制要寫在各自的 unit 設定裡，那是 E4 的內容。</figcaption>
+        </figure>
+        <p>在 Ubuntu 24.04 實測：<code>su</code>、<code>sudo</code>（不論有沒有 <code>-i</code>）都會套用；已經在跑的程式改了設定檔也不會變；<code>systemd-run -p User=alice</code> 啟動的服務拿到的是 systemd 自己的預設值，不是 limits.d 裡寫的。</p>
+
+        <h2 id="commands">3. 常用指令與設定檔</h2>
+        <p>設定檔的每一行都是四個欄位，用空白隔開，格式是「誰　軟硬　哪種資源　多少」：</p>
+        <figure class="fig">
+          <div class="fig__wrap">
+<svg viewBox="0 0 736 232" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="u3-line-title u3-line-desc">
+<title id="u3-line-title">limits.conf 一行設定的四個欄位</title>
+<desc id="u3-line-desc">依序是對象（使用者、@群組或星號）、類型（soft、hard 或減號代表兩者）、資源項目（nofile、nproc、maxlogins 等）、數值；範例是 @devteam hard nproc 50。</desc>
+<defs><marker id="u3-line-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head" points="0 0, 8 3, 0 6"/></marker></defs>
+<line class="dg-line" x1="160" y1="52" x2="190" y2="52" marker-end="url(#u3-line-arrow)"/>
+<line class="dg-line" x1="352" y1="52" x2="382" y2="52" marker-end="url(#u3-line-arrow)"/>
+<line class="dg-line" x1="544" y1="52" x2="574" y2="52" marker-end="url(#u3-line-arrow)"/>
+<line class="dg-line" x1="80" y1="80" x2="80" y2="118" marker-end="url(#u3-line-arrow)"/>
+<line class="dg-line" x1="272" y1="80" x2="272" y2="118" marker-end="url(#u3-line-arrow)"/>
+<line class="dg-line" x1="464" y1="80" x2="464" y2="118" marker-end="url(#u3-line-arrow)"/>
+<line class="dg-line" x1="656" y1="80" x2="656" y2="118" marker-end="url(#u3-line-arrow)"/>
+<rect class="dg-mask" x="0" y="24" width="160" height="56" rx="6"/><rect class="dg-box" x="0" y="24" width="160" height="56" rx="6"/>
+<text class="dg-name" x="80" y="48" text-anchor="middle">1 對象</text><text class="dg-sub" x="80" y="66" text-anchor="middle">@devteam</text>
+<rect class="dg-mask" x="192" y="24" width="160" height="56" rx="6"/><rect class="dg-focal" x="192" y="24" width="160" height="56" rx="6"/>
+<text class="dg-name" x="272" y="48" text-anchor="middle">2 軟或硬</text><text class="dg-sub" x="272" y="66" text-anchor="middle">hard</text>
+<rect class="dg-mask" x="384" y="24" width="160" height="56" rx="6"/><rect class="dg-box" x="384" y="24" width="160" height="56" rx="6"/>
+<text class="dg-name" x="464" y="48" text-anchor="middle">3 哪種資源</text><text class="dg-sub" x="464" y="66" text-anchor="middle">nproc</text>
+<rect class="dg-mask" x="576" y="24" width="160" height="56" rx="6"/><rect class="dg-box" x="576" y="24" width="160" height="56" rx="6"/>
+<text class="dg-name" x="656" y="48" text-anchor="middle">4 數值</text><text class="dg-sub" x="656" y="66" text-anchor="middle">50</text>
+<rect class="dg-mask" x="0" y="120" width="160" height="88" rx="6"/><rect class="dg-opt" x="0" y="120" width="160" height="88" rx="6"/>
+<text class="dg-sub" x="80" y="144" text-anchor="middle">alice</text><text class="dg-sub" x="80" y="164" text-anchor="middle">@devteam</text><text class="dg-sub" x="80" y="184" text-anchor="middle">*</text>
+<rect class="dg-mask" x="192" y="120" width="160" height="88" rx="6"/><rect class="dg-opt" x="192" y="120" width="160" height="88" rx="6"/>
+<text class="dg-sub" x="272" y="144" text-anchor="middle">soft</text><text class="dg-sub" x="272" y="164" text-anchor="middle">hard</text><text class="dg-sub" x="272" y="184" text-anchor="middle">-</text>
+<rect class="dg-mask" x="384" y="120" width="160" height="88" rx="6"/><rect class="dg-opt" x="384" y="120" width="160" height="88" rx="6"/>
+<text class="dg-sub" x="464" y="144" text-anchor="middle">nofile</text><text class="dg-sub" x="464" y="164" text-anchor="middle">nproc</text><text class="dg-sub" x="464" y="184" text-anchor="middle">maxlogins</text>
+<rect class="dg-mask" x="576" y="120" width="160" height="88" rx="6"/><rect class="dg-opt" x="576" y="120" width="160" height="88" rx="6"/>
+<text class="dg-name" x="656" y="170" text-anchor="middle">一個整數</text>
+</svg>
+          </div>
+          <figcaption>圖 2　一行設定的四個欄位，下方虛線框是可以填的選項。<code>-</code>（減號）代表軟、硬兩種同時設；<code>@</code> 開頭是群組，<code>*</code> 是所有人。</figcaption>
+        </figure>
+        <div class="table-wrap"><table>
+          <thead><tr><th>要做的事</th><th>指令或設定</th></tr></thead>
+          <tbody>
+            <tr><td>群組所有成員限制程序數（硬）</td><td><code>@devteam hard nproc 50</code></td></tr>
+            <tr><td>單一使用者限制開檔數（軟硬都設）</td><td><code>alice - nofile 2048</code></td></tr>
+            <tr><td>軟硬值不同</td><td><code>alice soft nofile 1024</code> 加上 <code>alice hard nofile 4096</code></td></tr>
+            <tr><td>所有人</td><td><code>* hard nofile 8192</code>（星號代表所有人，但<strong>不包含 root</strong>；<code>@群組</code> 也不套用到 root，就算 root 被加進那個群組也一樣。要限制 root 得把名字 <code>root</code> 寫在第一欄。已實測，用 <code>su - root -c 'ulimit -Hn'</code> 與 <code>sudo -i</code> 開新的 root shell 驗證）</td></tr>
+            <tr><td>限制同時登入次數</td><td><code>alice hard maxlogins 2</code></td></tr>
+            <tr><td>看目前 shell 的上限</td><td><code>ulimit -a</code>（全部）、<code>ulimit -Sn</code>（軟，開檔）、<code>ulimit -Hn</code>（硬，開檔）、<code>ulimit -Su</code>／<code>-Hu</code>（程序數）</td></tr>
+            <tr><td>只改這個 shell（不永久）</td><td><code>ulimit -n 512</code>、<code>ulimit -u 100</code>。登出就恢復</td></tr>
+            <tr><td>看正在跑的程序的上限</td><td><code>cat /proc/程序編號/limits</code>、<code>prlimit --pid 程序編號</code></td></tr>
+          </tbody>
+        </table></div>
+        <p>檔案放哪裡：可以直接寫在 <code>/etc/security/limits.conf</code>，也可以在 <code>/etc/security/limits.d/</code> 底下新增一個以 <code>.conf</code> 結尾的檔案（這是 man page 的規定）。考試建議用 limits.d 新增獨立檔案，這樣不會動到原本的檔案，也容易整個刪除還原。Ubuntu 24.04 預設的 limits.conf 只有註解，limits.d 是空的（實測）。</p>
+        <p>讀取順序（實測）：先讀 <code>limits.conf</code>，再依檔名順序讀 <code>limits.d</code> 裡的 <code>.conf</code> 檔，同一項目寫了好幾次時，後讀到的蓋過先讀到的，和數字大小無關。例如 <code>limits.conf</code> 寫 <code>alice hard nofile 4000</code>、<code>limits.d/50-x.conf</code> 寫 2000，alice 登入後是 2000；<code>10-y.conf</code> 寫 3000、<code>50-x.conf</code> 寫 5000，結果是 5000（檔名排越後面越贏，所以想蓋掉別人的設定，檔名數字就取大一點）。同一個檔案裡也一樣，後面那行贏。檔名不是以 <code>.conf</code> 結尾的（例如 <code>99-w.txt</code>、<code>99-w.conf.bak</code>）完全不會被讀。服務要限制的話在 systemd 的 unit 檔裡寫 <code>LimitNOFILE=</code>、<code>LimitNPROC=</code> 這類設定（E4）。</p>
+        <p>預設值：shell 的開檔數軟上限 1024、硬上限 1048576（實測）。程序數的預設值會依機器記憶體大小自動算出，不同機器不一樣，不用背。</p>
+
+        <h2 id="steps">4. 實作步驟</h2>
+        <p>情境：devteam 的成員（alice、bob）常寫出失控程式，要限制整個群組最多 50 個程序（硬上限），開檔數軟硬都 2048；沒在群組的 carol 不能受影響。全部以 root 執行，先打 <code>sudo -i</code>。</p>
+        <h3>4-1 看看現在的預設上限</h3>
+        <p><code>ulimit</code> 是 shell 內建的指令，<code>-S</code> 看軟上限、<code>-H</code> 看硬上限，<code>-n</code> 是開檔數、<code>-u</code> 是程序數。第三行從 <code>/proc/self/limits</code> 看同一份資料，這是系統真正記錄的地方（<code>/proc</code> 是系統即時產生的資訊資料夾，<code>self</code> 指「正在執行這個指令的這個程序自己」）：</p>
+<pre data-run><code>ulimit -Sn
+ulimit -Hn
+grep -E 'open files|processes' /proc/self/limits</code></pre>
+        <h3>4-2 準備群組與帳號</h3>
+        <p>實考時群組與帳號通常已經存在。這裡先建好：devteam 群組、兩位成員、一位不在群組的 carol。</p>
+<pre data-run><code>groupadd devteam
+useradd -m -s /bin/bash -G devteam alice
+useradd -m -s /bin/bash -G devteam bob
+useradd -m -s /bin/bash carol</code></pre>
+        <h3>4-3 寫設定檔</h3>
+        <p>建立 <code>/etc/security/limits.d/devteam.conf</code>。<code>&lt;&lt;'EOF'</code> 這種寫法的意思是「從下一行開始到單獨一行的 EOF 之間的文字，全部當成檔案內容」。第一行限制程序數硬上限；第二行的 <code>-</code> 代表軟、硬都設成 2048：</p>
+<pre data-run><code>cat &gt; /etc/security/limits.d/devteam.conf &lt;&lt;'EOF'
+@devteam hard nproc 50
+@devteam - nofile 2048
+EOF
+cat /etc/security/limits.d/devteam.conf</code></pre>
+        <h3>4-4 用「新登入」確認</h3>
+        <p>用 <code>su -</code> 開新的登入式 shell 讀取（不是在目前這個畫面直接打 ulimit，那是舊的）。成功的樣子：alice 與 bob 的程序數硬上限是 50、開檔數軟硬都是 2048；carol 是機器原本的預設值。<code>sudo -iu</code> 也能用來測。注意程序數的「軟上限」也會跟著變成 50，因為軟上限不能比硬上限大（實測）。</p>
+<pre data-run><code>for u in alice bob carol; do
+  echo "== $u"
+  su - $u -c 'echo "程序數 軟/硬：$(ulimit -Su) / $(ulimit -Hu)"; echo "開檔數 軟/硬：$(ulimit -Sn) / $(ulimit -Hn)"'
+done
+sudo -iu alice bash -c 'ulimit -Hn'</code></pre>
+        <h3>4-5 證明限制真的有效</h3>
+        <p>三件事：第一，軟上限想調到超過硬上限會被拒絕；第二，往下調自己的軟上限可以；第三，開太多程序時，shell 會印出 <code>Resource temporarily unavailable</code>（資源暫時無法使用）。第三項在 alice 的 shell 裡一口氣開 60 個只睡 1 秒的程序，超過上限 50 的部分開不出來，睡 1 秒就結束，不會留下垃圾。語法白話：<code>for i in $(seq 1 60); do …; done</code> 是「重複 60 次」；<code>sleep 1 &amp;</code> 結尾的 <code>&amp;</code> 是丟到背景去跑、不用等它；<code>wait</code> 是等所有背景程序結束；<code>2&gt;&amp;1</code> 是把錯誤訊息也併進一般輸出，這樣後面的 <code>grep</code> 才抓得到 shell 印出的錯誤：</p>
+<pre data-run><code>su - alice -c 'ulimit -Sn 4096' || echo "超過硬上限 2048，被擋下來了"
+su - alice -c 'ulimit -Sn 512; ulimit -Sn'
+su - alice -c 'for i in $(seq 1 60); do sleep 1 &amp; done; wait' 2&gt;&amp;1 | grep -m1 'Resource temporarily unavailable' || true</code></pre>
+        <h3>4-6 範圍：誰會被影響</h3>
+        <p>題目最後一條要求「不能影響其他使用者」，所以檢查 carol 與 ubuntu 沒被限制，bob 有被限制。因為我們寫的是 <code>@devteam</code>（整個群組），不是逐一寫 alice、bob，之後新加入 devteam 的人也會自動套用：</p>
+<pre data-run><code>for u in bob carol ubuntu; do
+  echo "== $u: nproc 硬=$(su - $u -c 'ulimit -Hu') nofile 硬=$(su - $u -c 'ulimit -Hn')"
+done</code></pre>
+        <div class="box box--tip"><span class="box__label">群組成員也包含「附加群組」</span><p>實測：<code>@群組</code> 對主要群組是該群組的人（<code>useradd -g</code>）與附加群組的人（<code>-G</code>）都有效。不需要特別區分。</p></div>
+
+        <h2 id="persist">5. 讓設定撐過重開機</h2>
+        <ul>
+          <li>設定寫在 <code>/etc/security/limits.d/</code> 的檔案裡就是永久的，重開機後每次登入都會套用，不需要重啟任何服務。</li>
+          <li>用 <code>ulimit -n 512</code> 之類直接打的只改目前這個 shell，登出就沒了，題目要求「登入時套用」一定要寫進檔案。</li>
+          <li>已經登入的人、已經在跑的程式不會因為你改了設定檔而改變（實測：改了檔案之後，已在跑的程序的 <code>/proc/編號/limits</code> 仍是舊值，新登入的 shell 才是新值）。</li>
+          <li>服務不經過 PAM 登入，改 limits.d 對它們沒用。下面用 <code>systemd-run</code> 啟動一個以 alice 身分跑的暫時服務，印出它的開檔數硬上限，結果不是 2048：</li>
+        </ul>
+<pre data-run><code>systemd-run -q -p User=alice --wait -P bash -c 'ulimit -Hn'</code></pre>
+        <p>要限制服務，在 unit 設定裡寫 <code>LimitNOFILE=</code>、<code>LimitNPROC=</code>，細節見 E4。</p>
+
+        <h2 id="trouble">6. 常見錯誤</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th>現象</th><th>原因與處理</th></tr></thead>
+          <tbody>
+            <tr><td>設定寫好了，<code>ulimit -Hn</code> 還是舊值</td><td>你看的是舊的 shell。用 <code>su - 帳號 -c 'ulimit -Hn'</code> 或重新登入。</td></tr>
+            <tr><td>群組設定對成員沒效果</td><td>群組名稱前面少了 <code>@</code>（沒有 @ 就會被當成使用者名稱）；或帳號根本不在那個群組（用 <code>id 帳號</code> 看）。</td></tr>
+            <tr><td><code>ulimit -Sn 4096</code> 出現 <code>cannot modify limit: Invalid argument</code></td><td>要設的數字超過硬上限了（實測）。先確認 <code>ulimit -Hn</code>。一般使用者也不能把硬上限調高。</td></tr>
+            <tr><td>只設了 <code>hard nproc 50</code>，<code>ulimit -u</code>（軟）也變成 50</td><td>正常。軟上限不能超過硬上限，所以被一起壓低。想要軟硬不同，兩種都寫。</td></tr>
+            <tr><td>用 <code>*</code> 限制 nproc，root 卻沒被限制</td><td>實測 <code>* hard nproc 20</code> 之後，root 登入的上限不變，ubuntu 與一般帳號變成 20。星號與 <code>@群組</code> 都不套用到 root（root 加進那個群組也一樣，<code>sudo -i</code> 開的 root shell 同樣不受影響）。寫了 <code>root hard nofile 8192</code> 之後，root 登入才變成 8192，所以要限制 root 請明寫 <code>root</code> 這個名字。</td></tr>
+            <tr><td>服務還是開不了那麼多檔案</td><td>limits.conf 管的是「登入」；systemd 服務要用 <code>LimitNOFILE=</code>（E4）。</td></tr>
+            <tr><td>設定檔放進去卻沒被讀</td><td>檔名要以 <code>.conf</code> 結尾，並放在 <code>/etc/security/limits.d/</code>。實測 <code>.txt</code>、<code>.conf.bak</code> 結尾的檔案都不會被讀。</td></tr>
+            <tr><td>想要「永久」改某人的上限，卻在他的 <code>.bashrc</code> 寫 <code>ulimit</code></td><td>這只在他開互動式 shell 時有效，而且只能往下調（調高會碰到硬上限）。要用 limits.d。</td></tr>
+          </tbody>
+        </table></div>
+
+        <h2 id="docs">7. 考場上查哪裡</h2>
+        <ul>
+          <li><code>man limits.conf</code>：每個欄位可以填什麼，最後有範例；<code>man 5 limits.conf</code> 同一份（第 5 類是檔案格式）。</li>
+          <li><code>man pam_limits</code>：限制是怎麼被套用的。</li>
+          <li><code>help ulimit</code>（ulimit 是 bash 內建指令，沒有獨立的 man page，要用 <code>help</code> 查）：每個旗標代表哪種資源。</li>
+          <li><code>man prlimit</code>、<code>/proc/程序編號/limits</code>：查正在跑的程序。</li>
+        </ul>
+        <h3>延伸閱讀（考試時不能用，平常學習用）</h3>
+        <ul>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man5/limits.conf.5.html" target="_blank" rel="noopener">Ubuntu man page：limits.conf(5)</a></li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man8/pam_limits.8.html" target="_blank" rel="noopener">Ubuntu man page：pam_limits(8)</a></li>
+          <li><a href="https://man7.org/linux/man-pages/man2/getrlimit.2.html" target="_blank" rel="noopener">man7.org：getrlimit(2)／setrlimit(2)，核心如何管理這些上限</a></li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man1/prlimit.1.html" target="_blank" rel="noopener">Ubuntu man page：prlimit(1)</a></li>
+        </ul>
+
+        <h2 id="rhel">8. RHEL 系差異</h2>
+        <div class="box box--rhel"><span class="box__label">RHEL／Rocky／Alma 9 跟 Ubuntu 不一樣的地方（本站沒有在 RHEL 上實測，以下依官方說明與慣例）</span>
+          <ul>
+            <li>設定檔位置、四個欄位的格式、<code>ulimit</code> 的用法都一樣，也是靠 <code>pam_limits</code>。</li>
+            <li>RHEL 系的 <code>/etc/security/limits.d/</code> 可能預先放有預設檔案，內容依版本而定；下手前先 <code>ls /etc/security/limits.d/</code> 看一眼，避免被既有檔案覆蓋或衝突。</li>
+            <li>同一個項目在多個檔案出現時，以哪一個為準，請看 <code>man limits.conf</code>，遇到時用 <code>su - 帳號 -c 'ulimit -a'</code> 實測最保險。</li>
+          </ul>
+        </div>
+
+        <h2 id="quiz">9. 自我檢查</h2>
+        <div class="quiz">
+          <details><summary>寫了 <code>@interns hard nproc 30</code>，interns 的成員小明已經登入，立刻查 <code>ulimit -Hu</code> 還是舊值。哪裡出問題？</summary><p>沒有問題。限制只在登入的時候套用。小明要登出再登入，或用 <code>su - xiaoming</code> 開新登入式 shell 才會看到 30。</p></details>
+          <details><summary>題目要 carol 的開檔數「軟上限 1000、硬上限 2000」，要寫幾行？</summary><p>兩行：<code>carol soft nofile 1000</code> 與 <code>carol hard nofile 2000</code>。軟硬一樣大才能用一行的 <code>-</code>。</p></details>
+          <details><summary>某個背景服務（由 systemd 啟動）老是出現 Too many open files，改 limits.d 會有用嗎？</summary><p>沒用。systemd 服務不經過 PAM 登入，要在 unit 設定裡加 <code>LimitNOFILE=</code>（E4）。</p></details>
+        </div>
+
+        <h2 id="practice">10. 去練習</h2>
+        <p>下面的題目會開一台已經準備好群組與兩位成員的 Ubuntu，照實考的方式驗收：用新的登入工作階段讀 <code>ulimit</code>，並確認不在群組的人沒被影響。</p>
+        <div class="related" id="related"></div>
+        <div class="note__next" id="note-next"></div>
+      </article>
+    </div>
+  </main>
+
+  <footer class="footer">
+    <div class="footer__inner">
+      本筆記依 limits.conf、pam_limits（Ubuntu 24.04）的 man page 與實機操作撰寫，2026-12-10 在 Ubuntu 24.04 測試機執行過全部標示的指令。本站為個人練習用途，與 Linux Foundation、Canonical、Red Hat 無關。
+    </div>
+  </footer>
+</body>
+</html>

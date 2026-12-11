@@ -78,8 +78,8 @@
       "afterReboot": true,
       "hints": [
         "容器有「重啟政策」（restart policy），預設是不會自動重啟。",
-        "run 加 --restart always（docker 已建立的容器也可以用 docker update --restart always）。podman 還要啟用 podman-restart 服務，開機時它才會把 always 的容器叫起來。",
-        "docker：建立時加 --restart always。podman：建立時加 --restart always，再執行 sudo systemctl enable podman-restart.service"
+        "run 加 --restart always（docker 已建立的容器也可以用 docker update --restart always）。podman 沒有常駐服務，開機時靠 podman-restart 服務把 always 的容器叫起來：用 systemctl is-enabled podman-restart.service 確認它是 enabled（Ubuntu 裝 podman 時已自動啟用，被關掉的話要 enable）。",
+        "docker：建立時加 --restart always。podman：建立時加 --restart always，再執行 sudo systemctl enable podman-restart.service（已啟用的話這行不會改變什麼，確保它開著）"
       ]
     }
   ],

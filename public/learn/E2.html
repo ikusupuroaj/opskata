@@ -1,0 +1,380 @@
+<!doctype html>
+<!-- 學習筆記 E2：建立、設定與排錯服務。指令區塊標 data-run 的會由 scripts/run-note.js 抽出來在 Ubuntu 24.04 測試機上實際執行。 -->
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>E2 建立、設定與排錯服務｜基礎學習｜opskata 維運修煉場</title>
+  <link rel="icon" href="../assets/img/terminal-window.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../assets/css/style.css">
+  <script src="../assets/js/theme.js"></script>
+  <script src="../assets/js/lfcs.js" defer></script>
+  <script src="../assets/js/progress.js" defer></script>
+  <script src="../assets/js/note.js" defer></script>
+</head>
+<body>
+  <header class="nav">
+    <div class="nav__inner">
+      <a class="nav__brand" href="../"><span class="nav__dot" aria-hidden="true"></span>opskata 維運修煉場</a>
+      <span class="pill">預覽版</span>
+      <nav class="nav__menu" aria-label="主選單">
+        <a class="nav__link" href="./" aria-current="page">基礎學習</a>
+        <a class="nav__link" href="../practice.html">題目練習</a>
+        <a class="nav__link" href="../exam.html">模擬考</a>
+      </nav>
+      <span class="nav__spacer"></span>
+    </div>
+  </header>
+
+  <main class="page">
+    <div class="note-layout">
+      <nav class="note-toc" id="note-toc" aria-label="本頁目錄"></nav>
+      <article class="note" data-comp="E2">
+        <p class="note__crumb"><a href="./">基礎學習</a> › 基本指令</p>
+        <h1 class="note__title">建立服務：把一支腳本做成開機自動啟動的系統服務</h1>
+        <p class="note__en">E2 · Create, configure, and troubleshoot services</p>
+        <div class="note__meta"><span class="pill">基本指令・權重 20%</span><span class="pill">Ubuntu 24.04 實測</span><span class="pill">約 25 分鐘</span></div>
+
+        <h2 id="exam">1. 這項能力考什麼</h2>
+        <p>服務（service）是在背景一直跑的程式，例如網站伺服器。Ubuntu 用 systemd（管理開機與服務的系統）來管它們：開機時自動啟動、當掉時自動拉起來、用誰的身分執行，都寫在一個「單元檔」（unit file）裡。</p>
+        <p>這項能力有兩個畫面：自己從零寫一個單元檔，把現成的腳本做成服務；或是別人寫的服務有錯，要你修好。後者的排錯順序在 <a href="O2.html">O2 程序與服務排錯</a> 有完整的一章，本篇著重在「單元檔怎麼寫、各行是什麼意思、怎麼改設定」。</p>
+        <p>實考題目是英文，通常長這樣：</p>
+        <ul>
+          <li>「Create a systemd service named heartbeat that runs /usr/local/bin/heartbeat as user svcmon. It must restart automatically on failure and start at boot.」（建一個服務執行指定的程式，用指定帳號、當掉自動重啟、開機啟動。）</li>
+          <li>「The service docsite fails to start. Fix it so that it serves HTTP on port 8200 and starts at boot.」（服務起不來，修好它並確認開機會啟動。）</li>
+        </ul>
+        <p>看到下列字眼就是這一項：<code>unit file</code>、<code>ExecStart</code>、<code>Restart=</code>、<code>User=</code>、<code>WantedBy</code>、<code>daemon-reload</code>、<code>enable --now</code>、<code>systemctl edit</code>（drop-in）。</p>
+        <p>批改看結果：服務有在跑、是用指定的帳號跑、<code>Restart</code> 設定對、開機自動啟動（驗證時會重開機再檢查一次）。</p>
+
+        <h2 id="concept">2. 觀念</h2>
+        <p>單元檔是一個純文字檔，副檔名 <code>.service</code>，格式像設定檔，分成三個段落（用方括號標題）。下圖左邊是 <code>heartbeat.service</code> 的三段，右邊是它們各自「連到哪裡」。</p>
+        <figure class="fig">
+          <div class="fig__wrap">
+<svg viewBox="0 0 736 268" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="e2-unit-title e2-unit-desc">
+<title id="e2-unit-title">單元檔的三個段落</title>
+<desc id="e2-unit-desc">單元檔分成 Unit、Service、Install 三段。Unit 寫說明與啟動順序，Service 寫怎麼執行，start 時 systemd 依它啟動程序；Install 寫 WantedBy，enable 時在 multi-user.target 底下建立連結，開機就會啟動。</desc>
+<defs><marker id="e2-unit-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head" points="0 0, 8 3, 0 6"/></marker></defs>
+<line class="dg-line" x1="440" y1="108" x2="518" y2="108" marker-end="url(#e2-unit-arrow)"/>
+<line class="dg-line" x1="440" y1="204" x2="518" y2="204" marker-end="url(#e2-unit-arrow)"/>
+<text class="dg-label" x="479" y="98" text-anchor="middle">start</text>
+<text class="dg-label" x="479" y="194" text-anchor="middle">enable</text>
+<rect class="dg-mask" x="0" y="24" width="440" height="56" rx="6"/><rect class="dg-box" x="0" y="24" width="440" height="56" rx="6"/>
+<text class="dg-name" x="12" y="48">[Unit]　它是誰、排在誰後面</text><text class="dg-sub" x="12" y="66">Description=…　After=network.target</text>
+<rect class="dg-mask" x="0" y="80" width="440" height="56" rx="6"/><rect class="dg-focal" x="0" y="80" width="440" height="56" rx="6"/>
+<text class="dg-name" x="12" y="104">[Service]　怎麼跑、用誰跑、掛了怎麼辦</text><text class="dg-sub" x="12" y="122">ExecStart=…　User=…　Restart=on-failure</text>
+<rect class="dg-mask" x="0" y="176" width="440" height="56" rx="6"/><rect class="dg-box" x="0" y="176" width="440" height="56" rx="6"/>
+<text class="dg-name" x="12" y="200">[Install]　開機要不要自動啟動</text><text class="dg-sub" x="12" y="218">WantedBy=multi-user.target</text>
+<rect class="dg-mask" x="520" y="80" width="216" height="56" rx="6"/><rect class="dg-store" x="520" y="80" width="216" height="56" rx="6"/>
+<text class="dg-name" x="628" y="104" text-anchor="middle">背景程序</text><text class="dg-sub" x="628" y="122" text-anchor="middle">用 svcmon 的身分執行</text>
+<rect class="dg-mask" x="520" y="176" width="216" height="56" rx="6"/><rect class="dg-store" x="520" y="176" width="216" height="56" rx="6"/>
+<text class="dg-name" x="628" y="200" text-anchor="middle">multi-user.target</text><text class="dg-sub" x="628" y="218" text-anchor="middle">開機後的一般使用狀態</text>
+</svg>
+          </div>
+          <figcaption>圖 1　單元檔三段。<code>[Service]</code> 管服務怎麼跑，<code>systemctl start</code> 時才讀它；<code>[Install]</code> 只在 <code>systemctl enable</code> 時才派上用場。</figcaption>
+        </figure>
+        <p>幾個最常寫的設定，先看它們各自回答的問題：</p>
+        <div class="table-wrap"><table>
+          <thead><tr><th>設定</th><th>意思</th></tr></thead>
+          <tbody>
+            <tr><td><code>Description=</code></td><td>一句話說明，會顯示在 <code>systemctl status</code> 的第一行。</td></tr>
+            <tr><td><code>After=network.target</code></td><td>只保證排在「網路設定程序開始運作」之後，不保證網路已經接通、拿到 IP，也不會因此把網路叫起來。如果服務一啟動就要真的連得出去（例如要連資料庫、要下載東西），改用 <code>Wants=network-online.target</code> 加 <code>After=network-online.target</code> 兩行：<code>Wants</code> 負責把「等網路接通」這件事拉進來，<code>After</code> 負責排在它後面，只寫 <code>After</code> 不夠。實測：在本站 Ubuntu 測試機上，分別寫 <code>After=network.target</code> 與 <code>After=network-online.target</code> 的兩個服務，開機時都在網路接通之後（約第 5 秒）才啟動，啟動當下都已拿到 IP；因為 cloud-init 等服務本來就會把 <code>network-online.target</code> 拉進來。差別只會出現在網路較慢、或沒有其他服務等網路的機器上，所以要連網的服務照上面寫兩行比較保險。本篇的示範服務不需要連網，所以用 <code>network.target</code> 就好。</td></tr>
+            <tr><td><code>ExecStart=</code></td><td>要執行的指令，一定要寫完整路徑（例如 <code>/usr/local/bin/heartbeat</code>），不能只寫程式名稱。</td></tr>
+            <tr><td><code>User=</code></td><td>用哪個帳號執行。沒寫就是 root。帳號必須已經存在。</td></tr>
+            <tr><td><code>Restart=</code></td><td>什麼情況要自動重啟：<code>no</code>（預設，不重啟）、<code>on-failure</code>（失敗才重啟）、<code>always</code>（不管怎麼結束都重啟）。失敗的定義見 4-3。</td></tr>
+            <tr><td><code>Type=</code></td><td>程式的啟動方式。預設 <code>simple</code>：<code>ExecStart</code> 那個程序就是服務本身，會一直在。<code>oneshot</code>：跑完就結束的工作（例如開機時執行一次的設定）。</td></tr>
+            <tr><td><code>WantedBy=multi-user.target</code></td><td><code>enable</code> 時，在 <code>multi-user.target</code>（開機完成後的一般使用狀態）底下放一個連結，開機時就會連帶啟動這個服務。伺服器上的服務幾乎都寫這一行。</td></tr>
+          </tbody>
+        </table></div>
+        <p>單元檔放的位置也要分清楚：<code>/usr/lib/systemd/system/</code> 是套件附的，更新時會被蓋掉，不要改；自己寫的、或想蓋掉套件設定的，放 <code>/etc/systemd/system/</code>。要「只改一兩項設定」時不必複製整份，可以用 <strong>drop-in</strong>（補充設定檔）：在 <code>名稱.service.d/</code> 資料夾裡放一個 <code>.conf</code>，systemd 會把它疊在原本的單元檔上面，同名的設定以 drop-in 為準。<code>systemctl edit 名稱</code> 就是在幫你做這件事。</p>
+
+        <h2 id="commands">3. 常用指令與設定檔</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th>要做的事</th><th>指令</th></tr></thead>
+          <tbody>
+            <tr><td>建立系統用的服務帳號（不能登入）</td><td><code>useradd -r -s /usr/sbin/nologin 帳號</code>（<code>-r</code> 系統帳號、<code>-s</code> 指定登入用的程式，<code>nologin</code> 就是禁止登入）</td></tr>
+            <tr><td>檢查單元檔有沒有明顯錯誤</td><td><code>systemd-analyze verify /etc/systemd/system/名稱.service</code></td></tr>
+            <tr><td>讓 systemd 重讀所有單元檔</td><td><code>systemctl daemon-reload</code>（新增或改過單元檔後一定要做）</td></tr>
+            <tr><td>開機啟動＋現在就啟動</td><td><code>systemctl enable --now 名稱</code>；只取消開機啟動 <code>disable</code>，連現在也停掉 <code>disable --now</code></td></tr>
+            <tr><td>看狀態</td><td><code>systemctl status 名稱</code>、<code>systemctl is-enabled 名稱</code>、<code>systemctl is-active 名稱</code></td></tr>
+            <tr><td>看單元檔「實際生效的」內容（含 drop-in）</td><td><code>systemctl cat 名稱</code></td></tr>
+            <tr><td>查某項設定目前的值</td><td><code>systemctl show -p User,Restart 名稱</code>（<code>-p</code> 指定項目，加 <code>--value</code> 只印值）</td></tr>
+            <tr><td>用 drop-in 改設定</td><td><code>systemctl edit 名稱</code>（開編輯器，存檔後自動重讀設定；<strong>不會</strong>重啟服務）</td></tr>
+            <tr><td>改整份單元檔（複製一份到 <code>/etc</code> 再改）</td><td><code>systemctl edit --full 名稱</code></td></tr>
+            <tr><td>拿掉自己的修改，回到套件原本的樣子</td><td><code>systemctl revert 名稱</code></td></tr>
+            <tr><td>重啟</td><td><code>systemctl restart 名稱</code>（設定改過要重啟才會用上）</td></tr>
+            <tr><td>看這個服務的紀錄</td><td><code>journalctl -u 名稱 --no-pager -n 20</code></td></tr>
+          </tbody>
+        </table></div>
+        <p>單元檔最小可用的樣子，三段加起來只要約 10 行；其他常見的選項還有 <code>WorkingDirectory=</code>（先切到哪個資料夾）、<code>Environment=</code>（設環境變數）、<code>RestartSec=</code>（失敗後等幾秒再重啟，預設 100 毫秒）。查所有選項用 <code>man systemd.service</code> 與 <code>man systemd.exec</code>。</p>
+
+        <h2 id="steps">4. 實作步驟</h2>
+        <p>下面全部以 root 執行，先打 <code>sudo -i</code> 切換成 root。示範用的名稱與練習題一致：腳本叫 <code>heartbeat</code>、帳號叫 <code>svcmon</code>。這些步驟會在系統加入帳號、檔案與服務，只在練習機做；真實主機請改用自己的名稱，不要覆蓋已存在的服務。</p>
+        <figure class="fig">
+          <div class="fig__wrap">
+<svg viewBox="0 0 736 336" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="e2-flow-title e2-flow-desc">
+<title id="e2-flow-title">從零建立服務的流程</title>
+<desc id="e2-flow-desc">依序寫好腳本與帳號、寫單元檔、daemon-reload、enable --now；之後確認狀態是不是 active，不是就看紀錄、改單元檔再回到第二步，是就完成。</desc>
+<defs><marker id="e2-flow-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head" points="0 0, 8 3, 0 6"/></marker></defs>
+<line class="dg-line" x1="160" y1="52" x2="190" y2="52" marker-end="url(#e2-flow-arrow)"/>
+<line class="dg-line" x1="352" y1="52" x2="382" y2="52" marker-end="url(#e2-flow-arrow)"/>
+<line class="dg-line" x1="544" y1="52" x2="574" y2="52" marker-end="url(#e2-flow-arrow)"/>
+<line class="dg-line" x1="656" y1="80" x2="656" y2="134" marker-end="url(#e2-flow-arrow)"/>
+<line class="dg-line" x1="592" y1="172" x2="546" y2="172" marker-end="url(#e2-flow-arrow)"/>
+<line class="dg-line" x1="384" y1="172" x2="354" y2="172" marker-end="url(#e2-flow-arrow)"/>
+<line class="dg-line" x1="272" y1="144" x2="272" y2="82" marker-end="url(#e2-flow-arrow)"/>
+<line class="dg-line" x1="656" y1="208" x2="656" y2="242" marker-end="url(#e2-flow-arrow)"/>
+<text class="dg-label" x="568" y="164" text-anchor="middle">不是</text>
+<text class="dg-label" x="668" y="230">是</text>
+<text class="dg-label" x="284" y="116">改好再重讀</text>
+<rect class="dg-mask" x="0" y="24" width="160" height="56" rx="6"/><rect class="dg-box" x="0" y="24" width="160" height="56" rx="6"/>
+<text class="dg-name" x="80" y="48" text-anchor="middle">1 腳本與帳號</text><text class="dg-sub" x="80" y="66" text-anchor="middle">useradd、chmod +x</text>
+<rect class="dg-mask" x="192" y="24" width="160" height="56" rx="6"/><rect class="dg-box" x="192" y="24" width="160" height="56" rx="6"/>
+<text class="dg-name" x="272" y="48" text-anchor="middle">2 寫單元檔</text><text class="dg-sub" x="272" y="66" text-anchor="middle">/etc/systemd/system/</text>
+<rect class="dg-mask" x="384" y="24" width="160" height="56" rx="6"/><rect class="dg-box" x="384" y="24" width="160" height="56" rx="6"/>
+<text class="dg-name" x="464" y="48" text-anchor="middle">3 讓 systemd 重讀</text><text class="dg-sub" x="464" y="66" text-anchor="middle">daemon-reload</text>
+<rect class="dg-mask" x="576" y="24" width="160" height="56" rx="6"/><rect class="dg-box" x="576" y="24" width="160" height="56" rx="6"/>
+<text class="dg-name" x="656" y="48" text-anchor="middle">4 啟用並啟動</text><text class="dg-sub" x="656" y="66" text-anchor="middle">enable --now</text>
+<polygon class="dg-mask" points="592,172 656,136 720,172 656,208"/><polygon class="dg-box" points="592,172 656,136 720,172 656,208"/>
+<text class="dg-name" x="656" y="176" text-anchor="middle">active？</text>
+<rect class="dg-mask" x="384" y="144" width="160" height="56" rx="6"/><rect class="dg-box" x="384" y="144" width="160" height="56" rx="6"/>
+<text class="dg-name" x="464" y="168" text-anchor="middle">看紀錄找原因</text><text class="dg-sub" x="464" y="186" text-anchor="middle">journalctl -u 名稱</text>
+<rect class="dg-mask" x="192" y="144" width="160" height="56" rx="6"/><rect class="dg-box" x="192" y="144" width="160" height="56" rx="6"/>
+<text class="dg-name" x="272" y="168" text-anchor="middle">改單元檔</text><text class="dg-sub" x="272" y="186" text-anchor="middle">對照錯誤訊息</text>
+<rect class="dg-mask" x="576" y="244" width="160" height="56" rx="20"/><rect class="dg-focal" x="576" y="244" width="160" height="56" rx="20"/>
+<text class="dg-name" x="656" y="268" text-anchor="middle">完成</text><text class="dg-sub" x="656" y="286" text-anchor="middle">重開機後再確認</text>
+<text class="dg-note" x="0" y="326">不管改了什麼，只要動過單元檔，都要再 daemon-reload 一次，systemd 才會讀到新內容。</text>
+</svg>
+          </div>
+          <figcaption>圖 2　從零建立服務。第 3 步最容易漏：沒有 <code>daemon-reload</code>，systemd 還是拿舊的（或根本找不到）單元檔。</figcaption>
+        </figure>
+        <h3>4-1 準備腳本與服務帳號</h3>
+        <p>先造一支簡單的常駐程式：每 30 秒印一行「我還活著」和自己是誰（<code>uid</code> 是帳號的數字編號，用來確認程式真的是用 <code>svcmon</code> 跑的）。<code>chmod 755</code> 給它「可以執行」的權限，沒有這個權限 systemd 啟動不了它。再建一個不能登入的系統帳號 <code>svcmon</code>，<code>id</code> 會印出它的 uid（練習機實測是 999）。</p>
+<pre data-run><code>useradd -r -s /usr/sbin/nologin svcmon
+id svcmon
+cat &gt; /usr/local/bin/heartbeat &lt;&lt;'EOF'
+#!/usr/bin/python3
+import os, time
+while True:
+    print("heartbeat alive, uid=%d" % os.getuid(), flush=True)
+    time.sleep(30)
+EOF
+chmod 755 /usr/local/bin/heartbeat
+ls -l /usr/local/bin/heartbeat</code></pre>
+        <h3>4-2 寫單元檔，重讀、啟用並啟動</h3>
+        <p>單元檔放在 <code>/etc/systemd/system/heartbeat.service</code>。<code>systemd-analyze verify</code> 先檢查有沒有明顯的錯，沒有輸出就是沒問題。<code>enable --now</code> 會印出 <code>Created symlink …/multi-user.target.wants/heartbeat.service</code>，那就是前面說的「在 <code>multi-user.target</code> 底下放連結」。</p>
+<pre data-run><code>cat &gt; /etc/systemd/system/heartbeat.service &lt;&lt;'EOF'
+[Unit]
+Description=Heartbeat demo service
+After=network.target
+
+[Service]
+ExecStart=/usr/local/bin/heartbeat
+User=svcmon
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+EOF
+systemd-analyze verify /etc/systemd/system/heartbeat.service
+systemctl daemon-reload
+systemctl enable --now heartbeat</code></pre>
+        <p>接著驗證。<code>systemctl status</code> 要看到 <code>Loaded: … enabled</code> 與 <code>Active: active (running)</code>；<code>ps</code> 印出的第一欄要是 <code>svcmon</code>（不是 root）；<code>ls … | grep</code> 找到連結代表開機會啟動；<code>systemctl show -p</code> 把實際生效的設定印出來（<code>Type=simple</code>、<code>Restart=on-failure</code>、<code>RestartUSec=100ms</code>）。</p>
+<pre data-run><code>sleep 1
+systemctl status heartbeat --no-pager
+systemctl is-enabled heartbeat
+systemctl is-active heartbeat
+ps -o user=,pid=,args= -p $(systemctl show -p MainPID --value heartbeat)
+ls /etc/systemd/system/multi-user.target.wants/ | grep heartbeat
+journalctl -u heartbeat --no-pager -n 3
+systemctl show -p User,Restart,Type,RestartUSec heartbeat</code></pre>
+        <h3>4-3 測試「當掉自動重啟」：on-failure 到底算哪種當掉</h3>
+        <p>題目要「當掉時自動重啟」，不能只寫不測。<code>kill -9</code> 是強制殺掉（SIGKILL），systemd 把它算成「失敗」，所以會自動拉起來，PID（程序編號）會換新的。</p>
+        <p>普通的 <code>kill</code>（送 SIGTERM，客氣地請它結束）就不一樣了。在 <code>Restart=on-failure</code> 底下，服務<strong>不會</strong>重啟：systemd 認為這是被正常叫停的。<code>status</code> 會寫 <code>Deactivated successfully</code>，狀態是 <code>inactive (dead)</code>。要「不管怎麼結束都拉起來」，得用 <code>Restart=always</code>，下一段會改。最後用 <code>start</code> 把它叫回來。</p>
+<pre data-run><code>old=$(systemctl show -p MainPID --value heartbeat)
+kill -9 "$old"
+sleep 1
+echo "舊 PID=$old　新 PID=$(systemctl show -p MainPID --value heartbeat)"
+systemctl is-active heartbeat
+old=$(systemctl show -p MainPID --value heartbeat)
+kill "$old"
+sleep 1
+systemctl is-active heartbeat || true
+systemctl start heartbeat
+systemctl is-active heartbeat</code></pre>
+        <h3>4-4 用 drop-in 改設定：systemctl edit</h3>
+        <p>只想改一兩項設定，用 <code>systemctl edit heartbeat</code>。它會打開編輯器（Ubuntu 預設是 nano，下面第一行會印出路徑讓你確認）。你在空白處寫 <code>[Service]</code> 和要改的項目，存檔離開。它就會把內容放進 <code>/etc/systemd/system/heartbeat.service.d/override.conf</code>，並自動重讀設定。</p>
+        <p><code>systemctl edit</code> 需要真正的終端機，沒有的話會說 <code>Cannot edit units if not on a tty</code>。下面為了能自動示範，借用 <code>script</code> 指令提供一個假的終端機，再用一支「假編輯器」腳本代替人工輸入。這段只為了讓測試自動跑；自己練習時，直接打 <code>systemctl edit 服務名</code>，在跳出來的編輯器裡打字、存檔離開即可，不需要 <code>script</code> 和假編輯器。這裡把 <code>Restart</code> 改成 <code>always</code>、<code>RestartSec</code>（失敗後等幾秒再重啟）改成 2 秒。</p>
+<pre data-run><code>readlink -f /usr/bin/editor
+cat &gt; /tmp/fake-editor.sh &lt;&lt;'EOF'
+#!/bin/sh
+for f; do :; done
+printf '[Service]\nRestart=always\nRestartSec=2\n' &gt; "$f"
+EOF
+chmod +x /tmp/fake-editor.sh
+script -qec "SYSTEMD_EDITOR=/tmp/fake-editor.sh systemctl edit heartbeat" /dev/null
+rm /tmp/fake-editor.sh
+cat /etc/systemd/system/heartbeat.service.d/override.conf
+systemctl cat heartbeat
+systemctl show -p Restart,RestartUSec,DropInPaths heartbeat</code></pre>
+        <p><code>systemctl cat</code> 會先印原本的單元檔，再印 drop-in，合在一起就是真正生效的設定。<code>systemctl edit</code> 不會替你重啟服務，所以要 <code>restart</code> 才會用上新設定。這次再用普通的 <code>kill</code> 測一次，因為改成 <code>always</code>，過 2 秒左右會自動回來（PID 換了、狀態 active）：</p>
+<pre data-run><code>systemctl restart heartbeat
+sleep 1
+old=$(systemctl show -p MainPID --value heartbeat)
+kill "$old"
+sleep 3
+echo "舊 PID=$old　新 PID=$(systemctl show -p MainPID --value heartbeat)"
+systemctl is-active heartbeat</code></pre>
+        <p>想放棄自己的修改，用 <code>systemctl revert 名稱</code>，它會刪掉 drop-in 與 <code>/etc</code> 裡的複製版。本篇不執行這個指令，因為後面還要用到 <code>Restart=always</code> 這項設定做重開機檢查。</p>
+        <h3>4-5 另一種服務：只跑一次就結束（Type=oneshot）</h3>
+        <p>不是所有服務都要一直跑。<code>Type=oneshot</code> 的服務執行完就結束，常拿來做「開機時跑一次的設定」。它結束後狀態會是 <code>inactive (dead)</code>，而且是成功（<code>Finished</code>），不是壞掉。如果加上 <code>RemainAfterExit=yes</code>，結束後會顯示成 <code>active (exited)</code>，代表「做完了，狀態保留著」。</p>
+<pre data-run><code>cat &gt; /etc/systemd/system/hello-once.service &lt;&lt;'EOF'
+[Unit]
+Description=Write a line once
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'date &gt; /tmp/hello-once.txt'
+EOF
+systemctl daemon-reload
+systemctl start hello-once
+cat /tmp/hello-once.txt
+systemctl is-active hello-once || true
+sed -i 's/^Type=oneshot/Type=oneshot\nRemainAfterExit=yes/' /etc/systemd/system/hello-once.service
+systemctl daemon-reload
+systemctl restart hello-once
+systemctl is-active hello-once
+systemctl stop hello-once
+rm /etc/systemd/system/hello-once.service /tmp/hello-once.txt
+systemctl daemon-reload</code></pre>
+        <h3>4-6 修好壞掉的服務</h3>
+        <p>練習題裡另一半是修服務。下面先造一個和練習題同樣毛病的服務：<code>docsite</code> 要在 8200 埠提供一個網頁，但 <code>ExecStart</code> 寫的是 <code>/usr/bin/python</code>，Ubuntu 24.04 只有 <code>python3</code>。排錯的完整順序見 <a href="O2.html">O2</a>，這裡只走重點。<code>status</code> 會看到 <code>status=203/EXEC</code>，意思是 systemd 執行不了那個程式。<code>systemd-analyze verify</code> 直接說 <code>/usr/bin/python is not executable: No such file or directory</code>。再用 <code>ls</code> 確認真的沒有這個檔案。</p>
+<pre data-run><code>mkdir -p /srv/docsite
+echo "docsite OK" &gt; /srv/docsite/index.html
+cat &gt; /etc/systemd/system/docsite.service &lt;&lt;'EOF'
+[Unit]
+Description=docsite documentation site
+After=network.target
+
+[Service]
+ExecStart=/usr/bin/python -m http.server 8200 --bind 127.0.0.1 --directory /srv/docsite
+
+[Install]
+WantedBy=multi-user.target
+EOF
+systemctl daemon-reload
+systemctl enable --now docsite || true
+systemctl status docsite --no-pager | sed -n 1,6p || true
+journalctl -u docsite --no-pager -n 3
+systemd-analyze verify /etc/systemd/system/docsite.service || true
+ls -l /usr/bin/python /usr/bin/python3 || true</code></pre>
+        <p>修法：把 <code>ExecStart</code> 裡的 <code>python</code> 換成 <code>python3</code>。<code>sed -i</code> 是直接改檔案內容；注意 <code>python </code> 後面有一個空格，只換這一處。改完執行 <code>daemon-reload</code> 和 <code>restart</code>，再用 <code>curl</code>（用網址取得網頁內容的工具）驗證；服務剛啟動需要一點時間，所以用迴圈最多重試 20 次，成功會印出 <code>docsite OK</code>。服務在第一次 <code>enable --now</code> 時已經 <code>enable</code> 過，所以這裡不用再 enable，<code>is-enabled</code> 確認即可。</p>
+<pre data-run><code>sed -i 's|/usr/bin/python |/usr/bin/python3 |' /etc/systemd/system/docsite.service
+systemctl daemon-reload
+systemctl restart docsite
+for i in $(seq 20); do curl -s -m 2 http://127.0.0.1:8200/ &amp;&amp; break; sleep 0.5; done
+systemctl is-enabled docsite
+systemctl is-active docsite
+systemctl list-units --failed --no-pager</code></pre>
+        <h3>4-7 兩個常見的小陷阱</h3>
+        <p>第一個：<code>User=</code> 指定的帳號不存在。啟動會失敗，結束碼是 <code>status=217/USER</code>，紀錄裡有 <code>Failed to determine user credentials</code>。因為這份複製來的單元檔寫了 <code>Restart=on-failure</code>，<code>status</code> 還可能顯示 <code>activating (auto-restart)</code>，是 systemd 正在等著重試。</p>
+        <p>第二個：忘了寫 <code>[Install]</code> 段落。<code>enable --now</code> 只會印一長串說明、<strong>不會報錯</strong>（結束碼是 0），服務也會被啟動；但 <code>is-enabled</code> 會是 <code>static</code>，意思是「沒有開機自動啟動的設定」，重開機後它不會自己起來。下面兩段分別示範，做完把測試用的檔案清掉。</p>
+<pre data-run><code>sed 's/User=svcmon/User=ghostuser/; s/Heartbeat demo/Ghost user demo/' /etc/systemd/system/heartbeat.service &gt; /etc/systemd/system/ghost.service
+systemctl daemon-reload
+systemctl start ghost || true
+systemctl status ghost --no-pager | sed -n 1,5p || true
+journalctl -u ghost --no-pager | grep 'user credentials' || true
+systemctl stop ghost
+rm /etc/systemd/system/ghost.service
+systemctl daemon-reload
+systemctl reset-failed ghost 2&gt;/dev/null || true</code></pre>
+<pre data-run><code>cat &gt; /etc/systemd/system/noinstall.service &lt;&lt;'EOF'
+[Unit]
+Description=No install section
+
+[Service]
+ExecStart=/usr/bin/sleep 300
+EOF
+systemctl daemon-reload
+systemctl enable --now noinstall &gt; /tmp/noinstall.log 2&gt;&amp;1
+head -3 /tmp/noinstall.log
+rm /tmp/noinstall.log
+systemctl is-enabled noinstall || true
+systemctl is-active noinstall
+systemctl stop noinstall
+rm /etc/systemd/system/noinstall.service
+systemctl daemon-reload</code></pre>
+
+        <h2 id="persist">5. 讓設定撐過重開機</h2>
+        <ul>
+          <li>能不能開機自動啟動，看兩件事：單元檔有 <code>[Install]</code>（含 <code>WantedBy=</code>），而且執行過 <code>enable</code>。用 <code>systemctl is-enabled 名稱</code> 檢查，<code>enabled</code> 才是對的；<code>disabled</code> 是沒 enable，<code>static</code> 是單元檔沒寫 <code>[Install]</code>。</li>
+          <li>單元檔與 drop-in 都存在 <code>/etc/systemd/system/</code>，是普通檔案，重開機後還在。<code>systemctl edit</code> 存檔後系統已經重讀過，不用再 <code>daemon-reload</code>；手動編輯檔案就要自己做。</li>
+          <li>只有 <code>start</code> 而沒有 <code>enable</code>，重開機後服務不會回來。題目說 start at boot，就要 <code>enable</code>；<code>enable --now</code> 一次兩件事。</li>
+          <li><code>User=</code> 的帳號要在開機時就存在。用 <code>useradd</code> 建的帳號寫在 <code>/etc/passwd</code>，會保留。</li>
+        </ul>
+        <p>本站實測：重開機後 <code>heartbeat</code> 與 <code>docsite</code> 都是 enabled 又 active，<code>heartbeat</code> 仍是 <code>svcmon</code> 帳號執行、drop-in 的 <code>Restart=always</code> 還在，<code>docsite</code> 的網頁照樣有回應。</p>
+
+        <h2 id="trouble">6. 常見錯誤</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th>現象</th><th>原因與處理</th></tr></thead>
+          <tbody>
+            <tr><td><code>status=203/EXEC</code></td><td>執行不了 <code>ExecStart</code>：路徑寫錯、檔案不存在、沒有 <code>x</code> 權限、或腳本第一行指的直譯器不存在（例如 <code>/usr/bin/python</code>）。<code>systemd-analyze verify</code> 通常直接講原因。</td></tr>
+            <tr><td><code>status=217/USER</code></td><td><code>User=</code> 的帳號不存在。用 <code>id 帳號</code> 確認，沒有就 <code>useradd</code>。</td></tr>
+            <tr><td>改了單元檔，行為沒變，<code>status</code> 底下出現 <code>The unit file … changed on disk. Run 'systemctl daemon-reload'</code></td><td>忘了 <code>daemon-reload</code>。重讀之後再 <code>restart</code>。</td></tr>
+            <tr><td><code>enable</code> 印了一長串說明，<code>is-enabled</code> 顯示 <code>static</code></td><td>單元檔沒有 <code>[Install]</code> 段落。補上 <code>WantedBy=multi-user.target</code>，<code>daemon-reload</code> 後再 <code>enable</code>。</td></tr>
+            <tr><td><code>kill</code> 掉服務之後沒有自動回來</td><td><code>Restart=on-failure</code> 不把普通的 <code>kill</code>（SIGTERM）當失敗。想要「怎麼結束都重啟」用 <code>Restart=always</code>；用 <code>systemctl stop</code> 停掉的服務，兩種設定都不會把它拉回來。</td></tr>
+            <tr><td><code>Unit xxx.service could not be found</code></td><td>檔名打錯、副檔名不是 <code>.service</code>、放錯資料夾（要放 <code>/etc/systemd/system/</code>），或還沒 <code>daemon-reload</code>。</td></tr>
+            <tr><td>服務起來幾秒就結束，狀態 <code>inactive (dead)</code>，沒有報錯</td><td>程式本身跑完就結束了（沒有 <code>while</code> 之類的迴圈），或它自己「放到背景」。常駐程式要留在前景執行；真的只要跑一次的工作改用 <code>Type=oneshot</code>。</td></tr>
+            <tr><td>服務一直當掉，被 <code>kill</code> 或崩潰幾次之後不再自動重啟，狀態是 <code>failed</code>，紀錄寫 <code>Start request repeated too quickly</code></td><td>觸發了 systemd 的「重啟次數上限」：預設 10 秒內啟動超過 5 次就不再拉起來（<code>StartLimitIntervalSec=10s</code>、<code>StartLimitBurst=5</code>，用 <code>systemctl show -p StartLimitIntervalUSec,StartLimitBurst 名稱</code> 看得到）。實測：<code>Restart=always</code> 的服務，手動啟動後每隔約 0.4 秒就 <code>kill -9</code> 一次，連殺 5 次後服務停在 <code>failed</code>。先找出為什麼一直當掉；要解除用 <code>systemctl reset-failed 名稱</code>，再 <code>systemctl start 名稱</code>（實測解除後能正常啟動）。這兩項設定寫在 <code>[Unit]</code> 段，想放寬可以調大 <code>StartLimitBurst</code>（實測 <code>[Unit]</code> 裡設 <code>StartLimitBurst=2</code>，第 2 次被殺後就停住）。</td></tr>
+            <tr><td><code>systemctl edit</code> 說 <code>Cannot edit units if not on a tty</code></td><td>目前不是在互動式終端機裡（例如在腳本或被遠端指令呼叫）。直接在 <code>名稱.service.d/</code> 放一個 <code>.conf</code> 檔，再 <code>daemon-reload</code>，效果相同。</td></tr>
+          </tbody>
+        </table></div>
+
+        <h2 id="docs">7. 考場上查哪裡</h2>
+        <ul>
+          <li><code>man systemd.service</code>（man 是指令的說明手冊，打 <code>man 名稱</code> 就能看）：<code>[Service]</code> 段落能寫什麼，<code>Type=</code>、<code>Restart=</code> 的每個值都有解釋與表格。</li>
+          <li><code>man systemd.unit</code>：<code>[Unit]</code>、<code>[Install]</code> 段落，以及單元檔搜尋路徑。</li>
+          <li><code>man systemd.exec</code>：<code>User=</code>、<code>WorkingDirectory=</code>、<code>Environment=</code>，以及搜尋 <code>EXIT STATUS</code> 可找到 203、217 這些結束碼的意思。</li>
+          <li><code>man systemd.special</code>：<code>multi-user.target</code> 之類的 target 是什麼。</li>
+          <li><code>systemctl cat 某個現成的服務</code>（例如 <code>systemctl cat cron</code>）：看真實的單元檔長什麼樣，抄格式最快。</li>
+        </ul>
+        <h3>延伸閱讀（考試時不能用，平常學習用）</h3>
+        <ul>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man5/systemd.service.5.html" target="_blank" rel="noopener">Ubuntu man page：systemd.service(5) 服務單元檔</a></li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man5/systemd.unit.5.html" target="_blank" rel="noopener">Ubuntu man page：systemd.unit(5) 單元檔通則與 drop-in</a></li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man1/systemctl.1.html" target="_blank" rel="noopener">Ubuntu man page：systemctl(1) 管理服務</a></li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man5/systemd.exec.5.html" target="_blank" rel="noopener">Ubuntu man page：systemd.exec(5) 執行環境與結束碼</a></li>
+        </ul>
+
+        <h2 id="rhel">8. RHEL 系差異</h2>
+        <div class="box box--rhel"><span class="box__label">RHEL／Rocky／Alma 9 跟 Ubuntu 不一樣的地方</span>
+          <ul>
+            <li><code>systemctl edit</code> 跳出的編輯器：Fedora 跟 Ubuntu 一樣預設是 nano（有 <code>nano-default-editor</code> 套件），而且精簡安裝只有 <code>vi</code>、沒有 <code>vim</code>。（Fedora 45 測試機實測；Fedora 與 RHEL 同一家族，預設值仍可能不同，以考場實際環境為準）如果考場跳出的是 vi，操作見 <a href="B5.html">B5</a>：按 <code>i</code> 輸入，打完按 <code>Esc</code>，再打 <code>:wq</code> 加 Enter 存檔離開（不存就離開打 <code>:q!</code>）。</li>
+            <li>單元檔格式與 <code>systemctl</code> 用法完全相同，<code>/etc/systemd/system/</code> 與 drop-in 的做法一樣。</li>
+            <li>RHEL 系套件附的單元檔放在 <code>/usr/lib/systemd/system/</code>（Fedora 實測 <code>/usr/lib/systemd/system/sshd.service</code>；Ubuntu 24.04 的 <code>ssh.service</code> 也在這個位置，注意兩邊服務名稱不同）。</li>
+            <li>Python 指令：Fedora 實測 <code>python3</code> 和 <code>python</code> 都有（<code>/usr/bin/python</code> 連到 <code>python3</code>）；Ubuntu 24.04 只有 <code>python3</code>。RHEL 有沒有 <code>python</code> 依安裝而定，修服務時以 <code>ls</code> 或 <code>which</code> 查到的為準。</li>
+            <li>RHEL 開著 SELinux，服務程式放在非標準位置時，可能因為標籤不對而起不來，見 <a href="O8.html">O8</a>。</li>
+          </ul>
+        </div>
+
+        <h2 id="quiz">9. 自我檢查</h2>
+        <div class="quiz">
+          <details><summary>寫好 <code>/etc/systemd/system/app.service</code> 之後，要做哪兩個指令服務才會「現在在跑、開機也會啟動」？</summary><p>先 <code>systemctl daemon-reload</code>（讓 systemd 讀到新檔案），再 <code>systemctl enable --now app</code>（<code>enable</code> 管開機、<code>--now</code> 管現在）。單元檔要有 <code>[Install]</code> 與 <code>WantedBy=multi-user.target</code>。</p></details>
+          <details><summary>題目要「當掉時自動重啟」，<code>Restart=</code> 該寫什麼？用普通的 <code>kill PID</code> 殺掉它，會自動回來嗎？</summary><p>寫 <code>Restart=on-failure</code>。但普通的 <code>kill</code>（SIGTERM）被當成正常結束，不會重啟；<code>kill -9</code> 才算失敗、會重啟。要連 SIGTERM 也拉回來，用 <code>Restart=always</code>。</p></details>
+          <details><summary>只想把一個套件附的服務的 <code>Restart</code> 改成 <code>always</code>，不想動 <code>/usr/lib</code> 裡的檔案，怎麼做？</summary><p><code>systemctl edit 服務名</code>，寫 <code>[Service]</code> 與 <code>Restart=always</code>，存檔離開；它會放在 <code>/etc/systemd/system/服務名.service.d/override.conf</code>。再 <code>systemctl restart 服務名</code>，用 <code>systemctl show -p Restart 服務名</code> 確認。</p></details>
+        </div>
+
+        <h2 id="practice">10. 去練習</h2>
+        <p>下面的題目會開一台 Ubuntu，裡面有一支現成的常駐程式和一個壞掉的服務。你要把前者做成服務、修好後者，驗證時會重開機後再檢查一次。</p>
+        <div class="related" id="related"></div>
+        <div class="note__next" id="note-next"></div>
+      </article>
+    </div>
+  </main>
+
+  <footer class="footer">
+    <div class="footer__inner">
+      本筆記依 systemd 255（Ubuntu 24.04）的 man page 與實機操作撰寫，2026-12-10 在 Ubuntu 24.04 測試機執行過全部標示的指令，並重開機檢查服務、帳號與 drop-in 仍然有效。本站為個人練習用途，與 Linux Foundation、Canonical、Red Hat 無關。
+    </div>
+  </footer>
+</body>
+</html>

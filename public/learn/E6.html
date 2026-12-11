@@ -1,0 +1,349 @@
+<!doctype html>
+<!-- 學習筆記 E6：SSL 憑證。指令區塊標 data-run 的會由 scripts/run-note.js 抽出來在 Ubuntu 24.04 測試機上實際執行。 -->
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>E6 SSL 憑證｜基礎學習｜opskata 維運修煉場</title>
+  <link rel="icon" href="../assets/img/terminal-window.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../assets/css/style.css">
+  <script src="../assets/js/theme.js"></script>
+  <script src="../assets/js/lfcs.js" defer></script>
+  <script src="../assets/js/progress.js" defer></script>
+  <script src="../assets/js/note.js" defer></script>
+</head>
+<body>
+  <header class="nav">
+    <div class="nav__inner">
+      <a class="nav__brand" href="../"><span class="nav__dot" aria-hidden="true"></span>opskata 維運修煉場</a>
+      <span class="pill">預覽版</span>
+      <nav class="nav__menu" aria-label="主選單">
+        <a class="nav__link" href="./" aria-current="page">基礎學習</a>
+        <a class="nav__link" href="../practice.html">題目練習</a>
+        <a class="nav__link" href="../exam.html">模擬考</a>
+      </nav>
+      <span class="nav__spacer"></span>
+    </div>
+  </header>
+
+  <main class="page">
+    <div class="note-layout">
+      <nav class="note-toc" id="note-toc" aria-label="本頁目錄"></nav>
+      <article class="note" data-comp="E6">
+        <p class="note__crumb"><a href="./">基礎學習</a> › 基本指令</p>
+        <h1 class="note__title">SSL 憑證：做出金鑰與憑證，讓網站用 HTTPS 提供服務</h1>
+        <p class="note__en">E6 · Work with SSL certificates</p>
+        <div class="note__meta"><span class="pill">基本指令・權重 20%</span><span class="pill">Ubuntu 24.04 實測</span><span class="pill">約 30 分鐘</span></div>
+
+        <h2 id="exam">1. 這項能力考什麼</h2>
+        <p>網站要用 HTTPS（加密的網頁連線，網址開頭是 <code>https://</code>），伺服器就要有一把<strong>私鑰</strong>和一張<strong>憑證</strong>。這項能力考的是用 <code>openssl</code> 這個工具把它們做出來、查看內容、判斷是否成對，並設定網站伺服器（這裡是 nginx）使用它們。</p>
+        <p>實考題目是英文，通常長這樣：</p>
+        <ul>
+          <li>「Generate an RSA private key at /etc/ssl/private/shop.key and a self-signed certificate /etc/ssl/certs/shop.crt with CN=shop.example.com, valid for 365 days.」（產生私鑰與自簽憑證，指定名稱與效期。）</li>
+          <li>「Using the same key, create a certificate signing request /etc/ssl/shop.csr with O=Acme and CN=shop.example.com.」（用同一把私鑰做一份簽署請求。）</li>
+          <li>「Configure nginx to serve HTTPS on port 443 using that certificate. It must work after a reboot.」（設定 nginx 在 443 埠用這張憑證，重開機後也要能用。）</li>
+          <li>「Write the expiry date of /etc/ssl/certs/legacy-api.crt in YYYY-MM-DD format (UTC) to a file.」（查出舊憑證的到期日。）</li>
+        </ul>
+        <p>看到下列字眼就是這一項：<code>openssl</code>、<code>private key</code>、<code>self-signed</code>、<code>CSR</code>（certificate signing request）、<code>CN</code>（common name）、<code>ssl_certificate</code>、<code>expiry</code>／<code>notAfter</code>。</p>
+        <p>批改看結果：檔案存在、憑證的 <code>CN</code> 與效期對、憑證和私鑰成對、CSR 是用同一把私鑰做的、443 埠真的在服務（驗證時會重開機再測一次）、答案檔的日期對。</p>
+
+        <h2 id="concept">2. 觀念</h2>
+        <p>先認識四樣東西：</p>
+        <div class="table-wrap"><table>
+          <thead><tr><th>東西</th><th>是什麼</th><th>像什麼</th></tr></thead>
+          <tbody>
+            <tr><td>私鑰（private key，<code>.key</code>；本篇用 RSA，一種常見的加密方式，題目常要求金鑰至少 2048 位元）</td><td>一長串只有你自己知道的數字，用來證明「我真的是我」。<strong>絕對不能外流</strong>，所以檔案權限只讓 root 讀（<code>600</code>）。</td><td>你的印章</td></tr>
+            <tr><td>憑證（certificate，<code>.crt</code>／<code>.pem</code>）</td><td>公開的證明書：寫著網站名稱、公鑰（和私鑰配成一對的另一半，可以公開）、到期日、以及誰簽發的。可以給任何人看。</td><td>蓋了章的身分證</td></tr>
+            <tr><td>CA（certificate authority，憑證機構）</td><td>大家都信任的簽發單位。它確認你擁有這個網域後，替你的憑證簽名；瀏覽器信任 CA，所以信任它簽過的憑證。</td><td>戶政事務所</td></tr>
+            <tr><td>CSR（certificate signing request，簽署請求）</td><td>寄給 CA 的申請書：你的公鑰加上名稱等資料，用你的私鑰簽名證明是你寄的。CA 簽好後，回你一張憑證。</td><td>申請表</td></tr>
+            <tr><td>自簽憑證（self-signed）</td><td>不找 CA，自己用自己的私鑰簽自己的憑證。加密一樣有效，但瀏覽器不認識簽發者，會顯示警告。內部測試、練習用。</td><td>自己蓋章的身分證</td></tr>
+          </tbody>
+        </table></div>
+        <figure class="fig">
+          <div class="fig__wrap">
+<svg viewBox="0 0 736 316" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="e6-chain-title e6-chain-desc">
+<title id="e6-chain-title">私鑰、CSR、CA、憑證與 nginx 的關係</title>
+<desc id="e6-chain-desc">先產生私鑰；正式做法是用私鑰做 CSR，送給 CA 簽名後得到憑證；練習時可直接用 openssl req -x509 產生自簽憑證。nginx 同時使用私鑰與憑證提供 HTTPS。</desc>
+<defs><marker id="e6-chain-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head" points="0 0, 8 3, 0 6"/></marker></defs>
+<line class="dg-line" x1="150" y1="52" x2="193" y2="52" marker-end="url(#e6-chain-arrow)"/>
+<line class="dg-line" x1="343" y1="52" x2="388" y2="52" marker-end="url(#e6-chain-arrow)"/>
+<line class="dg-line" x1="538" y1="52" x2="583" y2="52" marker-end="url(#e6-chain-arrow)"/>
+<path class="dg-line" d="M75 80 V172 H193" marker-end="url(#e6-chain-arrow)"/>
+<path class="dg-line" d="M270 200 V272 H298" marker-end="url(#e6-chain-arrow)"/>
+<path class="dg-line" d="M660 80 V272 H502" marker-end="url(#e6-chain-arrow)"/>
+<rect class="dg-mask" x="0" y="24" width="150" height="56" rx="6"/><rect class="dg-focal" x="0" y="24" width="150" height="56" rx="6"/>
+<text class="dg-name" x="75" y="48" text-anchor="middle">1 私鑰 .key</text><text class="dg-sub" x="75" y="66" text-anchor="middle">自己留著</text>
+<rect class="dg-mask" x="195" y="24" width="148" height="56" rx="6"/><rect class="dg-box" x="195" y="24" width="148" height="56" rx="6"/>
+<text class="dg-name" x="269" y="48" text-anchor="middle">2 CSR</text><text class="dg-sub" x="269" y="66" text-anchor="middle">openssl req -new</text>
+<rect class="dg-mask" x="390" y="24" width="148" height="56" rx="6"/><rect class="dg-box" x="390" y="24" width="148" height="56" rx="6"/>
+<text class="dg-name" x="464" y="48" text-anchor="middle">CA 憑證機構</text><text class="dg-sub" x="464" y="66" text-anchor="middle">驗身分後簽名</text>
+<rect class="dg-mask" x="585" y="24" width="151" height="56" rx="6"/><rect class="dg-box" x="585" y="24" width="151" height="56" rx="6"/>
+<text class="dg-name" x="660" y="48" text-anchor="middle">3 憑證 .crt</text><text class="dg-sub" x="660" y="66" text-anchor="middle">CA 簽好寄回</text>
+<rect class="dg-mask" x="195" y="144" width="150" height="56" rx="6"/><rect class="dg-box" x="195" y="144" width="150" height="56" rx="6"/>
+<text class="dg-name" x="270" y="168" text-anchor="middle">自簽憑證 .crt</text><text class="dg-sub" x="270" y="186" text-anchor="middle">openssl req -x509</text>
+<rect class="dg-mask" x="300" y="244" width="200" height="56" rx="6"/><rect class="dg-focal" x="300" y="244" width="200" height="56" rx="6"/>
+<text class="dg-name" x="400" y="268" text-anchor="middle">nginx 443 埠</text><text class="dg-sub" x="400" y="286" text-anchor="middle">私鑰＋憑證一起用</text>
+</svg>
+          </div>
+          <figcaption>圖 1　上排是正式做法：私鑰做成 CSR、送給 CA 簽名、拿回憑證。中間那條是練習用的捷徑：自己簽。無論哪一條，最後 nginx 都要同時有「私鑰」和「與它成對的憑證」才能運作。</figcaption>
+        </figure>
+        <p>憑證裡最重要的欄位：<code>subject</code>（主體，寫著 <code>CN=shop.example.com</code> 這類名稱，CN 是 common name，也就是這張憑證代表的網站名稱）、<code>issuer</code>（誰簽的；自簽憑證的 issuer 和 subject 一樣）、<code>notBefore</code>／<code>notAfter</code>（生效與到期時間，格式是 GMT 也就是世界標準時間）、<code>Subject Alternative Name</code>（SAN，這張憑證可以用在哪些名稱上）。新版瀏覽器（例如 Chrome）以 SAN 為準、不再看 CN；這一點本站沒有用瀏覽器實測，用 curl 實測時，沒有 SAN 的憑證仍然會用 CN 比對。</p>
+        <p>「成對」的意思是：憑證裡的公鑰，剛好是私鑰算出來的那一把。nginx 啟動時會檢查，不成對就拒絕啟動。</p>
+
+        <h2 id="commands">3. 常用指令與設定檔</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th>要做的事</th><th>指令</th></tr></thead>
+          <tbody>
+            <tr><td>一步做出私鑰＋自簽憑證</td><td><code>openssl req -x509 -newkey rsa:2048 -nodes -keyout 金鑰 -out 憑證 -days 365 -subj '/CN=shop.example.com'</code>（<code>-x509</code> 直接做憑證、<code>-newkey rsa:2048</code> 同時做新的 2048 位元 RSA 金鑰、<code>-nodes</code> 金鑰不加密碼、<code>-days</code> 效期天數、<code>-subj</code> 直接給名稱，不用一欄一欄回答問題）</td></tr>
+            <tr><td>只做私鑰</td><td><code>openssl genrsa -out 金鑰 2048</code></td></tr>
+            <tr><td>用現有私鑰做 CSR</td><td><code>openssl req -new -key 金鑰 -out CSR檔 -subj '/O=Acme/CN=shop.example.com'</code></td></tr>
+            <tr><td>看憑證內容</td><td><code>openssl x509 -in 憑證 -noout -subject -issuer -dates</code>（<code>-noout</code> 不要再印出憑證本身）；完整內容 <code>-text</code></td></tr>
+            <tr><td>只看到期日</td><td><code>openssl x509 -in 憑證 -noout -enddate</code>（印出 <code>notAfter=…</code>）</td></tr>
+            <tr><td>檢查「N 秒內會不會到期」</td><td><code>openssl x509 -in 憑證 -noout -checkend 2592000</code>（30 天；會到期時結束碼是 1）</td></tr>
+            <tr><td>看 CSR 內容並驗證簽名</td><td><code>openssl req -in CSR檔 -noout -subject -verify</code>、<code>-text</code></td></tr>
+            <tr><td>比對金鑰與憑證是否成對</td><td>兩邊各算一次公鑰的雜湊，一樣就成對：<code>openssl x509 -in 憑證 -noout -pubkey | sha256sum</code> 與 <code>openssl pkey -in 金鑰 -pubout | sha256sum</code></td></tr>
+            <tr><td>看伺服器實際送出哪張憑證</td><td><code>echo | openssl s_client -connect 127.0.0.1:443 -servername 名稱 2&gt;/dev/null | openssl x509 -noout -subject -enddate</code></td></tr>
+            <tr><td>用 curl 測 HTTPS</td><td><code>curl -k https://127.0.0.1/</code>（<code>-k</code> 不驗證憑證，只測得通不通）；<code>curl --cacert 憑證 --resolve 名稱:443:127.0.0.1 https://名稱/</code>（把自簽憑證當成信任的 CA，驗證名稱）</td></tr>
+            <tr><td>轉日期格式（到期日要寫 YYYY-MM-DD 時）</td><td><code>date -u -d "Mar 10 09:05:46 2027 GMT" +%F</code></td></tr>
+            <tr><td>nginx 檢查設定、重新載入</td><td><code>nginx -t</code>、<code>systemctl reload nginx</code></td></tr>
+          </tbody>
+        </table></div>
+        <p>設定檔與路徑（Ubuntu）：金鑰放 <code>/etc/ssl/private/</code>（實測剛開好的 Ubuntu 24.04 雲端映像，這個資料夾是 <code>drwx------</code>、<code>root:root</code>，只有 root 進得去；裝了 <code>ssl-cert</code> 套件之後才變成 <code>drwx--x---</code>、<code>root:ssl-cert</code>，<code>ssl-cert</code> 群組的成員也能讀裡面的檔案。本篇只裝 nginx，實測 nginx 不會連帶裝 <code>ssl-cert</code>，所以維持 root 專用）、憑證放 <code>/etc/ssl/certs/</code>；nginx 的站台設定放 <code>/etc/nginx/sites-available/</code>，在 <code>/etc/nginx/sites-enabled/</code> 建一個指向它的連結才會生效。nginx 要用到的兩行是 <code>ssl_certificate 憑證路徑;</code> 與 <code>ssl_certificate_key 金鑰路徑;</code>，行尾的分號不能漏。</p>
+
+        <h2 id="steps">4. 實作步驟</h2>
+        <p>下面全部以 root 執行，先打 <code>sudo -i</code> 切換成 root。檔名沿用練習題：網站 <code>shop.example.com</code>。這些步驟會寫入 <code>/etc/ssl</code> 與 <code>/etc/nginx</code>，只在練習機做；真實主機請先確認同名的金鑰與憑證檔不存在（同名會被直接覆蓋），改 nginx 設定前先備份。</p>
+        <figure class="fig">
+          <div class="fig__wrap">
+<svg viewBox="0 0 736 316" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="e6-flow-title e6-flow-desc">
+<title id="e6-flow-title">設定 nginx HTTPS 的流程</title>
+<desc id="e6-flow-desc">依序產生金鑰與自簽憑證、用同一把金鑰做 CSR、寫 nginx 站台設定、nginx -t 檢查；通過就 reload 並用 curl 與 openssl s_client 驗證，沒通過就依錯誤訊息修正設定再檢查。</desc>
+<defs><marker id="e6-flow-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head" points="0 0, 8 3, 0 6"/></marker></defs>
+<line class="dg-line" x1="160" y1="52" x2="190" y2="52" marker-end="url(#e6-flow-arrow)"/>
+<line class="dg-line" x1="352" y1="52" x2="382" y2="52" marker-end="url(#e6-flow-arrow)"/>
+<line class="dg-line" x1="544" y1="52" x2="574" y2="52" marker-end="url(#e6-flow-arrow)"/>
+<line class="dg-line" x1="656" y1="80" x2="656" y2="134" marker-end="url(#e6-flow-arrow)"/>
+<line class="dg-line" x1="592" y1="172" x2="546" y2="172" marker-end="url(#e6-flow-arrow)"/>
+<line class="dg-line" x1="384" y1="172" x2="354" y2="172" marker-end="url(#e6-flow-arrow)"/>
+<line class="dg-line" x1="656" y1="208" x2="656" y2="242" marker-end="url(#e6-flow-arrow)"/>
+<text class="dg-label" x="568" y="164" text-anchor="middle">通過</text>
+<text class="dg-label" x="668" y="230">沒過</text>
+<rect class="dg-mask" x="0" y="24" width="160" height="56" rx="6"/><rect class="dg-box" x="0" y="24" width="160" height="56" rx="6"/>
+<text class="dg-name" x="80" y="48" text-anchor="middle">1 金鑰與憑證</text><text class="dg-sub" x="80" y="66" text-anchor="middle">openssl req -x509</text>
+<rect class="dg-mask" x="192" y="24" width="160" height="56" rx="6"/><rect class="dg-box" x="192" y="24" width="160" height="56" rx="6"/>
+<text class="dg-name" x="272" y="48" text-anchor="middle">2 同金鑰做 CSR</text><text class="dg-sub" x="272" y="66" text-anchor="middle">openssl req -new</text>
+<rect class="dg-mask" x="384" y="24" width="160" height="56" rx="6"/><rect class="dg-box" x="384" y="24" width="160" height="56" rx="6"/>
+<text class="dg-name" x="464" y="48" text-anchor="middle">3 寫 nginx 設定</text><text class="dg-sub" x="464" y="66" text-anchor="middle">listen 443 ssl</text>
+<rect class="dg-mask" x="576" y="24" width="160" height="56" rx="6"/><rect class="dg-box" x="576" y="24" width="160" height="56" rx="6"/>
+<text class="dg-name" x="656" y="48" text-anchor="middle">4 檢查設定</text><text class="dg-sub" x="656" y="66" text-anchor="middle">nginx -t</text>
+<polygon class="dg-mask" points="592,172 656,136 720,172 656,208"/><polygon class="dg-box" points="592,172 656,136 720,172 656,208"/>
+<text class="dg-name" x="656" y="176" text-anchor="middle">通過？</text>
+<rect class="dg-mask" x="384" y="144" width="160" height="56" rx="6"/><rect class="dg-box" x="384" y="144" width="160" height="56" rx="6"/>
+<text class="dg-name" x="464" y="168" text-anchor="middle">5 重新載入</text><text class="dg-sub" x="464" y="186" text-anchor="middle">systemctl reload nginx</text>
+<rect class="dg-mask" x="192" y="144" width="160" height="56" rx="6"/><rect class="dg-focal" x="192" y="144" width="160" height="56" rx="6"/>
+<text class="dg-name" x="272" y="168" text-anchor="middle">6 驗證</text><text class="dg-sub" x="272" y="186" text-anchor="middle">curl -k、s_client</text>
+<rect class="dg-mask" x="576" y="244" width="160" height="56" rx="6"/><rect class="dg-box" x="576" y="244" width="160" height="56" rx="6"/>
+<text class="dg-name" x="656" y="268" text-anchor="middle">看錯誤訊息修正</text><text class="dg-sub" x="656" y="286" text-anchor="middle">路徑、分號、成對？</text>
+<text class="dg-note" x="0" y="308">修好之後回到第 4 步再檢查一次，通過才 reload。</text>
+</svg>
+          </div>
+          <figcaption>圖 2　設定 HTTPS 的順序。第 4 步一定要先 <code>nginx -t</code>：設定有錯就 <code>reload</code>，新設定不會生效，已經在跑的網站則不受影響；但直接 <code>restart</code> 可能讓網站起不來。</figcaption>
+        </figure>
+        <h3>4-1 先確認 nginx 已安裝</h3>
+        <p>練習題的機器已經裝好 nginx。你自己的機器沒有就用 <code>apt-get install</code> 裝。Ubuntu 裝好 nginx 會自動啟動、設成開機啟動，預設只聽 80 埠（HTTP，沒加密）。</p>
+<pre data-run><code>apt-get install -y -qq nginx
+nginx -v
+systemctl is-enabled nginx
+systemctl is-active nginx</code></pre>
+        <h3>4-2 一步做出私鑰與自簽憑證</h3>
+        <p>題目指定的名稱、效期放進指令。<code>-addext "subjectAltName=DNS:…"</code> 把名稱也寫進 SAN 欄位（題目只要求 CN 時不加也算對，加了比較符合現在瀏覽器的要求）。<code>2&gt;/dev/null</code> 把產生金鑰時印出的那一大串進度符號（<code>.+++</code>）丟掉。接著 <code>chmod 600</code> 保險：只有 root 讀得到私鑰。<code>head -1</code> 看檔案第一行：私鑰是 <code>-----BEGIN PRIVATE KEY-----</code>，憑證是 <code>-----BEGIN CERTIFICATE-----</code>，兩種檔案長得很像，靠這一行分辨。<code>openssl pkey -noout -text | sed -n 1p</code> 印出私鑰的位元數，應該是 <code>Private-Key: (2048 bit, 2 primes)</code>。</p>
+<pre data-run><code>openssl req -x509 -newkey rsa:2048 -nodes -keyout /etc/ssl/private/shop.key -out /etc/ssl/certs/shop.crt -days 365 -subj '/CN=shop.example.com' -addext "subjectAltName=DNS:shop.example.com" 2&gt;/dev/null
+chmod 600 /etc/ssl/private/shop.key
+ls -l /etc/ssl/private/shop.key /etc/ssl/certs/shop.crt
+head -1 /etc/ssl/private/shop.key
+head -1 /etc/ssl/certs/shop.crt
+openssl pkey -in /etc/ssl/private/shop.key -noout -text | sed -n 1p</code></pre>
+        <h3>4-3 查看憑證內容與到期日</h3>
+        <p>第一個指令印出名稱、簽發者、生效與到期時間：<code>subject</code> 與 <code>issuer</code> 一樣，證明是自簽；時間是 GMT（世界標準時間，台灣是 GMT 加 8 小時）。<code>-ext subjectAltName</code> 單獨看 SAN。<code>-fingerprint -sha256</code> 印出憑證的指紋，用來比對「兩張憑證是不是同一張」。<code>-checkend 秒數</code> 檢查「這麼多秒之後會不會過期」：<code>Certificate will not expire</code> 結束碼 0，<code>Certificate will expire</code> 結束碼 1，所以可以寫進腳本做到期提醒。下面問 1 天內與 400 天內，後者會回報會過期（這張憑證只有 365 天），所以用 <code>|| true</code> 讓腳本不要在這裡停下。</p>
+<pre data-run><code>openssl x509 -in /etc/ssl/certs/shop.crt -noout -subject -issuer -dates -serial
+openssl x509 -in /etc/ssl/certs/shop.crt -noout -ext subjectAltName
+openssl x509 -in /etc/ssl/certs/shop.crt -noout -fingerprint -sha256
+openssl x509 -in /etc/ssl/certs/shop.crt -noout -checkend 86400
+openssl x509 -in /etc/ssl/certs/shop.crt -noout -checkend $((400*86400)) || true
+openssl x509 -in /etc/ssl/certs/shop.crt -noout -text | sed -n 1,12p</code></pre>
+        <h3>4-4 用同一把私鑰做 CSR</h3>
+        <p>題目說「用同一把金鑰」，意思是 <code>-key</code> 後面接剛才那把，<strong>不要</strong>寫 <code>-newkey</code>，否則會產生新的金鑰，和憑證對不起來。CSR 的 <code>-subj</code> 多一個 <code>O=</code>（organization，組織名稱）。<code>-verify</code> 檢查 CSR 裡的簽名，印出 <code>self-signature verify OK</code> 代表這份申請書沒被改過、而且確實是用私鑰簽的。</p>
+<pre data-run><code>openssl req -new -key /etc/ssl/private/shop.key -out /etc/ssl/shop.csr -subj '/O=Acme/CN=shop.example.com' -addext "subjectAltName=DNS:shop.example.com"
+openssl req -in /etc/ssl/shop.csr -noout -subject -verify
+openssl req -in /etc/ssl/shop.csr -noout -text | grep -A2 "Requested Extensions"</code></pre>
+        <h3>4-5 比對金鑰、憑證、CSR 是不是同一對</h3>
+        <p>三個指令各把「公鑰」取出來算一個雜湊（<code>sha256sum</code>，把一長串資料縮成一行固定長度的指紋）。三行指紋一樣，就代表這張憑證、這份 CSR 都是從那把私鑰來的。下面再故意做另一把私鑰，指紋就不同，這就是「不成對」。舊教材會用 <code>-modulus</code> 比對，做法等價，這裡的方式對各種金鑰類型都適用。</p>
+<pre data-run><code>openssl x509 -in /etc/ssl/certs/shop.crt -noout -pubkey | sha256sum
+openssl pkey -in /etc/ssl/private/shop.key -pubout | sha256sum
+openssl req -in /etc/ssl/shop.csr -noout -pubkey | sha256sum
+openssl genrsa -out /tmp/other.key 2048 2&gt;/dev/null
+openssl pkey -in /tmp/other.key -pubout | sha256sum
+rm /tmp/other.key</code></pre>
+        <h3>4-6 讓 nginx 在 443 埠使用憑證</h3>
+        <p>建立站台設定檔 <code>/etc/nginx/sites-available/shop-ssl</code>：<code>listen 443 ssl;</code> 表示在 443 埠啟用加密；<code>ssl_certificate</code> 是憑證、<code>ssl_certificate_key</code> 是私鑰；<code>root</code> 是網頁放的位置。<code>ln -sf</code> 在 <code>sites-enabled</code> 做連結才會生效。<code>nginx -t</code> 檢查：兩行都說 <code>ok</code>、<code>successful</code> 才能繼續。最後 <code>systemctl reload nginx</code> 讓新設定生效；服務沒有停下來。<code>reload</code> 剛下完時舊程序可能還在服務，所以下面用迴圈等 <code>ss</code> 看到 443 埠。</p>
+        <p>另一種寫法：不另開檔案，直接在現有網站（原本只聽 80）的 <code>server</code> 區塊裡加一行 <code>listen 443 ssl;</code> 和 <code>ssl_certificate</code>、<code>ssl_certificate_key</code> 兩行就行。實測同一個 <code>server</code> 區塊同時寫 <code>listen 80;</code> 與 <code>listen 443 ssl;</code>，<code>nginx -t</code> 通過，80 與 443 都回 <code>200</code>。</p>
+<pre data-run><code>cat &gt; /etc/nginx/sites-available/shop-ssl &lt;&lt;'EOF'
+server {
+    listen 443 ssl;
+    server_name shop.example.com;
+    ssl_certificate /etc/ssl/certs/shop.crt;
+    ssl_certificate_key /etc/ssl/private/shop.key;
+    root /var/www/html;
+    index index.html index.nginx-debian.html;
+}
+EOF
+ln -sf /etc/nginx/sites-available/shop-ssl /etc/nginx/sites-enabled/
+nginx -t
+systemctl reload nginx
+for i in $(seq 10); do ss -ltn | grep -q ':443 ' &amp;&amp; break; sleep 0.5; done
+ss -ltn | grep ':443 '</code></pre>
+        <h3>4-7 驗證</h3>
+        <p>三種驗證方式：</p>
+        <ul>
+          <li><code>curl</code> 沒加 <code>-k</code>：憑證是自簽的，系統不信任它，所以會失敗，結束碼 60，印出 <code>000</code>。這是預期的。</li>
+          <li><code>curl -k</code>：略過驗證，只看服務通不通，應該回 <code>200</code>。</li>
+          <li><code>curl --cacert 憑證 --resolve 名稱:443:127.0.0.1 https://名稱/</code>：<code>--cacert</code> 告訴 curl「請信任這張憑證」。<code>--resolve</code> 讓 <code>shop.example.com</code> 指向本機（這個名稱不是真的網域）。這樣連名稱也一起驗證成功，回 <code>200</code>。</li>
+        </ul>
+        <p>另外用 <code>openssl s_client</code>（模擬 HTTPS 用戶端，印出握手細節）看伺服器送出的是不是剛才那張：<code>subject</code> 與到期日要一致；<code>Verify return code: 18 (self-signed certificate)</code> 是「簽發者不受信任」，自簽憑證必然如此；最後比對伺服器送出的指紋與檔案裡的指紋相同，確定 nginx 讀的是這張。協定與加密套件是 TLS 1.3（實測為 <code>TLSv1.3</code>、<code>TLS_AES_256_GCM_SHA384</code>）。</p>
+<pre data-run><code>curl -s -o /dev/null -w '%{http_code}\n' https://127.0.0.1/ || true
+curl -k -s -o /dev/null -w '%{http_code}\n' https://127.0.0.1/
+curl -s -o /dev/null -w '%{http_code}\n' --cacert /etc/ssl/certs/shop.crt --resolve shop.example.com:443:127.0.0.1 https://shop.example.com/
+echo | openssl s_client -connect 127.0.0.1:443 -servername shop.example.com 2&gt;/dev/null | openssl x509 -noout -subject -enddate
+echo | openssl s_client -connect 127.0.0.1:443 -servername shop.example.com 2&gt;&amp;1 | grep -E "Verify return code|New, TLS"
+a=$(echo | openssl s_client -connect 127.0.0.1:443 -servername shop.example.com 2&gt;/dev/null | openssl x509 -noout -fingerprint -sha256)
+b=$(openssl x509 -in /etc/ssl/certs/shop.crt -noout -fingerprint -sha256)
+[ "$a" = "$b" ] &amp;&amp; echo "伺服器送出的就是這張憑證"</code></pre>
+        <h3>4-8 查舊憑證的到期日，轉成 YYYY-MM-DD</h3>
+        <p>題目通常給你一張已經存在的舊憑證。為了能在這裡重現，先自己做一張 90 天的 <code>legacy-api.crt</code>（練習題裡它是準備好的，你不用做這一步）。然後 <code>-enddate</code> 印出 <code>notAfter=Mar 10 09:05:46 2027 GMT</code> 這種格式；<code>cut -d= -f2</code> 取等號後面那段；<code>date -u -d "…" +%F</code> 轉成 <code>YYYY-MM-DD</code>（<code>-u</code> 用世界標準時間，題目要求 UTC 時加它）。結果寫進答案檔，實考路徑是題目指定的，這裡改寫到 <code>/tmp</code> 示範。</p>
+        <p>注意：憑證裡的時間是 GMT。如果不加 <code>-u</code>，<code>date</code> 會換成這台機器的時區，離午夜很近時日期可能差一天。</p>
+<pre data-run><code>openssl req -x509 -newkey rsa:2048 -nodes -keyout /etc/ssl/private/legacy-api.key -out /etc/ssl/certs/legacy-api.crt -days 90 -subj /O=Legacy/CN=api.legacy.example.com 2&gt;/dev/null
+openssl x509 -in /etc/ssl/certs/legacy-api.crt -noout -enddate
+date -u -d "$(openssl x509 -in /etc/ssl/certs/legacy-api.crt -noout -enddate | cut -d= -f2)" +%F | tee /tmp/legacy-expiry.txt
+openssl x509 -in /etc/ssl/certs/legacy-api.crt -noout -checkend $((30*86400))
+openssl x509 -in /etc/ssl/certs/legacy-api.crt -noout -checkend $((100*86400)) || true
+rm /tmp/legacy-expiry.txt</code></pre>
+        <h3>4-9 進階：自己當 CA，把 CSR 簽成憑證</h3>
+        <p>真實的 CA 看不到，但可以用一個小 CA 示範「CSR 簽回來變成憑證」。先做一個 CA（也是一張自簽憑證，<code>Basic Constraints: CA:TRUE</code> 代表它有資格簽別人）；再用 <code>openssl x509 -req</code> 以 CA 的私鑰簽 4-4 做的 CSR。簽出來的憑證 <code>issuer</code> 是 CA，不是自己；<code>openssl verify -CAfile CA憑證 憑證</code> 回 <code>OK</code>；沒給 CA 憑證時回「找不到簽發者」（結束碼 2）。簽出來的憑證公鑰指紋仍然和你的私鑰一樣，<strong>私鑰不用換</strong>，這就是「用同一把金鑰做 CSR」的好處。</p>
+<pre data-run><code>openssl req -x509 -newkey rsa:2048 -nodes -keyout /root/ca.key -out /root/ca.crt -days 3650 -subj '/O=Demo Lab/CN=Demo Lab CA' 2&gt;/dev/null
+openssl x509 -in /root/ca.crt -noout -ext basicConstraints
+openssl x509 -req -in /etc/ssl/shop.csr -CA /root/ca.crt -CAkey /root/ca.key -CAcreateserial -out /root/shop-signed.crt -days 365 -copy_extensions copy
+openssl x509 -in /root/shop-signed.crt -noout -subject -issuer -dates
+openssl verify -CAfile /root/ca.crt /root/shop-signed.crt
+openssl verify /root/shop-signed.crt || true
+openssl x509 -in /root/shop-signed.crt -noout -pubkey | sha256sum
+openssl pkey -in /etc/ssl/private/shop.key -pubout | sha256sum
+rm /root/ca.key /root/ca.crt /root/ca.srl /root/shop-signed.crt</code></pre>
+        <h3>4-10 設定出錯時看到的樣子</h3>
+        <p>故意把設定弄壞三次，看 <code>nginx -t</code> 的錯誤長什麼樣子（每次都用備份還原，並確認 nginx 沒被影響）：金鑰換成另一把（<code>key values mismatch</code>，金鑰與憑證不成對）；金鑰路徑寫錯（<code>No such file or directory</code>）；<code>ssl_certificate</code> 那行漏掉分號（<code>invalid number of arguments</code>）。<code>nginx -t</code> 只檢查、不會動到執行中的 nginx，所以可以放心試。</p>
+        <div class="box box--warn"><span class="box__label">小心：原地改設定，做完一定要還原</span><p>下面是直接改 <code>/etc/nginx/sites-available/shop-ssl</code> 這個正在用的檔案，再用備份蓋回去。做完最後一定要看到 <code>nginx -t</code> 通過（<code>successful</code>）才算結束；如果中途被打斷（連線斷掉、指令貼到一半），先執行 <code>cp /root/shop-ssl.bak /etc/nginx/sites-available/shop-ssl</code> 把備份放回去，再 <code>nginx -t</code>。設定還是壞的時候不要 <code>restart</code>，否則 nginx 可能起不來。真實主機建議改成複製一份到別的檔名去試，不要動正在用的檔案。</p></div>
+<pre data-run><code>cp /etc/nginx/sites-available/shop-ssl /root/shop-ssl.bak
+openssl genrsa -out /tmp/other.key 2048 2&gt;/dev/null
+sed -i 's|/etc/ssl/private/shop.key|/tmp/other.key|' /etc/nginx/sites-available/shop-ssl
+nginx -t 2&gt;&amp;1 | grep -o "key values mismatch" || true
+cp /root/shop-ssl.bak /etc/nginx/sites-available/shop-ssl
+sed -i 's|/etc/ssl/private/shop.key|/etc/ssl/private/missing.key|' /etc/nginx/sites-available/shop-ssl
+nginx -t 2&gt;&amp;1 | grep -o "No such file or directory" | sed -n 1p || true
+cp /root/shop-ssl.bak /etc/nginx/sites-available/shop-ssl
+sed -i 's|ssl_certificate /etc/ssl/certs/shop.crt;|ssl_certificate /etc/ssl/certs/shop.crt|' /etc/nginx/sites-available/shop-ssl
+nginx -t 2&gt;&amp;1 | grep -o 'invalid number of arguments in "ssl_certificate" directive' || true
+cp /root/shop-ssl.bak /etc/nginx/sites-available/shop-ssl
+rm /root/shop-ssl.bak /tmp/other.key
+nginx -t
+curl -k -s -o /dev/null -w '%{http_code}\n' https://127.0.0.1/</code></pre>
+
+        <h3>4-11 把 HTTP（80 埠）自動轉到 HTTPS</h3>
+        <p>常見要求是：有人用 <code>http://</code> 連進來，要自動跳到 <code>https://</code>。做法是另外放一個只聽 80 的 <code>server</code> 區塊，裡面只有一行 <code>return 301 https://$host$request_uri;</code>：<code>301</code> 的意思是「這個網址永久搬家了」，<code>$host</code> 是對方輸入的網站名稱，<code>$request_uri</code> 是網址後面的路徑與參數，這樣 <code>http://網站/某頁?a=1</code> 會原封不動變成 <code>https://網站/某頁?a=1</code>。下面用 <code>curl -I</code>（只看回應的標頭，不抓內容）確認：要看到 <code>HTTP/1.1 301 Moved Permanently</code>，以及 <code>Location: https://shop.example.com/index.html?a=1</code>。</p>
+<pre data-run><code>cat &gt; /etc/nginx/sites-available/shop-redirect &lt;&lt;'EOF'
+server {
+    listen 80;
+    server_name shop.example.com;
+    return 301 https://$host$request_uri;
+}
+EOF
+ln -sf /etc/nginx/sites-available/shop-redirect /etc/nginx/sites-enabled/
+nginx -t
+systemctl reload nginx
+sleep 1
+curl -sI --resolve shop.example.com:80:127.0.0.1 'http://shop.example.com/index.html?a=1' | grep -E 'HTTP|Location'</code></pre>
+        <p>從別的機器連進來，還要防火牆放行 443：Ubuntu 用 <code>ufw allow 443/tcp</code>。這種映像的 ufw 預設是關的，規則先記著，等啟用才生效。實測：先放行 22（不然遠端連線的你會把自己關在外面）和 443，再 <code>ufw --force enable</code>，從另一台機器連 443 回 200，沒放行的 80 則連不上（逾時）。防火牆的完整用法見 <a href="N5.html">N5</a>。</p>
+
+        <h2 id="persist">5. 讓設定撐過重開機</h2>
+        <ul>
+          <li>金鑰、憑證、CSR 都是普通檔案，重開機後還在。</li>
+          <li>nginx 在 Ubuntu 用 <code>apt</code> 裝好時已經 <code>enable</code>（實測 <code>systemctl is-enabled nginx</code> 是 <code>enabled</code>）。如果沒有，執行 <code>systemctl enable --now nginx</code>。</li>
+          <li><code>sites-enabled/</code> 裡的連結也是檔案，重開機後還在；改設定後先 <code>nginx -t</code>，再 <code>reload</code>。重開機時 nginx 讀的是檔案裡的設定，不是你上次 reload 的畫面，所以「現在能動」不等於「重開機後能動」：要讓設定檔本身是對的。</li>
+          <li>金鑰檔權限要正確：nginx 的主程序用 root 讀取金鑰，所以 <code>600</code>、擁有者 root 即可；不要為了「省事」改成 <code>777</code>。</li>
+          <li>憑證會到期，而且到期後不會自動續。自簽憑證到期後瀏覽器會顯示過期警告；要更新就是再做一次憑證、替換檔案、<code>reload</code>。正式的網站通常用 Let's Encrypt（免費、自動續期的 CA）搭配 <code>certbot</code> 之類的工具，見本篇延伸閱讀。</li>
+        </ul>
+        <p>本站實測：重開機後 <code>nginx</code> 自己起來，443 埠依然回 <code>200</code>，伺服器送出的憑證指紋和檔案裡的相同。</p>
+
+        <h2 id="trouble">6. 常見錯誤</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th>現象</th><th>原因與處理</th></tr></thead>
+          <tbody>
+            <tr><td><code>nginx -t</code>：<code>key values mismatch</code></td><td>憑證與金鑰不成對。用 4-5 的雜湊比對；常見原因是產生了新金鑰（<code>-newkey</code>）、卻拿舊憑證配它，或反過來。</td></tr>
+            <tr><td><code>nginx -t</code>：<code>cannot load certificate key … No such file or directory</code></td><td>路徑打錯、或檔案還沒產生。<code>ls -l</code> 確認路徑。</td></tr>
+            <tr><td><code>nginx -t</code>：<code>invalid number of arguments in "ssl_certificate" directive</code></td><td>那一行忘了分號，或路徑和分號之間多出奇怪的東西。</td></tr>
+            <tr><td><code>curl https://…</code> 說 <code>SSL certificate problem: self-signed certificate</code>（結束碼 60）</td><td>自簽憑證本來就不被系統信任。測試用 <code>-k</code>，要驗證用 <code>--cacert 憑證檔</code>。不是設定壞了。</td></tr>
+            <tr><td>設好了，443 卻連不上</td><td>看 <code>ss -ltn | grep :443</code> 有沒有在聽；沒有的話確認站台連結在 <code>sites-enabled</code>、<code>listen</code> 那行有寫 <code>ssl</code>；從遠端連還要看防火牆有沒有放行 443（見 <a href="N5.html">N5</a>）。</td></tr>
+            <tr><td>自簽憑證的 <code>issuer</code> 和 <code>subject</code> 一樣，怎麼辦</td><td>這是正常的，自簽就是這樣。有 <code>issuer</code> 不同於 <code>subject</code> 才是 CA 簽的。</td></tr>
+            <tr><td>到期日寫成 <code>Mar 10 09:05:46 2027 GMT</code>，題目要 <code>YYYY-MM-DD</code></td><td>用 <code>date -u -d "…" +%F</code> 轉，注意要加 <code>-u</code>。</td></tr>
+            <tr><td><code>openssl req</code> 一直問 <code>Country Name…</code> 之類的問題</td><td>沒給 <code>-subj</code>。加上 <code>-subj '/CN=名稱'</code> 就不會問，適合考試與腳本。</td></tr>
+            <tr><td>金鑰檔被別人讀到</td><td>權限太寬。<code>chmod 600 金鑰</code>；已經外流的金鑰要視為作廢、重做。</td></tr>
+          </tbody>
+        </table></div>
+
+        <h2 id="docs">7. 考場上查哪裡</h2>
+        <ul>
+          <li><code>man openssl-req</code>（man 是指令的說明手冊，打 <code>man 名稱</code> 就能看）：<code>-x509</code>、<code>-newkey</code>、<code>-subj</code>、<code>-addext</code> 的完整說明，最後有 EXAMPLES，常考的組合幾乎都能抄。</li>
+          <li><code>man openssl-x509</code>：<code>-noout</code>、<code>-enddate</code>、<code>-checkend</code>、<code>-ext</code>，以及用 CA 簽 CSR 的範例。</li>
+          <li><code>man openssl-genrsa</code>、<code>man openssl-s_client</code>、<code>man openssl-verify</code>。</li>
+          <li>nginx 的設定範例：Ubuntu 的預設站台檔 <code>/etc/nginx/sites-available/default</code> 裡有被註解掉的 <code>listen 443 ssl</code> 與憑證路徑範例（實測第 27～36 行），把註解拿掉再改成自己的路徑就能用。<code>nginx -h</code> 只列命令列選項；設定項目的完整說明在 nginx.org 的線上文件，考試時能不能開依當次規定，先確認。</li>
+          <li><code>openssl help</code>、<code>openssl req -help</code>：只要看選項名稱，比 man 快。</li>
+        </ul>
+        <h3>延伸閱讀（考試時不能用，平常學習用）</h3>
+        <ul>
+          <li><a href="https://documentation.ubuntu.com/server/how-to/security/obtain-tls-certificates/" target="_blank" rel="noopener">Ubuntu Server 文件：取得 TLS 憑證（Let's Encrypt 與自建 CA）</a></li>
+          <li><a href="https://documentation.ubuntu.com/server/explanation/security/certificates/" target="_blank" rel="noopener">Ubuntu Server 文件：關於憑證</a></li>
+          <li><a href="https://documentation.ubuntu.com/server/explanation/crypto/openssl/" target="_blank" rel="noopener">Ubuntu Server 文件：OpenSSL 簡介</a></li>
+          <li><a href="https://docs.openssl.org/3.0/man1/openssl-req/" target="_blank" rel="noopener">OpenSSL 3.0 文件：openssl-req（產生金鑰、CSR、自簽憑證）</a></li>
+          <li><a href="https://nginx.org/en/docs/http/configuring_https_servers.html" target="_blank" rel="noopener">nginx.org：設定 HTTPS 伺服器</a></li>
+        </ul>
+
+        <h2 id="rhel">8. RHEL 系差異</h2>
+        <div class="box box--rhel"><span class="box__label">RHEL／Rocky／Alma 9 跟 Ubuntu 不一樣的地方</span>
+          <ul>
+            <li><code>openssl</code> 指令本身相同（RHEL 9 也是 OpenSSL 3.x）；<code>req</code>、<code>x509</code>、<code>s_client</code> 的用法與本篇一致。</li>
+            <li>慣例的存放位置不同：RHEL 系放 <code>/etc/pki/tls/certs/</code> 與 <code>/etc/pki/tls/private/</code>，Ubuntu 放 <code>/etc/ssl/certs/</code> 與 <code>/etc/ssl/private/</code>。題目通常明講路徑，照題目寫。</li>
+            <li>nginx 的站台設定在 RHEL 系放 <code>/etc/nginx/conf.d/*.conf</code>，沒有 Ubuntu 的 <code>sites-available／sites-enabled</code> 這套。RHEL 預設也不會在安裝 nginx 後自動啟動，要自己 <code>systemctl enable --now nginx</code>。</li>
+            <li>RHEL 有 SELinux 與 firewalld：金鑰與憑證檔要有正確的 SELinux 標籤，443 埠要在防火牆放行，見 <a href="O8.html">O8</a>、<a href="N5.html">N5</a>。</li>
+            <li>Fedora 45 實測：OpenSSL 是 4.0 版（比 RHEL 9 新），本篇的 <code>openssl req -x509</code> 照樣可用；<code>/etc/pki/tls/certs/</code>、<code>/etc/pki/tls/private/</code> 都在，標籤是 <code>cert_t</code>。在 <code>/root</code> 產生金鑰與憑證再用 <code>mv</code> 搬進去，標籤還是 <code>admin_home_t</code>，nginx 啟動失敗，<code>error.log</code> 寫 <code>cannot load certificate ... Permission denied</code>；<code>restorecon -v</code> 把兩個檔改成 <code>cert_t</code> 後就正常。nginx 裝完不會自動啟動、站台放 <code>conf.d</code>（見 <a href="N8.html#rhel">N8</a>）；443 埠用 <code>firewall-cmd --permanent --add-service=https</code> 再 <code>--reload</code> 放行。</li>
+          </ul>
+        </div>
+
+        <h2 id="quiz">9. 自我檢查</h2>
+        <div class="quiz">
+          <details><summary>如何用一行指令產生 2048 位元的私鑰與 365 天的自簽憑證，CN 是 shop.example.com，而且不用回答問題？</summary><p><code>openssl req -x509 -newkey rsa:2048 -nodes -keyout 金鑰 -out 憑證 -days 365 -subj '/CN=shop.example.com'</code>。<code>-subj</code> 讓它不用問答，<code>-nodes</code> 讓金鑰不加密碼（nginx 啟動時才不會停下來要密碼）。</p></details>
+          <details><summary>怎麼確認一張憑證和一把私鑰是成對的？</summary><p>各取出公鑰、算雜湊再比：<code>openssl x509 -in 憑證 -noout -pubkey | sha256sum</code> 與 <code>openssl pkey -in 金鑰 -pubout | sha256sum</code>，一樣就成對。不成對時 <code>nginx -t</code> 也會報 <code>key values mismatch</code>。</p></details>
+          <details><summary>題目要「到期日寫成 YYYY-MM-DD（UTC）」，怎麼從憑證取得？</summary><p><code>date -u -d "$(openssl x509 -in 憑證 -noout -enddate | cut -d= -f2)" +%F</code>。<code>-enddate</code> 印的是 <code>notAfter=…</code>，用 <code>cut</code> 取等號後面，再交給 <code>date -u</code> 轉格式。</p></details>
+        </div>
+
+        <h2 id="practice">10. 去練習</h2>
+        <p>下面的題目會開一台已經裝好 nginx 的 Ubuntu。你要產生金鑰與自簽憑證、用同一把金鑰做 CSR、設定 nginx 在 443 埠提供 HTTPS，並查出一張舊憑證的到期日；驗證時會重開機後再確認 443 還在。</p>
+        <div class="related" id="related"></div>
+        <div class="note__next" id="note-next"></div>
+      </article>
+    </div>
+  </main>
+
+  <footer class="footer">
+    <div class="footer__inner">
+      本筆記依 OpenSSL 3.0.13 與 nginx 1.24.0（Ubuntu 24.04）的 man page 與實機操作撰寫，2026-12-10 在 Ubuntu 24.04 測試機執行過全部標示的指令（含自建 CA 簽 CSR 與故意弄壞設定），並重開機檢查 nginx 與 443 埠仍然正常。本站為個人練習用途，與 Linux Foundation、Canonical、Red Hat 無關。
+    </div>
+  </footer>
+</body>
+</html>

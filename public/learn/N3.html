@@ -1,0 +1,367 @@
+<!doctype html>
+<!-- 學習筆記 N3：網路監控與排錯。指令區塊標 data-run 的會由 scripts/run-note.js 抽出來在 Ubuntu 24.04 測試機上實際執行。 -->
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>N3 網路監控與排錯｜基礎學習｜opskata 維運修煉場</title>
+  <link rel="icon" href="../assets/img/terminal-window.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../assets/css/style.css">
+  <script src="../assets/js/theme.js"></script>
+  <script src="../assets/js/lfcs.js" defer></script>
+  <script src="../assets/js/progress.js" defer></script>
+  <script src="../assets/js/note.js" defer></script>
+</head>
+<body>
+  <header class="nav">
+    <div class="nav__inner">
+      <a class="nav__brand" href="../"><span class="nav__dot" aria-hidden="true"></span>opskata 維運修煉場</a>
+      <span class="pill">預覽版</span>
+      <nav class="nav__menu" aria-label="主選單">
+        <a class="nav__link" href="./" aria-current="page">基礎學習</a>
+        <a class="nav__link" href="../practice.html">題目練習</a>
+        <a class="nav__link" href="../exam.html">模擬考</a>
+      </nav>
+      <span class="nav__spacer"></span>
+    </div>
+  </header>
+
+  <main class="page">
+    <div class="note-layout">
+      <nav class="note-toc" id="note-toc" aria-label="本頁目錄"></nav>
+      <article class="note" data-comp="N3">
+        <p class="note__crumb"><a href="./">基礎學習</a> › 網路</p>
+        <h1 class="note__title">網站連不到時，一關一關查：名稱、埠、防火牆</h1>
+        <p class="note__en">N3 · Monitor and troubleshoot networking</p>
+        <div class="note__meta"><span class="pill">網路・權重 25%</span><span class="pill">Ubuntu 24.04 實測</span><span class="pill">約 30 分鐘</span></div>
+
+        <h2 id="exam">1. 這項能力考什麼</h2>
+        <p>「網站連不到」是伺服器管理最常見的求救。原因可能在好幾個地方：名稱對錯了位址、服務沒有在該聽的埠上等著、防火牆把封包丟掉。這項能力考的是：有人跟你說連不到，你能不能用一套固定的順序把原因一個一個找出來，並且修好。</p>
+        <p>典型題目長這樣：「node01 上的內部網站應該能用 <code>http://intranet.lab.internal:8100/</code> 打開，但現在連不到，請找出所有問題並修好。」題目常常同時埋兩三個錯，修好一個，下一個才會冒出來。常見的三個錯：</p>
+        <ul>
+          <li>名稱解析錯：<code>/etc/hosts</code> 把網站名稱對到一個不存在的位址。</li>
+          <li>服務的埠設錯：服務在別的埠上聽，不是網址要求的那個埠。</li>
+          <li>防火牆擋住：有一條規則把往那個埠的封包丟掉。</li>
+        </ul>
+        <p>看到下列字眼就是這一項：</p>
+        <ul>
+          <li><code>cannot be reached</code>、<code>troubleshoot</code>、<code>unreachable</code>、<code>connection refused</code>、<code>timed out</code></li>
+          <li><code>listen on port</code>、<code>name resolution</code>、<code>firewall rule</code></li>
+          <li><code>ss</code>、<code>ip</code>、<code>curl</code>、<code>tcpdump</code>、<code>journalctl</code></li>
+        </ul>
+        <p>這些字眼的白話意思如下：</p>
+        <ul>
+          <li><code>listen</code>（監聽）：程式向作業系統登記「某個埠有人在等客人」。埠（port）是一台機器上的出入口編號，像大樓的門牌號碼；網站通常在 80 或 443，題目會自己指定。</li>
+          <li><code>firewall</code>（防火牆）：放在網路入口的過濾器，依規則決定封包（網路上傳送資料的小包裹）放行還是丟掉。</li>
+          <li><code>name resolution</code>（名稱解析）：把 <code>intranet.lab.internal</code> 這種名字換成 IP 位址。這部分在 <a href="N1.html">N1</a> 有講，這裡只用到「查得到、查對了」。</li>
+        </ul>
+        <p>本站的驗收看三件事：網站名稱是否解析成 <code>127.0.0.1</code>；服務是否在指定的埠監聽（設定檔裡也要是這個埠，重啟後才不會跑掉）；擋那個埠的防火牆規則是否已移除，<code>curl</code> 拿得到網頁。</p>
+
+        <h2 id="concept">2. 觀念</h2>
+        <h3>請求要過五關</h3>
+        <p>你在瀏覽器或 <code>curl</code> 輸入一個網址，請求要依序過五關才會拿到網頁，任何一關壞了就連不到。重點是每一關壞掉時，你看到的症狀不一樣，所以看症狀就能猜出該查哪一關。</p>
+        <figure class="fig">
+          <div class="fig__wrap">
+<svg viewBox="0 0 736 236" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="n3-path-title n3-path-desc">
+<title id="n3-path-title">一個網頁請求要過五關</title>
+<desc id="n3-path-desc">請求依序要經過名稱解析、找到對方的路徑、防火牆、埠有程式在聽、服務回應五關；每一關壞掉的症狀不同，各有對應的檢查指令。</desc>
+<defs><marker id="n3-path-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head" points="0 0, 8 3, 0 6"/></marker></defs>
+<line class="dg-line" x1="128" y1="68" x2="152" y2="68" marker-end="url(#n3-path-arrow)"/>
+<line class="dg-line" x1="280" y1="68" x2="304" y2="68" marker-end="url(#n3-path-arrow)"/>
+<line class="dg-line" x1="432" y1="68" x2="456" y2="68" marker-end="url(#n3-path-arrow)"/>
+<line class="dg-line" x1="584" y1="68" x2="608" y2="68" marker-end="url(#n3-path-arrow)"/>
+<rect class="dg-mask" x="0" y="24" width="128" height="88" rx="6"/><rect class="dg-focal" x="0" y="24" width="128" height="88" rx="6"/>
+<text class="dg-name" x="64" y="51" text-anchor="middle">1 名稱解析</text><text class="dg-sub" x="64" y="66" text-anchor="middle">getent hosts</text><text class="dg-sub" x="64" y="81" text-anchor="middle">resolvectl query</text>
+<rect class="dg-mask" x="152" y="24" width="128" height="88" rx="6"/><rect class="dg-box" x="152" y="24" width="128" height="88" rx="6"/>
+<text class="dg-name" x="216" y="51" text-anchor="middle">2 路徑通嗎</text><text class="dg-sub" x="216" y="66" text-anchor="middle">ip route get</text><text class="dg-sub" x="216" y="81" text-anchor="middle">ping、tracepath</text>
+<rect class="dg-mask" x="304" y="24" width="128" height="88" rx="6"/><rect class="dg-box" x="304" y="24" width="128" height="88" rx="6"/>
+<text class="dg-name" x="368" y="51" text-anchor="middle">3 防火牆放行</text><text class="dg-sub" x="368" y="66" text-anchor="middle">iptables -S INPUT</text><text class="dg-sub" x="368" y="81" text-anchor="middle">nft list ruleset</text>
+<rect class="dg-mask" x="456" y="24" width="128" height="88" rx="6"/><rect class="dg-focal" x="456" y="24" width="128" height="88" rx="6"/>
+<text class="dg-name" x="520" y="51" text-anchor="middle">4 埠有人在聽</text><text class="dg-sub" x="520" y="66" text-anchor="middle">ss -ltnp</text><text class="dg-sub" x="520" y="81" text-anchor="middle">nc -zv -w 2</text>
+<rect class="dg-mask" x="608" y="24" width="128" height="88" rx="6"/><rect class="dg-box" x="608" y="24" width="128" height="88" rx="6"/>
+<text class="dg-name" x="672" y="51" text-anchor="middle">5 服務回應</text><text class="dg-sub" x="672" y="66" text-anchor="middle">curl -v</text><text class="dg-sub" x="672" y="81" text-anchor="middle">journalctl -u</text>
+<text class="dg-note" x="64" y="140" text-anchor="middle">找不到名稱</text>
+<text class="dg-note" x="64" y="158" text-anchor="middle">或對到錯的位址</text>
+<text class="dg-note" x="216" y="140" text-anchor="middle">ping 沒回應</text>
+<text class="dg-note" x="216" y="158" text-anchor="middle">或繞到別處</text>
+<text class="dg-note" x="368" y="140" text-anchor="middle">curl 一直卡住</text>
+<text class="dg-note" x="368" y="158" text-anchor="middle">最後逾時</text>
+<text class="dg-note" x="520" y="140" text-anchor="middle">curl 立刻失敗</text>
+<text class="dg-note" x="520" y="158" text-anchor="middle">Couldn't connect</text>
+<text class="dg-note" x="672" y="140" text-anchor="middle">連上了</text>
+<text class="dg-note" x="672" y="158" text-anchor="middle">但內容不對</text>
+<text class="dg-note" x="0" y="208" text-anchor="start">上排是五關，下排是壞在那一關時看到的症狀。綠色兩關是題目最常埋的雷。</text>
+</svg>
+          </div>
+          <figcaption>圖 1　請求從左到右要過五關，每一關壞掉的症狀不一樣。看症狀就能猜到是哪一關，再用該關的指令確認。綠色兩關（名稱、埠）是題目最常埋的雷。</figcaption>
+        </figure>
+        <p>先分清楚兩種失敗，後面就好查了：</p>
+        <ul>
+          <li><strong>立刻失敗</strong>：<code>curl</code> 馬上回 <code>Failed to connect … Couldn't connect to server</code>。意思是對方機器有回話，但那個埠沒人在聽（或被明確拒絕）。去查第 4 關。</li>
+          <li><strong>一直卡住，最後逾時</strong>：<code>curl</code> 等了很久才回 <code>Connection timed out</code>。意思是封包送出去之後沒有任何回音，最常見的原因是防火牆把它丟掉了，或是位址根本不存在。去查第 1、2、3 關。</li>
+        </ul>
+        <p>這兩種症狀都是實測得到的：實測 <code>iptables</code> 規則用 <code>DROP</code>（丟掉，不回應）時，<code>curl</code> 報 <code>(28) Connection timed out</code>；用 <code>REJECT</code>（丟掉並通知對方）或根本沒人在聽時，<code>curl</code> 都是立刻報 <code>(7) Failed to connect … Couldn't connect to server</code>。</p>
+        <h3>幾個要分清楚的指令</h3>
+        <ul>
+          <li><code>ss</code>（socket statistics，連線統計）：看這台機器上有哪些埠在聽、有哪些連線。它取代了舊的 <code>netstat</code>（實測 24.04 預設沒有 <code>netstat</code> 與 <code>ifconfig</code>，要用 <code>ss</code>、<code>ip</code>）。</li>
+          <li><code>ip</code>：看網卡、位址、路由。路由就是「封包要往哪裡送」的規則。</li>
+          <li><code>ping</code>：送一個小封包問「你在嗎」。對方可以設定不回應 ping，所以 ping 不通不一定代表連不到網站。</li>
+          <li><code>curl</code>：用指令列當瀏覽器，直接抓網頁。<code>-v</code> 會印出連線過程。</li>
+          <li><code>tcpdump</code>：把經過網卡的封包印出來，前面都查不出原因時才用，用來確認封包到底有沒有來、有沒有被回應。</li>
+        </ul>
+        <p>實測 Ubuntu 24.04 雲端映像檔預設就有 <code>ss</code>、<code>ip</code>、<code>ping</code>、<code>curl</code>、<code>dig</code>、<code>nslookup</code>、<code>tracepath</code>、<code>tcpdump</code>、<code>nc</code>（netcat，連到某個埠測試用）、<code>mtr</code>、<code>lsof</code>、<code>nft</code>、<code>iptables</code>、<code>ethtool</code>；沒有 <code>traceroute</code>、<code>nmap</code>、<code>netstat</code>、<code>ifconfig</code>。</p>
+        <h3>防火牆在哪裡看</h3>
+        <p>Linux 核心裡真正過濾封包的是 netfilter，Ubuntu 24.04 上有三種介面可以操作它：<code>iptables</code>（舊指令）、<code>nft</code>（新指令）、<code>ufw</code>（簡化包裝）。實測 24.04 的 <code>iptables</code> 其實是 <code>iptables v1.8.10 (nf_tables)</code>：用它加的規則，用 <code>nft list ruleset</code> 也看得到。實測全新的機器 <code>ufw status</code> 是 <code>inactive</code>、<code>nft list ruleset</code> 是空的，也就是預設沒有任何限制。所以題目要是出現擋住的規則，一定是題目人為加的。</p>
+
+        <h2 id="commands">3. 常用指令與設定檔</h2>
+        <p>下表的位址、埠、名稱都是範例。</p>
+        <div class="table-wrap"><table>
+          <thead><tr><th>要查什麼</th><th>指令</th></tr></thead>
+          <tbody>
+            <tr><td>網卡與位址（簡表）、路由</td><td><code>ip -br addr</code>、<code>ip route</code>；某個位址會走哪條路：<code>ip route get 192.0.2.10</code></td></tr>
+            <tr><td>網卡收發統計</td><td><code>ip -s link show eth0</code>（<code>RX</code> 收、<code>TX</code> 送，<code>errors</code>、<code>dropped</code> 不是 0 就要留意）。<code>eth0</code> 是這台測試機的網卡名稱，你的機器可能不同（例如 <code>ens3</code>、<code>enp0s3</code>），先用 <code>ip -br addr</code> 找</td></tr>
+            <tr><td>名稱解析結果（含 /etc/hosts）</td><td><code>getent hosts 名稱</code>；查不到時沒有輸出，結束碼是 2</td></tr>
+            <tr><td>名稱解析（問 DNS）</td><td><code>resolvectl query 名稱</code>、<code>dig 名稱</code></td></tr>
+            <tr><td>誰在聽哪個埠</td><td><code>ss -ltnp</code>（<code>l</code> 只列在聽的、<code>t</code> 只看 TCP、<code>n</code> 不把數字換成名字、<code>p</code> 顯示是哪個程式，要 root 才看得到程式名）</td></tr>
+            <tr><td>只看某個埠</td><td><code>ss -ltn 'sport = :8100'</code></td></tr>
+            <tr><td>目前的連線、總數</td><td><code>ss -tn state established</code>、<code>ss -s</code></td></tr>
+            <tr><td>測某個埠通不通</td><td><code>nc -zv -w 2 127.0.0.1 8100</code>（<code>-z</code> 只探測不送資料、<code>-v</code> 顯示結果、<code>-w 2</code> 最多等 2 秒；沒加 <code>-w</code> 遇到防火牆丟封包會卡兩分鐘以上）</td></tr>
+            <tr><td>模擬瀏覽器抓網頁</td><td><code>curl -sS -m 5 網址</code>（<code>-s</code> 不顯示進度，<code>-S</code> 出錯時仍顯示錯誤，<code>-m 5</code> 最多等 5 秒）；看過程加 <code>-v</code></td></tr>
+            <tr><td>路徑上哪裡斷</td><td><code>ping -c 1 -W 2 位址</code>、<code>tracepath 位址</code>、<code>mtr -r 位址</code></td></tr>
+            <tr><td>防火牆規則</td><td><code>iptables -L INPUT -n --line-numbers</code>、<code>iptables -S INPUT</code>、<code>nft list ruleset</code>、<code>ufw status</code></td></tr>
+            <tr><td>刪掉規則</td><td><code>iptables -D INPUT 編號</code>，或把 <code>-S</code> 看到的那一行的 <code>-A</code> 換成 <code>-D</code> 整行重打</td></tr>
+            <tr><td>服務狀態與日誌</td><td><code>systemctl status 服務</code>、<code>systemctl cat 服務</code>、<code>journalctl -u 服務 -n 20 --no-pager</code></td></tr>
+            <tr><td>抓封包</td><td><code>tcpdump -i lo -nn -c 5 'tcp port 8100'</code>（<code>-i</code> 指定網卡，<code>-nn</code> 不換成名稱，<code>-c 5</code> 抓 5 個就停）</td></tr>
+          </tbody>
+        </table></div>
+        <p>相關的設定檔：<code>/etc/hosts</code>（名稱對照）、服務的 unit 檔（<code>systemctl cat</code> 看得到路徑）以及它用 <code>EnvironmentFile=</code> 讀進來的環境檔（這題的埠號就寫在裡面）。</p>
+
+        <h2 id="steps">4. 實作步驟</h2>
+        <p>下面用本站題目的情境，在一台機器上做一遍。網站是 <code>intranet-web</code> 服務，網址要用 <code>http://intranet.lab.internal:8100/</code> 打開。全部以 root 執行，先打 <code>sudo -i</code> 切換成 root。檢查順序如下，每修好一關就從第 1 關再測一次：</p>
+        <figure class="fig">
+          <div class="fig__wrap">
+<svg viewBox="0 0 736 520" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="n3-flow-title n3-flow-desc">
+<title id="n3-flow-title">網站連不到時的檢查順序</title>
+<desc id="n3-flow-desc">先查名稱有沒有解析到正確位址，不對就修 hosts 或 DNS；再查埠有沒有程式在聽，沒有就修服務設定並重啟；再查防火牆有沒有擋，有就刪掉規則；最後用 curl 確認，每修好一關都回到第一關再測。</desc>
+<defs><marker id="n3-flow-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head" points="0 0, 8 3, 0 6"/></marker></defs>
+<line class="dg-line" x1="144" y1="48" x2="144" y2="80" marker-end="url(#n3-flow-arrow)"/>
+<line class="dg-line" x1="144" y1="168" x2="144" y2="200" marker-end="url(#n3-flow-arrow)"/>
+<line class="dg-line" x1="144" y1="288" x2="144" y2="320" marker-end="url(#n3-flow-arrow)"/>
+<line class="dg-line" x1="144" y1="408" x2="144" y2="448" marker-end="url(#n3-flow-arrow)"/>
+<line class="dg-line dg-line--accent" x1="288" y1="124" x2="448" y2="124" marker-end="url(#n3-flow-arrow)"/>
+<line class="dg-line dg-line--accent" x1="288" y1="244" x2="448" y2="244" marker-end="url(#n3-flow-arrow)"/>
+<line class="dg-line dg-line--accent" x1="288" y1="364" x2="448" y2="364" marker-end="url(#n3-flow-arrow)"/>
+<rect class="dg-mask" x="0" y="0" width="288" height="48" rx="6"/><rect class="dg-box" x="0" y="0" width="288" height="48" rx="6"/>
+<text class="dg-name" x="144" y="18" text-anchor="middle">連不到網站</text><text class="dg-sub" x="144" y="36" text-anchor="middle">先別亂改，一關一關查</text>
+<polygon class="dg-mask" points="0,124 144,80 288,124 144,168"/><polygon class="dg-box" points="0,124 144,80 288,124 144,168"/>
+<text class="dg-name" x="144" y="122" text-anchor="middle">名稱解析到對的位址？</text><text class="dg-sub" x="144" y="139" text-anchor="middle">getent hosts 名稱</text>
+<polygon class="dg-mask" points="0,244 144,200 288,244 144,288"/><polygon class="dg-box" points="0,244 144,200 288,244 144,288"/>
+<text class="dg-name" x="144" y="242" text-anchor="middle">埠有程式在聽？</text><text class="dg-sub" x="144" y="259" text-anchor="middle">ss -ltnp</text>
+<polygon class="dg-mask" points="0,364 144,320 288,364 144,408"/><polygon class="dg-box" points="0,364 144,320 288,364 144,408"/>
+<text class="dg-name" x="144" y="362" text-anchor="middle">防火牆有擋這個埠？</text><text class="dg-sub" x="144" y="379" text-anchor="middle">iptables -S INPUT</text>
+<rect class="dg-mask" x="0" y="448" width="288" height="56" rx="6"/><rect class="dg-focal" x="0" y="448" width="288" height="56" rx="6"/>
+<text class="dg-name" x="144" y="470" text-anchor="middle">curl 拿到網頁</text><text class="dg-sub" x="144" y="488" text-anchor="middle">修好一關，就從第 1 關再測</text>
+<rect class="dg-mask" x="448" y="96" width="288" height="56" rx="6"/><rect class="dg-box" x="448" y="96" width="288" height="56" rx="6"/>
+<text class="dg-name" x="592" y="118" text-anchor="middle">修 /etc/hosts 或 DNS</text><text class="dg-sub" x="592" y="136" text-anchor="middle">sed、netplan 的 nameservers</text>
+<rect class="dg-mask" x="448" y="216" width="288" height="56" rx="6"/><rect class="dg-box" x="448" y="216" width="288" height="56" rx="6"/>
+<text class="dg-name" x="592" y="238" text-anchor="middle">修服務設定再 restart</text><text class="dg-sub" x="592" y="256" text-anchor="middle">EnvironmentFile、unit 檔</text>
+<rect class="dg-mask" x="448" y="336" width="288" height="56" rx="6"/><rect class="dg-box" x="448" y="336" width="288" height="56" rx="6"/>
+<text class="dg-name" x="592" y="358" text-anchor="middle">刪掉擋住的規則</text><text class="dg-sub" x="592" y="376" text-anchor="middle">iptables -D INPUT …</text>
+<rect class="dg-mask" x="148" y="177" width="20.5" height="16" rx="2"/><text class="dg-label" x="152" y="190" text-anchor="start">是</text>
+<rect class="dg-mask" x="148" y="297" width="20.5" height="16" rx="2"/><text class="dg-label" x="152" y="310" text-anchor="start">是</text>
+<rect class="dg-mask" x="148" y="423" width="20.5" height="16" rx="2"/><text class="dg-label" x="152" y="436" text-anchor="start">否</text>
+<rect class="dg-mask" x="357.75" y="103" width="20.5" height="16" rx="2"/><text class="dg-label" x="368" y="116" text-anchor="middle">否</text>
+<rect class="dg-mask" x="357.75" y="223" width="20.5" height="16" rx="2"/><text class="dg-label" x="368" y="236" text-anchor="middle">否</text>
+<rect class="dg-mask" x="357.75" y="343" width="20.5" height="16" rx="2"/><text class="dg-label" x="368" y="356" text-anchor="middle">是</text>
+</svg>
+          </div>
+          <figcaption>圖 2　連不到時的檢查順序：名稱、埠、防火牆，一關一關往下查。每修好一關，就從頭再測一次，因為題目常常同時埋好幾個錯。</figcaption>
+        </figure>
+        <h3>4-1 先看全貌</h3>
+        <p>碰到連不到，先不要改任何東西，先看這台機器現在長怎樣。五行依序是：網卡與位址、路由、連線總數、有哪些埠在聽、主網卡收發統計。這一段只是查看。本篇的測試機網卡叫 <code>eth0</code>，你的機器網卡名稱可能不同，先用第一行 <code>ip -br addr</code> 找出來，再把後面的 <code>eth0</code> 換成你的。</p>
+<pre data-run><code>ip -br addr
+ip route
+ss -s
+ss -ltnp
+ip -s link show eth0</code></pre>
+        <p>成功的樣子：<code>eth0</code> 有位址，有一條 <code>default via …</code> 的預設路由，<code>ss -ltnp</code> 列出 <code>sshd</code>（22 埠）和 <code>systemd-resolve</code>（53 埠）。此時還沒有網站在聽。</p>
+        <h3>4-2 準備一個壞掉的網站</h3>
+        <p>為了練習，先把題目那樣壞掉的環境做出來（實考時它已經壞好了，不用做這一步）。這段會建立網站的內容、一個 systemd 服務（埠號寫在環境檔裡，故意寫成 9300）、一行錯誤的 hosts、一條丟掉 8100 埠封包的防火牆規則。</p>
+<pre data-run><code>mkdir -p /srv/intranet
+echo 'intranet OK' &gt; /srv/intranet/index.html
+printf 'PORT=9300\n' &gt; /etc/default/intranet-web
+cat &gt; /etc/systemd/system/intranet-web.service &lt;&lt;'EOF'
+[Unit]
+Description=intranet internal website
+After=network.target
+
+[Service]
+EnvironmentFile=/etc/default/intranet-web
+ExecStart=/usr/bin/python3 -m http.server ${PORT} --bind 0.0.0.0 --directory /srv/intranet
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+EOF
+echo '192.0.2.10 intranet.lab.internal' &gt;&gt; /etc/hosts
+systemctl daemon-reload
+systemctl enable --now intranet-web
+iptables -I INPUT -p tcp --dport 8100 -j DROP</code></pre>
+        <p>讀這份設定：<code>EnvironmentFile=</code> 是說「啟動前先讀這個檔，裡面的 <code>PORT=…</code> 變成變數」，<code>${PORT}</code> 就會被換成檔案裡的數字。<code>python3 -m http.server</code> 是 Python 內建的簡易網站，這裡只當作一個「會在某個埠聽」的服務。<code>192.0.2.10</code> 是文件專用的範例位址，網路上不存在這台機器。</p>
+        <h3>4-3 重現症狀</h3>
+        <p>照題目的網址連一次。<code>-m 5</code> 讓它最多等 5 秒：</p>
+<pre data-run><code>curl -sS -m 5 http://intranet.lab.internal:8100/ || true</code></pre>
+        <p>應該等滿 5 秒後印出 <code>curl: (28) Connection timed out after 5002 milliseconds</code>（毫秒數會略有不同）。卡住逾時，代表要從第 1 關開始查，而不是第 4 關。</p>
+        <h3>4-4 第 1 關：名稱解析</h3>
+        <p>四行依序是：查名稱解析到哪個位址、<code>ping</code> 那個位址、問核心這個位址會從哪裡送出去、用 <code>dig</code> 也問一次。<code>192.0.2.10</code> 不是這台機器的位址，題目要的是本機（<code>127.0.0.1</code>），所以名稱就是錯的。<code>|| true</code> 是讓 <code>ping</code> 失敗時腳本不會停下來。</p>
+<pre data-run><code>getent hosts intranet.lab.internal
+ping -c 1 -W 2 intranet.lab.internal || true
+ip route get 192.0.2.10
+dig +short intranet.lab.internal</code></pre>
+        <p>成功找到問題的樣子：<code>getent</code> 印出 <code>192.0.2.10</code>；<code>ping</code> 顯示 <code>100% packet loss</code>；<code>ip route get</code> 說這個位址要走預設閘道（<code>via 10.…</code>）送出去，而不是本機。</p>
+        <div class="box box--tip"><span class="box__label">dig 看不看得到 /etc/hosts？</span><p>實測 Ubuntu 24.04 上，<code>dig</code>、<code>nslookup</code>、<code>host</code> 預設問的是本機的 <code>127.0.0.53</code>（systemd-resolved），而 resolved 會順便讀 <code>/etc/hosts</code>，所以這四行裡 <code>dig</code> 也印出了 <code>192.0.2.10</code>。但如果指定外部伺服器，例如 <code>dig @1.1.1.1 名稱</code>，就看不到 hosts 的內容。要確認「程式實際會查到什麼」，最可靠的還是 <code>getent hosts</code>。</p></div>
+        <p>修法：把那一行刪掉，改成對到本機。第一行用 <code>sed</code> 刪掉含這個名稱的行，第二行加上正確的，第三行確認：</p>
+<pre data-run><code>sed -i '/intranet\.lab\.internal$/d' /etc/hosts
+echo '127.0.0.1 intranet.lab.internal' &gt;&gt; /etc/hosts
+getent hosts intranet.lab.internal</code></pre>
+        <p>應該看到 <code>127.0.0.1       intranet.lab.internal</code>。</p>
+        <h3>4-5 位址對了，再連一次，先查埠（第 4 關）</h3>
+        <p>名稱修好了，但網站還沒好。再連一次：</p>
+<pre data-run><code>curl -sS -m 5 http://intranet.lab.internal:8100/ || true</code></pre>
+        <p>還是 <code>Connection timed out</code>。這時要小心：因為防火牆（第 3 關）和埠（第 4 關）同時有問題，而防火牆那一關在前面，所以先看到的是逾時。不管看到什麼，都不要猜，用指令一關一關確認。<strong>為什麼逾時了還先查埠，不先查防火牆？</strong>因為逾時時防火牆擋在前面，<code>curl</code> 看不出後面的埠對不對；而用 <code>ss</code> 在本機看埠，不經過防火牆，一定看得到，也不會改到任何東西。所以先把埠查清楚、修好，防火牆留到下一步（4-6），最後用 <code>curl</code> 一次驗證整條路。先看埠（第 4 關）：</p>
+<pre data-run><code>ss -ltnp | grep python
+ss -ltn 'sport = :8100' || true
+systemctl cat intranet-web | grep -E 'EnvironmentFile|ExecStart'
+cat /etc/default/intranet-web
+nc -zv -w 2 127.0.0.1 9300</code></pre>
+        <p>成功找到問題的樣子：第一行顯示 python3 在 <code>0.0.0.0:9300</code> 聽，不是 8100；第二行只有標題列，沒有任何一行在 8100 聽；<code>systemctl cat</code> 說埠來自環境檔；環境檔裡是 <code>PORT=9300</code>；最後 <code>nc</code> 對 9300 說 <code>succeeded</code>，證明服務是活的，只是埠錯了。</p>
+        <p>修法：改環境檔，再重啟服務（<code>restart</code>，因為服務啟動時才讀環境檔）。</p>
+<pre data-run><code>sed -i 's/^PORT=.*/PORT=8100/' /etc/default/intranet-web
+systemctl restart intranet-web
+sleep 1
+ss -ltnp | grep python</code></pre>
+        <p>現在應該看到 python3 在 <code>0.0.0.0:8100</code> 聽。</p>
+        <h3>4-6 第 3 關：防火牆</h3>
+        <p>名稱對了、埠也對了，如果還是連不上而且是「卡住」，就是防火牆。先連一次確認症狀，再看規則：<code>iptables -L</code> 是表格式、<code>-S</code> 是可以直接複製的指令式，<code>nft list ruleset</code> 是同一批規則的另一種顯示。</p>
+<pre data-run><code>curl -sS -m 5 http://intranet.lab.internal:8100/ || true
+nc -zv -w 2 127.0.0.1 8100 || true
+iptables -L INPUT -n --line-numbers
+iptables -S INPUT
+nft list ruleset</code></pre>
+        <p>成功找到問題的樣子：<code>curl</code> 逾時、<code>nc</code> 也逾時；<code>iptables -L</code> 第 1 條是 <code>DROP … tcp dpt:8100</code>；<code>nft list ruleset</code> 裡同一條規則後面有 <code>counter packets …</code>，數字會隨著你每次連線增加，證明封包真的被這條規則吃掉了。</p>
+        <p>想親眼看封包被丟，可以用 <code>tcpdump</code>。第一行在背景開始抓（<code>&amp;</code> 表示放到背景去做），<code>sleep 1</code> 等它就緒，再連一次，最後 <code>wait</code> 等抓完並印出結果：</p>
+<pre data-run><code>timeout 8 tcpdump -i lo -nn -c 3 'tcp port 8100' &gt; /tmp/dump.txt 2&gt;&amp;1 &amp;
+sleep 1
+curl -sS -m 4 http://127.0.0.1:8100/ || true
+wait || true
+cat /tmp/dump.txt</code></pre>
+        <p>會看到三行 <code>Flags [S]</code>，相鄰兩行約隔 1 秒（實測這台 24.04、核心 6.8，前五次重送都隔 1 秒，因為核心參數 <code>tcp_syn_linear_timeouts</code> 預設是 4；再往後才一次比一次久，實測依序隔約 2、4、8 秒）：這是用戶端一直重送「想連線」的第一個封包（SYN），卻從來沒有收到「好，連吧」的回覆（SYN-ACK）。「只有 S，沒有回應」是防火牆丟封包的典型長相。</p>
+        <p>修法：刪掉那一條。<code>-D</code> 是刪除，後面要寫得跟加的時候一樣，也可以改用編號（<code>iptables -D INPUT 1</code>）。如果規則是用 <code>nft</code> 加的，改用控制代碼（handle，nft 替每條規則自動編的號）刪：<code>nft -a list ruleset</code> 找到規則後面的 <code># handle N</code>，再 <code>nft delete rule ip filter INPUT handle N</code>（<code>ip filter INPUT</code> 是那條規則所在的家族、表、鏈名稱，照 <code>nft -a list ruleset</code> 印出來的寫；實測用 <code>iptables</code> 加的這條規則，也能這樣用 handle 刪掉）。如果題目用的是 <code>ufw</code>，用 <code>ufw status numbered</code> 看編號，<code>ufw delete 編號</code> 刪（會問一次 y/n）。實測 ufw 每條規則會列成 IPv4、IPv6（標 <code>(v6)</code>）兩行，照編號刪只刪掉那一行，另一行要再刪一次；刪完編號會往前遞補，每刪一條都重新 <code>ufw status numbered</code> 看一次。刪完再連一次：</p>
+<pre data-run><code>iptables -D INPUT -p tcp --dport 8100 -j DROP
+iptables -S INPUT
+curl -sS -m 5 http://intranet.lab.internal:8100/</code></pre>
+        <p>應該印出 <code>intranet OK</code>，而且 <code>iptables -S INPUT</code> 只剩 <code>-P INPUT ACCEPT</code>。三個錯都修好了。</p>
+        <h3>4-7 順便看服務日誌，並了解另外兩種常見錯誤</h3>
+        <p>服務自己的日誌用 <code>journalctl</code> 看。下面兩行：看服務最近的日誌，以及確認它現在是不是在跑、開機會不會自動啟動。</p>
+<pre data-run><code>journalctl -u intranet-web -n 5 --no-pager
+systemctl is-active intranet-web
+systemctl is-enabled intranet-web</code></pre>
+        <p>另外兩種題目也可能埋的錯，這裡親手弄一次看症狀。第一種是「服務只聽本機」：把 <code>--bind 0.0.0.0</code> 改成 <code>127.0.0.1</code>，<code>ss</code> 會顯示 <code>127.0.0.1:8100</code>，從本機連得到，從本機的對外位址連就被拒絕。第二種是「埠被別的程式佔走」：再開一個程式去聽 8100，會出現 <code>Address already in use</code>。做完要改回來。腳本裡那行 <code>ip -4 -br addr show eth0</code> 是取本機對外位址，<code>eth0</code> 同樣要換成你機器上的網卡名稱（先用 <code>ip -br addr</code> 找）。</p>
+<pre data-run><code>sed -i 's/--bind 0.0.0.0/--bind 127.0.0.1/' /etc/systemd/system/intranet-web.service
+systemctl daemon-reload
+systemctl restart intranet-web
+sleep 1
+ss -ltn 'sport = :8100'
+IP=$(ip -4 -br addr show eth0 | awk '{print $3}' | cut -d/ -f1)
+curl -sS -m 3 http://127.0.0.1:8100/
+curl -sS -m 3 "http://$IP:8100/" || true
+python3 -m http.server 8100 --directory /srv/intranet 2&gt;&amp;1 | tail -1 || true
+sed -i 's/--bind 127.0.0.1/--bind 0.0.0.0/' /etc/systemd/system/intranet-web.service
+systemctl daemon-reload
+systemctl restart intranet-web
+sleep 1
+ss -ltn 'sport = :8100'</code></pre>
+        <p>成功的樣子：第一個 <code>ss</code> 顯示本機位址是 <code>127.0.0.1:8100</code>；連 <code>127.0.0.1</code> 印出 <code>intranet OK</code>；連對外位址印出 <code>curl: (7) Failed to connect to 10.… port 8100 … Couldn't connect to server</code>；Python 印出 <code>OSError: [Errno 98] Address already in use</code>；最後 <code>ss</code> 又回到 <code>0.0.0.0:8100</code>。</p>
+
+        <h2 id="persist">5. 讓設定撐過重開機</h2>
+        <p>排錯題的修法有的會留下來、有的不會，要分清楚：</p>
+        <ul>
+          <li><strong>服務的設定檔</strong>（環境檔、unit 檔）：是檔案，重開機後還在。這就是題目說「重啟服務後仍要維持」的意思：只用別的方式讓服務臨時聽 8100，下次重啟又會跑掉；要改環境檔。</li>
+          <li><strong>/etc/hosts</strong>：是檔案，但雲端映像檔的 cloud-init 可能每次開機重寫它，詳見 <a href="N1.html">N1</a>。本站練習機在 cloud-init 的設定裡把 <code>manage_etc_hosts</code> 設成 <code>false</code>，所以你改的會留著。本篇的測試機是 Multipass 開的，實測只在 <code>/etc/cloud/cloud.cfg.d/</code> 加一個寫 <code>manage_etc_hosts: false</code> 的檔案沒有用（Multipass 附帶的設定把它設成 true，合併後仍是 true）；把 <code>/etc/cloud/cloud.cfg</code> 裡 <code>update_etc_hosts</code> 那一行拿掉才有用，本篇測試機就是這樣準備的，重開機後 hosts 的修改還在。</li>
+          <li><strong>iptables／nft 指令加的規則</strong>：只存在核心裡，重開機就消失。實測 24.04 預設沒有安裝 <code>iptables-persistent</code>，<code>nftables.service</code> 也是 <code>disabled</code>，沒有人在開機時把規則存檔重載。所以「刪規則」在這類題目通常刪掉就好；反過來說，題目要你「新增一條擋掉某埠的規則，而且重開機後仍有效」時，就要另外存檔：把規則寫進 <code>/etc/nftables.conf</code> 並 <code>systemctl enable --now nftables</code>，做法見 <a href="N5.html">N5</a> 的 4-6 與第 5 段（下一段示範的是不會留下來的情況）。</li>
+        </ul>
+        <p>下面加一條暫時的規則，看它在重開機前存在。後面的自動測試重開機後，會確認這條規則已經消失，其他三項修正還在：</p>
+<pre data-run><code>iptables -A INPUT -p tcp --dport 9400 -j DROP
+iptables -S INPUT
+dpkg -l iptables-persistent 2&gt;&amp;1 | tail -1 || true
+systemctl is-enabled nftables || true</code></pre>
+        <p>成功的樣子：<code>-S INPUT</code> 列出 <code>--dport 9400</code> 那條；<code>dpkg</code> 說找不到這個套件（<code>un</code> 或 <code>no packages found</code>）；<code>nftables</code> 是 <code>disabled</code>。</p>
+
+        <h2 id="trouble">6. 常見錯誤</h2>
+        <p>下面的訊息都是在 Ubuntu 24.04 測試機上實際弄出來的。</p>
+        <div class="table-wrap"><table>
+          <thead><tr><th>現象</th><th>原因與處理</th></tr></thead>
+          <tbody>
+            <tr><td><code>curl: (28) Connection timed out after … milliseconds</code></td><td>封包沒有任何回音。依序查：名稱解析的位址對不對（<code>getent hosts</code>）、<code>ip route get</code> 走哪裡、防火牆有沒有 DROP（<code>iptables -S INPUT</code>）。</td></tr>
+            <tr><td><code>curl: (7) Failed to connect to … port … Couldn't connect to server</code></td><td>立刻被拒絕：那個埠沒有程式在聽，或規則用的是 REJECT。用 <code>ss -ltnp</code> 看實際在聽的埠；<code>nc -zv</code> 同樣情況會印 <code>Connection refused</code>。</td></tr>
+            <tr><td><code>curl: (28) Resolving timed out after … milliseconds</code>、<code>ping: … Temporary failure in name resolution</code></td><td>名稱查不到，連 DNS 都沒回應。實測在這台測試機上，一個不存在的 <code>.lab.internal</code> 名稱就是這樣：<code>curl</code> 等到逾時、<code>getent</code> 沒輸出且結束碼是 2。回頭查 <code>/etc/hosts</code> 有沒有這個名稱、DNS 設定有沒有問題。（查不到時的訊息，也可能因為上游 DNS 不同而是 <code>Could not resolve host</code>，這部分取決於環境。）</td></tr>
+            <tr><td>名稱解析有結果，但位址是錯的</td><td><code>/etc/hosts</code> 有舊的或寫錯的行。實測同一個名稱寫了兩行時，<code>getent hosts</code> 兩行都列出來，<code>getent ahosts</code> 的第一筆是檔案裡先出現的那個，程式通常會先用它。修的時候要刪掉錯的那一行，不是只在後面補一行。</td></tr>
+            <tr><td>服務明明在跑，從別台機器連不到，本機卻可以</td><td>服務只綁在 <code>127.0.0.1</code>。<code>ss -ltn</code> 的本機位址欄是 <code>127.0.0.1:埠</code>，要改成 <code>0.0.0.0</code>（所有位址）。實測本機連得到，連本機的對外位址被拒絕。</td></tr>
+            <tr><td><code>OSError: [Errno 98] Address already in use</code></td><td>那個埠已經被別的程式佔用。<code>ss -ltnp | grep :埠</code> 看是誰。</td></tr>
+            <tr><td>改了環境檔或 unit 檔，服務行為沒變</td><td>沒有 restart；改 unit 檔本身還要先 <code>systemctl daemon-reload</code>。</td></tr>
+            <tr><td><code>nc -zv</code> 卡住很久不回來</td><td>沒加 <code>-w</code>，遇到防火牆丟封包會等到系統預設的逾時。實測加 <code>-w 2</code> 就 2 秒內回報 <code>timed out</code>。</td></tr>
+            <tr><td>刪了防火牆規則，重開機後又出現</td><td>規則被存檔、開機時重新載入了（例如 <code>netfilter-persistent</code>、<code>nftables.service</code> 或 ufw）。要連存檔一起改。這項在本機沒有實測，因為預設沒有這些服務。</td></tr>
+          </tbody>
+        </table></div>
+
+        <h2 id="docs">7. 考場上查哪裡</h2>
+        <ul>
+          <li><code>man ss</code>：每個選項與狀態過濾（例如 <code>state established</code>）。</li>
+          <li><code>man ip-route</code>、<code>man ip-address</code>、<code>man ip-link</code>：<code>ip</code> 各子指令。</li>
+          <li><code>man iptables</code>、<code>man nft</code>：防火牆規則的寫法。</li>
+          <li><code>man curl</code>：<code>-m</code>、<code>-v</code>、<code>-I</code> 等選項（內容很長，用 <code>/關鍵字</code> 搜尋）。</li>
+          <li><code>man tcpdump</code>、<code>man journalctl</code>：抓封包與看日誌。</li>
+          <li><code>systemctl cat 服務</code>：直接顯示 unit 檔與它引用的 <code>EnvironmentFile</code> 路徑，排「服務設定」類的問題最快。</li>
+        </ul>
+        <h3>延伸閱讀（考試時不能用，平常學習用）</h3>
+        <ul>
+          <li><a href="https://documentation.ubuntu.com/server/explanation/networking/configuring-networks/" target="_blank" rel="noopener">Ubuntu Server 文件：設定網路</a></li>
+          <li><a href="https://documentation.ubuntu.com/server/how-to/security/firewalls/" target="_blank" rel="noopener">Ubuntu Server 文件：防火牆</a></li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man8/ss.8.html" target="_blank" rel="noopener">Ubuntu man page：ss</a></li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man8/ip-route.8.html" target="_blank" rel="noopener">Ubuntu man page：ip-route</a></li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man1/curl.1.html" target="_blank" rel="noopener">Ubuntu man page：curl</a></li>
+        </ul>
+
+        <h2 id="rhel">8. RHEL 系差異</h2>
+        <div class="box box--rhel"><span class="box__label">RHEL／Rocky／Alma 9 跟 Ubuntu 不一樣的地方</span>
+          <ul>
+            <li><code>ss</code>、<code>ip</code>、<code>curl</code>、<code>getent</code>、<code>journalctl</code>、<code>tcpdump</code> 的用法相同（<code>ss</code>、<code>ip</code> 的選項是通用的）。</li>
+            <li>防火牆管理工具不同：RHEL 系伺服器預設是 <code>firewalld</code>（用 <code>firewall-cmd --list-all</code> 看目前的區域與放行項目），Ubuntu 預設是不啟用的 <code>ufw</code> 加空的 netfilter。Fedora 45 實測：本站用的 Fedora 雲端映像沒有預裝 firewalld；<code>dnf install firewalld</code> 後它已經設成開機啟動，<code>firewall-cmd --list-all</code> 顯示網卡在 <code>public</code> 區域，預設放行 <code>ssh</code>、<code>mdns</code>、<code>dhcpv6-client</code>。RHEL 伺服器安裝是否預裝依官方文件。</li>
+            <li>RHEL 系預設啟用 SELinux，服務聽在非標準埠時會被 SELinux 擋下，要用 <code>semanage port</code> 登記，Ubuntu 沒有這一關。Fedora 45 實測（SELinux 為 Enforcing）：nginx 改聽 8081 埠，重啟失敗，<code>/var/log/nginx/error.log</code> 出現 <code>bind() to 0.0.0.0:8081 failed (13: Permission denied)</code>；執行 <code>semanage port -a -t http_port_t -p tcp 8081</code> 後就啟動成功。<code>semanage</code> 在 <code>policycoreutils-python-utils</code> 套件裡，雲端映像沒裝，要先 <code>dnf install</code>。用 <code>semanage port -l | grep http_port_t</code> 可以查哪些埠本來就允許。</li>
+            <li>RHEL 系預設不一定裝了 <code>tcpdump</code>、<code>nc</code>、<code>dig</code>，缺的用 <code>dnf install</code> 裝。Fedora 45 實測：雲端映像三個都沒裝，套件名稱分別是 <code>tcpdump</code>、<code>nmap-ncat</code>（提供 <code>nc</code>）、<code>bind-utils</code>（提供 <code>dig</code>），裝完即可使用。</li>
+          </ul>
+        </div>
+
+        <h2 id="quiz">9. 自我檢查</h2>
+        <div class="quiz">
+          <details><summary><code>curl</code> 立刻回 <code>Couldn't connect to server</code>，和等很久才回 <code>Connection timed out</code>，各代表什麼？</summary><p>立刻失敗：對方機器有回應，但那個埠沒人在聽（或規則是 REJECT），去 <code>ss -ltnp</code> 看埠。卡住逾時：封包沒有回音，多半是防火牆 DROP 或位址不存在，去查名稱解析、路由與防火牆規則。</p></details>
+          <details><summary>名稱解析和防火牆都修好了，網站還是連不到，下一步查什麼？怎麼修？</summary><p>查服務有沒有在要求的埠上聽：<code>ss -ltnp</code>。如果埠不對，看 <code>systemctl cat 服務</code> 找出埠是從哪個檔案讀的，改那個檔案，再 <code>systemctl restart 服務</code>。</p></details>
+          <details><summary>題目說「移除擋住 TCP 8100 的規則」，怎麼找到並刪掉它？</summary><p><code>iptables -L INPUT -n --line-numbers</code> 找到那一條的編號，<code>iptables -D INPUT 編號</code> 刪掉；或照 <code>iptables -S INPUT</code> 看到的那一行，把 <code>-A</code> 換成 <code>-D</code> 重打。刪完用 <code>curl</code> 確認。</p></details>
+        </div>
+
+        <h2 id="practice">10. 去練習</h2>
+        <p>下面的題目是一台 Ubuntu（node01），已經預埋好名稱、埠、防火牆三個錯，要你一個一個找出來修好。</p>
+
+        <div class="related" id="related"></div>
+        <div class="note__next" id="note-next"></div>
+      </article>
+    </div>
+  </main>
+
+  <footer class="footer">
+    <div class="footer__inner">
+      本筆記依 Ubuntu 24.04 的 man page 與實機操作撰寫（iptables 1.8.10、tcpdump 4.99.4、curl 8.5.0），2026-12-10 在 Ubuntu 24.04 測試機執行過全部標示的指令並重開機確認。 本站為個人練習用途，與 Linux Foundation、Canonical、Red Hat 無關。
+    </div>
+  </footer>
+</body>
+</html>

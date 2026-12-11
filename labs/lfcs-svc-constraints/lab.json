@@ -69,8 +69,8 @@
       "detail": "把 {{svc}} 執行時使用的帳號名稱寫進 /opt/answers/svc-user.txt。",
       "hints": [
         "可以從服務設定看，也可以直接看正在執行的程序屬於誰。",
-        "systemctl show -p User {{svc}}；或 systemctl status {{svc}} 找到主程序 PID，再用 ps -o user= -p <PID>。",
-        "ps -o user= -p $(systemctl show -p MainPID --value {{svc}}) | sudo tee /opt/answers/svc-user.txt"
+        "systemctl show -p User --value {{svc}} 直接印出單元檔設定的帳號；也可以用 systemctl status {{svc}} 找到主程序 PID，再用 ps -o user= -p <PID>（帳號名稱超過 8 個字元時 ps 會截斷成「前 7 字＋」，以 systemctl show 為準）。",
+        "systemctl show -p User --value {{svc}} | sudo tee /opt/answers/svc-user.txt"
       ]
     },
     {
@@ -80,7 +80,7 @@
       "hints": [
         "有工具可以列出所有正在監聽的埠，以及是哪個程序在聽。",
         "ss -ltnp（l 監聽中、t TCP、n 數字、p 顯示程序；看程序要 sudo），對照 {{svc}} 主程序的 PID。",
-        "sudo ss -ltnpH | grep \"pid=$(systemctl show -p MainPID --value {{svc}}),\" | awk '{print $4}' | sed 's/.*://' | sudo tee /opt/answers/svc-port.txt"
+        "sudo ss -ltnpH | grep \"pid=$(systemctl show -p MainPID --value {{svc}}),\" | awk '{print $4}' | sed 's/.*://' | sort -u | head -1 | sudo tee /opt/answers/svc-port.txt"
       ]
     },
     {

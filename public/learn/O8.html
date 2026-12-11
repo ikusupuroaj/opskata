@@ -1,0 +1,280 @@
+<!doctype html>
+<!-- 學習筆記 O8：SELinux。指令區塊標 data-run 的會由 scripts/run-note.js 抽出來在測試機上實際執行。 -->
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>O8 SELinux｜基礎學習｜opskata 維運修煉場</title>
+  <link rel="icon" href="../assets/img/terminal-window.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../assets/css/style.css">
+  <script src="../assets/js/theme.js"></script>
+  <script src="../assets/js/lfcs.js" defer></script>
+  <script src="../assets/js/progress.js" defer></script>
+  <script src="../assets/js/note.js" defer></script>
+</head>
+<body>
+  <header class="nav">
+    <div class="nav__inner">
+      <a class="nav__brand" href="../"><span class="nav__dot" aria-hidden="true"></span>opskata 維運修煉場</a>
+      <span class="pill">預覽版</span>
+      <nav class="nav__menu" aria-label="主選單">
+        <a class="nav__link" href="./" aria-current="page">基礎學習</a>
+        <a class="nav__link" href="../practice.html">題目練習</a>
+        <a class="nav__link" href="../exam.html">模擬考</a>
+      </nav>
+      <span class="nav__spacer"></span>
+    </div>
+  </header>
+
+  <main class="page">
+    <div class="note-layout">
+      <nav class="note-toc" id="note-toc" aria-label="本頁目錄"></nav>
+      <article class="note" data-comp="O8">
+        <p class="note__crumb"><a href="./">基礎學習</a> › 維運部署</p>
+        <h1 class="note__title">SELinux：強制模式、標籤與布林值</h1>
+        <p class="note__en">O8 · Create and enforce MAC using SELinux</p>
+        <div class="note__meta"><span class="pill">維運部署・權重 25%</span><span class="pill">Fedora 45 實測</span><span class="pill">約 30 分鐘</span></div>
+
+
+        <h2 id="exam">1. 這項能力考什麼</h2>
+        <p>一般的 Linux 權限（讀、寫、執行，簡稱 rwx）是看「這個使用者能不能碰這個檔案」。SELinux（Security-Enhanced Linux）在它之上又加了一道關卡：每個程序、每個檔案、每個埠都貼著一張「標籤」，系統有一份規則寫明「帶這種標籤的程序，可以對帶那種標籤的東西做什麼」。就算一般權限全開，標籤不合規則照樣被擋。這叫強制存取控制（MAC，mandatory access control）：連 root 也不能自己決定。</p>
+        <p>這項能力考的是三件事：切換並維持強制模式（enforcing）、修正檔案或埠的標籤、開關規則裡預先寫好的「布林值」（boolean，一組開關）。</p>
+        <p>實考題目是英文，通常長這樣：</p>
+        <ul>
+          <li>「SELinux must be in enforcing mode, and stay so after a reboot.」（SELinux 要是強制模式，重開機後也一樣。）</li>
+          <li>「Configure SELinux so that httpd can serve content from /srv/web.」（讓 httpd 能讀 /srv/web 的網頁。）</li>
+          <li>「Enable the boolean httpd_can_network_connect persistently.」（永久開啟這個布林值。）</li>
+        </ul>
+        <p>看到下列字眼就是這一項：<code>SELinux</code>、<code>enforcing</code>／<code>permissive</code>、<code>context</code>／<code>label</code>、<code>semanage</code>、<code>restorecon</code>、<code>chcon</code>、<code>boolean</code>、<code>setsebool -P</code>。批改看結果：模式、標籤、布林值，以及重開機後是不是都還在。</p>
+
+        <h2 id="concept">2. 觀念</h2>
+        <div class="box box--tip"><span class="box__label">本篇用 Fedora 實測，不是 Ubuntu</span><p>Ubuntu 預設使用的是 AppArmor（另一套強制存取控制，用「路徑」而不是「標籤」來管程序），沒有啟用 SELinux：實測 Ubuntu 24.04 測試機上找不到 <code>getenforce</code>、<code>semanage</code>，<code>/sys/fs/selinux</code> 不存在，AppArmor 則已載入 117 個規則檔。LFCS 官方的考試範圍列有 SELinux，而 SELinux 是 RHEL、Rocky、Alma、Fedora 這一系的預設機制；所以本站的練習題和本篇的指令都改用 Fedora（版本 45，預設就是 enforcing），全部在 Fedora 實機跑過。實考用哪個發行版本站未確認，兩套都建議會。</p></div>
+        <p>SELinux 的核心就是那張標籤，格式有四段，用冒號隔開，最重要的是第三段「類型」（type，結尾是 <code>_t</code>）：</p>
+<pre><code>system_u:object_r:httpd_sys_content_t:s0
+使用者  : 角色   : 類型            : 敏感度</code></pre>
+        <p>程序的標籤叫「網域」（domain），例如 <code>httpd</code> 跑起來是 <code>httpd_t</code>；檔案的標籤是類型，例如網頁檔應該是 <code>httpd_sys_content_t</code>。規則像是「<code>httpd_t</code> 可以讀 <code>httpd_sys_content_t</code>」。放在 <code>/srv/web</code> 的新檔案預設標籤是 <code>var_t</code>，規則沒有允許 <code>httpd_t</code> 讀它，所以網站回 403（禁止存取）。</p>
+                <figure class="fig">
+          <div class="fig__wrap">
+<svg viewBox="0 0 736 292" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="o8-decide-title o8-decide-desc">
+<title id="o8-decide-title">SELinux 如何決定程序能不能讀檔案</title>
+<desc id="o8-decide-desc">程序帶著標籤 httpd_t，要讀的檔案帶著標籤；SELinux 規則檢查 httpd_t 能不能讀那個標籤，允許就讀得到，不允許就被擋、網站回 403，並留下 AVC 紀錄。</desc>
+<defs><marker id="o8-decide-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head" points="0 0, 8 3, 0 6"/></marker><marker id="o8-decide-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head dg-head--accent" points="0 0, 8 3, 0 6"/></marker></defs>
+<line class="dg-line" x1="200" y1="140" x2="280" y2="140" marker-end="url(#o8-decide-arrow)"/>
+<path class="dg-line" d="M200 236 L392 236 Q400 236 400 228 L400 184" marker-end="url(#o8-decide-arrow)"/>
+<path class="dg-line" d="M400 96 L400 68 Q400 60 408 60 L592 60" marker-end="url(#o8-decide-arrow)"/>
+<line class="dg-line" x1="520" y1="140" x2="592" y2="140" marker-end="url(#o8-decide-arrow)"/>
+<rect class="dg-mask" x="480" y="40" width="32" height="16" rx="2"/><text class="dg-label" x="496" y="52" text-anchor="middle">允許</text>
+<rect class="dg-mask" x="534" y="116" width="44" height="16" rx="2"/><text class="dg-label" x="556" y="128" text-anchor="middle">不允許</text>
+<rect class="dg-mask" x="0" y="112" width="200" height="56" rx="6"/><rect class="dg-box" x="0" y="112" width="200" height="56" rx="6"/>
+<text class="dg-name" x="100" y="136" text-anchor="middle">httpd 程序</text><text class="dg-sub" x="100" y="154" text-anchor="middle">標籤 httpd_t</text>
+<rect class="dg-mask" x="0" y="208" width="200" height="56" rx="6"/><rect class="dg-box" x="0" y="208" width="200" height="56" rx="6"/>
+<text class="dg-name" x="100" y="232" text-anchor="middle">網頁檔案 index.html</text><text class="dg-sub" x="100" y="250" text-anchor="middle">標籤 httpd_sys_content_t</text>
+<polygon class="dg-mask" points="280,140 400,96 520,140 400,184"/><polygon class="dg-focal" points="280,140 400,96 520,140 400,184"/>
+<text class="dg-name" x="400" y="144" text-anchor="middle">規則允許嗎？</text>
+<rect class="dg-mask" x="592" y="32" width="144" height="56" rx="6"/><rect class="dg-box" x="592" y="32" width="144" height="56" rx="6"/>
+<text class="dg-name" x="664" y="56" text-anchor="middle">讀得到</text><text class="dg-sub" x="664" y="74" text-anchor="middle">HTTP 200</text>
+<rect class="dg-mask" x="592" y="112" width="144" height="56" rx="6"/><rect class="dg-box" x="592" y="112" width="144" height="56" rx="6"/>
+<text class="dg-name" x="664" y="136" text-anchor="middle">被擋</text><text class="dg-sub" x="664" y="154" text-anchor="middle">403＋AVC 紀錄</text>
+<text class="dg-note" x="232" y="284">標籤不對，就算一般權限（rwx）都開了，SELinux 一樣會擋。</text>
+</svg>
+          </div>
+          <figcaption>圖 1　SELinux 的判斷。程序與檔案各帶一張標籤，規則沒有允許這個組合就會被擋；被擋時網站看到的是 403，原因要去 AVC 紀錄裡找。</figcaption>
+        </figure>
+        <p>三種運作模式：<code>enforcing</code>（強制：違規就擋，並記錄）、<code>permissive</code>（寬鬆：違規只記錄、不擋，用來除錯）、<code>disabled</code>（關閉，題目沒要求就別碰）。「當下的模式」和「開機後的模式」是兩個設定，分別用 <code>setenforce</code> 與 <code>/etc/selinux/config</code> 控制。</p>
+        <p>如果機器是 <code>disabled</code>（連標籤都沒在貼），<code>setenforce</code> 沒辦法直接打開它。要改回強制：把 <code>/etc/selinux/config</code> 的那一行改成 <code>SELINUX=enforcing</code>，執行 <code>touch /.autorelabel</code>（要求下次開機時替全部檔案重貼標籤），再重開機。重開機時會花一段時間貼標籤，貼完會再自動重開一次。實測（Fedora 45，8 GB 小機器）：先改成 disabled 重開，<code>getenforce</code> 顯示 <code>Disabled</code>；再照上面三步改回，貼標籤加上自動多重開的那一次，約 1 分鐘後回到 <code>Enforcing</code>，<code>/.autorelabel</code> 檔案也自己消失了。檔案多的真實主機會花更久。</p>
+
+        <h2 id="commands">3. 常用指令與設定檔</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th>要做的事</th><th>指令</th></tr></thead>
+          <tbody>
+            <tr><td>看目前模式</td><td><code>getenforce</code>（印 Enforcing／Permissive／Disabled）、<code>sestatus</code>（較詳細）</td></tr>
+            <tr><td>當下切換模式（重開機會還原）</td><td><code>setenforce 1</code>（強制）、<code>setenforce 0</code>（寬鬆）</td></tr>
+            <tr><td>開機後的模式</td><td>編輯 <code>/etc/selinux/config</code> 的 <code>SELINUX=enforcing</code> 那一行</td></tr>
+            <tr><td>看檔案標籤</td><td><code>ls -Z 路徑</code>、<code>ls -Zd 目錄</code></td></tr>
+            <tr><td>看程序標籤、自己的標籤</td><td><code>ps -eZ</code>、<code>id -Z</code></td></tr>
+            <tr><td>永久登記「這個目錄的檔案該是什麼標籤」</td><td><code>semanage fcontext -a -t httpd_sys_content_t '/srv/web(/.*)?'</code>（括號那段的意思是「目錄本身和底下所有檔案」）</td></tr>
+            <tr><td>把登記的標籤套用到現有檔案</td><td><code>restorecon -Rv /srv/web</code>（<code>-R</code> 含子目錄，<code>-v</code> 顯示改了什麼）</td></tr>
+            <tr><td>列出自己加的登記</td><td><code>semanage fcontext -l -C</code></td></tr>
+            <tr><td>暫時改標籤（不建議，見 4-4）</td><td><code>chcon -R -t httpd_sys_content_t /srv/web</code></td></tr>
+            <tr><td>看／開關布林值</td><td><code>getsebool 名稱</code>、<code>getsebool -a</code>、<code>setsebool 名稱 on</code>（當下）、<code>setsebool -P 名稱 on</code>（永久）</td></tr>
+            <tr><td>列出自己改過的布林值</td><td><code>semanage boolean -l -C</code></td></tr>
+            <tr><td>讓服務使用非預設的埠</td><td><code>semanage port -a -t http_port_t -p tcp 8888</code>；列出 <code>semanage port -l</code></td></tr>
+            <tr><td>找 SELinux 擋掉的紀錄</td><td><code>grep AVC /var/log/audit/audit.log</code>（AVC 是「存取被拒」的紀錄）；互動式也可以用 <code>ausearch -m avc -ts recent</code></td></tr>
+          </tbody>
+        </table></div>
+        <p><code>semanage</code> 屬於 <code>policycoreutils-python-utils</code> 套件，Fedora 雲端映像沒有預裝，要先 <code>dnf install</code>（實測）。</p>
+
+        <h2 id="steps">4. 實作步驟</h2>
+        <p>下面全部在 <strong>Fedora</strong> 上以 root 執行，先打 <code>sudo -i</code> 切換成 root。情境照題目：網站伺服器 httpd 的網頁放在非預設的 <code>/srv/web</code>（預設是 <code>/var/www/html</code>）。要做的是：保持強制模式、讓 httpd 讀得到那個目錄、開啟指定的布林值，重開機後都要有效。</p>
+        <h3>4-1 安裝套件、看現況</h3>
+        <p>先裝 httpd（Apache 網站伺服器）與 <code>semanage</code> 所在的套件。<code>getenforce</code> 實測是 <code>Enforcing</code>，<code>/etc/selinux/config</code> 裡是 <code>SELINUX=enforcing</code>。<code>ls -Zd</code> 看預設網頁目錄的標籤是 <code>httpd_sys_content_t</code>；<code>id -Z</code> 是你自己的標籤，<code>unconfined_t</code> 代表「不受限」。</p>
+<pre data-run><code>dnf install -y -q httpd policycoreutils-python-utils
+getenforce
+sestatus | sed -n 1,8p
+grep -E '^SELINUX=' /etc/selinux/config
+ls -Zd /var/www/html
+id -Z</code></pre>
+        <h3>4-2 重現故障：網頁放到 /srv/web，回 403</h3>
+        <p>建立 <code>/srv/web/index.html</code>，再用一個設定檔把 httpd 的網頁目錄指向它（<code>Require all granted</code> 是 httpd 自己的存取許可，已經放行了）。啟動後用 <code>curl</code> 看狀態碼：<code>-w '%{http_code}'</code> 只印數字。實測回 <code>403</code>。<code>ls -Zd</code> 顯示新目錄的標籤是 <code>var_t</code>，不是網頁該有的標籤。<code>grep AVC</code> 能看到 <code>httpd_t</code> 被拒絕讀取 <code>var_t</code> 的紀錄；<code>ausearch</code> 是專門查這種紀錄的工具，指定 <code>-if</code> 檔案才能在腳本裡用（見第 6 段）。</p>
+<pre data-run><code>mkdir -p /srv/web
+echo "LAB-O8 site on node01" &gt; /srv/web/index.html
+cat &gt; /etc/httpd/conf.d/lab-site.conf &lt;&lt;'EOF'
+DocumentRoot "/srv/web"
+&lt;Directory "/srv/web"&gt;
+    Require all granted
+&lt;/Directory&gt;
+EOF
+systemctl enable --now httpd
+sleep 2
+ls -Zd /srv/web /srv/web/index.html
+curl -s -o /dev/null -w '%{http_code}\n' http://localhost/
+sleep 1
+grep AVC /var/log/audit/audit.log | tail -1 || true
+ausearch -m AVC -ts recent -if /var/log/audit/audit.log | tail -2 || true</code></pre>
+        <h3>4-3 模式：permissive 讓網站「恢復」，但那是錯的做法</h3>
+        <p>把模式切成 <code>permissive</code>，網站馬上變 200，這就是題目裡「前一位管理員」做的事：問題沒解決，只是把檢查關掉了。題目要的是強制模式，所以切回來。注意兩個地方都要管：<code>setenforce</code> 管當下，<code>/etc/selinux/config</code> 管重開機後。下面用 <code>sed</code> 把設定檔那一行先改成 permissive 看看，再改回 enforcing，最後 <code>grep</code> 確認結果是 <code>enforcing</code>。</p>
+<pre data-run><code>setenforce 0
+getenforce
+curl -s -o /dev/null -w '%{http_code}\n' http://localhost/
+sed -i 's/^SELINUX=.*/SELINUX=permissive/' /etc/selinux/config
+grep -E '^SELINUX=' /etc/selinux/config
+setenforce 1
+sed -i 's/^SELINUX=.*/SELINUX=enforcing/' /etc/selinux/config
+getenforce
+grep -E '^SELINUX=' /etc/selinux/config
+curl -s -o /dev/null -w '%{http_code}\n' http://localhost/</code></pre>
+        <h3>4-4 陷阱：chcon 看起來有用，但不算數</h3>
+                <figure class="fig">
+          <div class="fig__wrap">
+<svg viewBox="0 0 736 148" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="o8-fix-title o8-fix-desc">
+<title id="o8-fix-title">修好網站 403 的五個步驟</title>
+<desc id="o8-fix-desc">網站回 403 時，先看檔案標籤，用 semanage fcontext 登記這個目錄該有的標籤，再用 restorecon 套用，最後用 curl 驗證回 200；只用 chcon 改的標籤，restorecon 一跑就被改回去，不算數。</desc>
+<defs><marker id="o8-fix-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head" points="0 0, 8 3, 0 6"/></marker><marker id="o8-fix-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head dg-head--accent" points="0 0, 8 3, 0 6"/></marker></defs>
+<line class="dg-line" x1="128" y1="52" x2="152" y2="52" marker-end="url(#o8-fix-arrow)"/>
+<line class="dg-line" x1="280" y1="52" x2="304" y2="52" marker-end="url(#o8-fix-arrow)"/>
+<line class="dg-line" x1="432" y1="52" x2="456" y2="52" marker-end="url(#o8-fix-arrow)"/>
+<line class="dg-line" x1="584" y1="52" x2="608" y2="52" marker-end="url(#o8-fix-arrow)"/>
+<rect class="dg-mask" x="0" y="24" width="128" height="56" rx="6"/><rect class="dg-box" x="0" y="24" width="128" height="56" rx="6"/>
+<text class="dg-name" x="64" y="48" text-anchor="middle">1 看症狀</text><text class="dg-sub" x="64" y="66" text-anchor="middle">curl → 403</text>
+<rect class="dg-mask" x="152" y="24" width="128" height="56" rx="6"/><rect class="dg-box" x="152" y="24" width="128" height="56" rx="6"/>
+<text class="dg-name" x="216" y="48" text-anchor="middle">2 看標籤</text><text class="dg-sub" x="216" y="66" text-anchor="middle">ls -Z</text>
+<rect class="dg-mask" x="304" y="24" width="128" height="56" rx="6"/><rect class="dg-box" x="304" y="24" width="128" height="56" rx="6"/>
+<text class="dg-name" x="368" y="48" text-anchor="middle">3 登記規則</text><text class="dg-sub" x="368" y="66" text-anchor="middle">semanage fcontext</text>
+<rect class="dg-mask" x="456" y="24" width="128" height="56" rx="6"/><rect class="dg-box" x="456" y="24" width="128" height="56" rx="6"/>
+<text class="dg-name" x="520" y="48" text-anchor="middle">4 套用</text><text class="dg-sub" x="520" y="66" text-anchor="middle">restorecon -Rv</text>
+<rect class="dg-mask" x="608" y="24" width="128" height="56" rx="6"/><rect class="dg-focal" x="608" y="24" width="128" height="56" rx="6"/>
+<text class="dg-name" x="672" y="48" text-anchor="middle">5 驗證</text><text class="dg-sub" x="672" y="66" text-anchor="middle">curl → 200</text>
+<text class="dg-note" x="0" y="124">chcon 只改這一次；restorecon 或整機重新標記後會被改回去，所以要先 semanage fcontext。</text>
+</svg>
+          </div>
+          <figcaption>圖 2　修 403 的五個步驟。第 3 步（登記規則）不能省，只靠 chcon 的修法重開機或 restorecon 後會失效。</figcaption>
+        </figure>
+        <p><code>chcon</code> 直接改檔案現在的標籤，改完網站馬上 200。但它沒有登記進系統的規則，只要執行 <code>restorecon</code>（或整機重新標記），標籤就被改回 <code>var_t</code>，網站又 403。實測就是這樣。考試批改時會看登記的規則，所以不能只靠 <code>chcon</code>。</p>
+<pre data-run><code>chcon -R -t httpd_sys_content_t /srv/web
+ls -Z /srv/web
+curl -s -o /dev/null -w '%{http_code}\n' http://localhost/
+restorecon -Rv /srv/web
+curl -s -o /dev/null -w '%{http_code}\n' http://localhost/</code></pre>
+        <h3>4-5 正確做法：semanage fcontext ＋ restorecon</h3>
+        <p>先用 <code>semanage fcontext -a</code> 登記規則：<code>/srv/web</code> 底下的所有檔案，標籤都應該是 <code>httpd_sys_content_t</code>。這只是寫下規則，現有檔案還沒變。再用 <code>restorecon -Rv</code> 把規則套用到現有檔案，<code>-v</code> 會印出 <code>Relabeled … to … httpd_sys_content_t</code>。最後 <code>ls -Z</code> 與 <code>curl</code> 驗證，應該是 200。之後在 <code>/srv/web</code> 新增的檔案，也會自動帶這個標籤。</p>
+        <p>登記錯了怎麼辦：用 <code>semanage fcontext -d</code> 加上<strong>和當初登記時一模一樣的路徑寫法</strong>刪掉，例如 <code>semanage fcontext -d '/srv/web(/.*)?'</code>。實測（Fedora）：刪掉之後 <code>semanage fcontext -l -C</code> 就看不到那條規則；但檔案現有的標籤不會自己變回去，要再 <code>restorecon -Rv 目錄</code>，標籤才回到預設的 <code>var_t</code>。</p>
+<pre data-run><code>semanage fcontext -a -t httpd_sys_content_t '/srv/web(/.*)?'
+semanage fcontext -l -C
+restorecon -Rv /srv/web
+ls -Z /srv/web
+curl -s -o /dev/null -w '%{http_code}\n' http://localhost/</code></pre>
+        <h3>4-6 布林值：永久開啟</h3>
+        <p>布林值是規則裡預先寫好的開關，例如 <code>httpd_can_network_connect</code> 控制「httpd 可不可以對外連線」。<code>setsebool</code> 不加 <code>-P</code> 只改當下，重開機就還原；加 <code>-P</code>（persistent，永久）才寫進規則。實測不加 <code>-P</code> 時，<code>semanage boolean -l -C</code> 看不到這個變更（因為它還沒被永久保存）；加了 <code>-P</code> 才列出來，狀態是 <code>(on , on)</code>：目前值與預設值都是 on。</p>
+<pre data-run><code>getsebool httpd_can_network_connect
+setsebool httpd_can_network_connect on
+getsebool httpd_can_network_connect
+semanage boolean -l -C | grep httpd_can_network_connect || echo "（還沒寫進規則：重開機會還原）"
+setsebool -P httpd_can_network_connect on
+semanage boolean -l -C | grep httpd_can_network_connect
+getsebool -a | grep httpd_can_network | sed -n 1,3p</code></pre>
+        <h3>4-7 埠：httpd 想用非標準的埠</h3>
+        <p>埠也有標籤。httpd 只被允許用 <code>http_port_t</code> 這種類型的埠。到底有哪些埠，現場用 <code>semanage port -l | grep ^http_port_t</code> 查（每個版本的清單可能不同；實測 Fedora 的 tcp 清單有 80、81、443 等一串，不含 8888）。下面讓 httpd 多聽 8888 埠：因為 8888 不在清單裡，httpd 啟動失敗（實測 <code>systemctl restart</code> 失敗，AVC 紀錄裡有 <code>name_bind</code>（綁定埠）被拒絕）。用 <code>semanage port -a</code> 把 8888 加進 <code>http_port_t</code> 後，再重啟就成功，8888 回 200。埠的登記不需要 <code>restorecon</code>，馬上生效，而且永久。要注意：這只是讓 SELinux 放行；如果要讓<strong>別台機器</strong>連到這個埠，主機的防火牆也要開（<code>firewall-cmd</code>，見 N5）。</p>
+<pre data-run><code>echo 'Listen 8888' &gt; /etc/httpd/conf.d/lab-port.conf
+systemctl restart httpd || echo "（httpd 起不來：SELinux 不讓它用 8888 埠）"
+grep AVC /var/log/audit/audit.log | grep name_bind | tail -1 || true
+semanage port -l | grep '^http_port_t' | sed -n 1p
+semanage port -a -t http_port_t -p tcp 8888
+systemctl restart httpd
+curl -s -o /dev/null -w '%{http_code}\n' http://localhost:8888/
+semanage port -l -C
+ps -eZ | grep httpd | sed -n 1,2p</code></pre>
+
+        <h2 id="persist">5. 讓設定撐過重開機</h2>
+        <ul>
+          <li><strong>模式</strong>：<code>setenforce</code> 只管當下。重開機後的模式在 <code>/etc/selinux/config</code> 的 <code>SELINUX=</code> 那一行，題目要求強制就是 <code>enforcing</code>。</li>
+          <li><strong>標籤</strong>：永久的是 <code>semanage fcontext</code> 登記的規則；<code>chcon</code> 改的標籤，被 <code>restorecon</code> 或整機重新標記後就沒了。登記完要記得 <code>restorecon -Rv</code>，不然現有檔案的標籤沒變。</li>
+          <li><strong>布林值</strong>：要加 <code>-P</code>。沒加就是只改當下。</li>
+          <li><strong>埠</strong>：<code>semanage port -a</code> 寫進規則，天生永久。</li>
+          <li>重開機後逐項確認：<code>getenforce</code>、<code>ls -Z</code>、<code>getsebool</code>、<code>curl</code>；<code>semanage fcontext -l -C</code>、<code>semanage boolean -l -C</code> 可以一次看你改過的全部設定。</li>
+        </ul>
+        <p>本站在 Fedora 實測，重開機後：模式仍是 <code>Enforcing</code>、網站回 200、標籤是 <code>httpd_sys_content_t</code>、<code>httpd_can_network_connect</code> 仍是 on、8888 埠仍然回 200。</p>
+
+        <h2 id="trouble">6. 常見錯誤</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th>現象</th><th>原因與處理</th></tr></thead>
+          <tbody>
+            <tr><td>網站回 403，但一般權限都對</td><td>多半是標籤不對。<code>ls -Z</code> 看檔案標籤，<code>grep AVC /var/log/audit/audit.log</code> 看被拒絕的紀錄。解法是 <code>semanage fcontext</code> ＋ <code>restorecon</code>。</td></tr>
+            <tr><td>用 <code>setenforce 0</code> 就好了，所以就這樣放著</td><td>那是把檢查關掉，不是修好。改回強制，用正確的標籤修。</td></tr>
+            <tr><td>登記了 <code>semanage fcontext</code>，檔案標籤沒變</td><td>登記只寫規則。要再 <code>restorecon -Rv 目錄</code>。</td></tr>
+            <tr><td>用 <code>chcon</code> 修好，重開機或 <code>restorecon</code> 後又壞</td><td><code>chcon</code> 不是永久的。改用 <code>semanage fcontext</code> ＋ <code>restorecon</code>。</td></tr>
+            <tr><td>重開機後模式變回 permissive</td><td>只用了 <code>setenforce</code>，沒改 <code>/etc/selinux/config</code>。</td></tr>
+            <tr><td>布林值重開機後還原</td><td><code>setsebool</code> 沒加 <code>-P</code>。</td></tr>
+            <tr><td>服務換了埠就起不來（AVC 紀錄有 <code>name_bind</code> 被拒絕）</td><td>埠的標籤不對。<code>semanage port -a -t http_port_t -p tcp 埠號</code>。</td></tr>
+            <tr><td><code>semanage: command not found</code></td><td>沒裝套件：<code>dnf install policycoreutils-python-utils</code>。</td></tr>
+            <tr><td><code>ausearch</code> 說 <code>&lt;no matches&gt;</code>，但明明被擋</td><td>在腳本或管線裡執行時，<code>ausearch</code> 會讀標準輸入而不是紀錄檔（實測）。加 <code>-if /var/log/audit/audit.log</code>，或直接 <code>grep AVC /var/log/audit/audit.log</code>。</td></tr>
+          </tbody>
+        </table></div>
+
+        <h2 id="docs">7. 考場上查哪裡</h2>
+        <ul>
+          <li><code>man semanage-fcontext</code>（man 是指令的說明手冊，打 <code>man 名稱</code> 就能看）：最後的 EXAMPLES 有一模一樣的範例，可以直接照抄。</li>
+          <li><code>man semanage-boolean</code>、<code>man semanage-port</code>、<code>man restorecon</code>、<code>man setsebool</code>。</li>
+          <li><code>man selinux</code>、<code>man selinux_config</code>：模式與 <code>/etc/selinux/config</code> 的說明。</li>
+          <li><code>man httpd_selinux</code>（要裝 <code>selinux-policy-doc</code> 才有）：列出 httpd 相關的標籤與布林值。</li>
+          <li><code>semanage boolean -l | grep httpd</code>：找布林值名稱與說明，忘了全名時用它。</li>
+        </ul>
+        <h3>延伸閱讀（考試時不能用，平常學習用）</h3>
+        <ul>
+          <li><a href="https://docs.fedoraproject.org/en-US/quick-docs/selinux-getting-started/" target="_blank" rel="noopener">Fedora 文件：SELinux 入門</a></li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man8/semanage-fcontext.8.html" target="_blank" rel="noopener">Ubuntu man page：semanage-fcontext(8)</a>（Ubuntu 的 policycoreutils 套件附有說明）</li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man8/restorecon.8.html" target="_blank" rel="noopener">Ubuntu man page：restorecon(8)</a></li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man8/setsebool.8.html" target="_blank" rel="noopener">Ubuntu man page：setsebool(8)</a></li>
+        </ul>
+
+        <h2 id="rhel">8. RHEL 系差異</h2>
+        <div class="box box--rhel"><span class="box__label">RHEL／Rocky／Alma 9 跟本篇實測用的 Fedora 差在哪</span>
+          <ul>
+            <li>指令、設定檔、標籤名稱與 Fedora 相同：<code>getenforce</code>、<code>/etc/selinux/config</code>、<code>semanage</code>、<code>restorecon</code>、<code>setsebool -P</code>，都是同一套 policycoreutils。</li>
+            <li>RHEL 預設也是 enforcing。缺 <code>semanage</code> 的話，一樣 <code>dnf install policycoreutils-python-utils</code>。</li>
+            <li>預設的標籤、布林值數量與版本有關，Fedora 比 RHEL 新，個別名稱可能不同；考試時用 <code>semanage boolean -l | grep 關鍵字</code> 先查。</li>
+            <li>以上 Fedora 的部分全部實測；RHEL 本身的部分依官方文件。</li>
+          </ul>
+        </div>
+
+        <h2 id="quiz">9. 自我檢查</h2>
+        <div class="quiz">
+          <details><summary>網站放在 <code>/srv/web</code>，httpd 回 403，檔案權限也沒問題，該怎麼修？</summary><p>看 <code>ls -Z</code> 標籤不對（<code>var_t</code>）。<code>semanage fcontext -a -t httpd_sys_content_t '/srv/web(/.*)?'</code>，再 <code>restorecon -Rv /srv/web</code>，用 <code>curl</code> 確認 200。不要用 <code>setenforce 0</code> 或只用 <code>chcon</code>。</p></details>
+          <details><summary><code>setsebool httpd_can_network_connect on</code> 之後重開機，值會怎樣？怎麼才能永久？</summary><p>會還原。要加 <code>-P</code>：<code>setsebool -P httpd_can_network_connect on</code>。</p></details>
+          <details><summary>要讓開機後也是強制模式，要改哪裡？</summary><p><code>/etc/selinux/config</code> 的 <code>SELINUX=enforcing</code>。<code>setenforce 1</code> 只管當下。</p></details>
+        </div>
+
+        <h2 id="practice">10. 去練習</h2>
+        <p>下面的題目會開一台 Fedora，網站目錄在非預設位置，SELinux 被前一位管理員調成寬鬆。你要改回強制、修好標籤、開啟指定的布林值，重開機後都要有效。</p>
+        <div class="related" id="related"></div>
+        <div class="note__next" id="note-next"></div>
+      </article>
+    </div>
+  </main>
+
+  <footer class="footer">
+    <div class="footer__inner">
+      本筆記依 Fedora 45 的 SELinux（policycoreutils 3.11、httpd 2.4）的 man page 與實機操作撰寫，2026-12-10 在 Fedora 45 測試機執行過全部標示的指令，並重開機檢查模式、標籤、布林值與埠仍在。Ubuntu 預設為 AppArmor，不是 SELinux。 本站為個人練習用途，與 Linux Foundation、Canonical、Red Hat 無關。
+    </div>
+  </footer>
+</body>
+</html>

@@ -1,0 +1,323 @@
+<!doctype html>
+<!-- 學習筆記 N6：靜態路由。指令區塊標 data-run 的會由 scripts/run-note.js 抽出來在 Ubuntu 24.04 測試機上實際執行。 -->
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>N6 靜態路由｜基礎學習｜opskata 維運修煉場</title>
+  <link rel="icon" href="../assets/img/terminal-window.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../assets/css/style.css">
+  <script src="../assets/js/theme.js"></script>
+  <script src="../assets/js/lfcs.js" defer></script>
+  <script src="../assets/js/progress.js" defer></script>
+  <script src="../assets/js/note.js" defer></script>
+</head>
+<body>
+  <header class="nav">
+    <div class="nav__inner">
+      <a class="nav__brand" href="../"><span class="nav__dot" aria-hidden="true"></span>opskata 維運修煉場</a>
+      <span class="pill">預覽版</span>
+      <nav class="nav__menu" aria-label="主選單">
+        <a class="nav__link" href="./" aria-current="page">基礎學習</a>
+        <a class="nav__link" href="../practice.html">題目練習</a>
+        <a class="nav__link" href="../exam.html">模擬考</a>
+      </nav>
+      <span class="nav__spacer"></span>
+    </div>
+  </header>
+
+  <main class="page">
+    <div class="note-layout">
+      <nav class="note-toc" id="note-toc" aria-label="本頁目錄"></nav>
+      <article class="note" data-comp="N6">
+        <p class="note__crumb"><a href="./">基礎學習</a> › 網路</p>
+        <h1 class="note__title">靜態路由：告訴系統「往這個網段，請走這條路」</h1>
+        <p class="note__en">N6 · Configure static routing</p>
+        <div class="note__meta"><span class="pill">網路・權重 25%</span><span class="pill">Ubuntu 24.04 實測</span><span class="pill">約 30 分鐘</span></div>
+
+        <h2 id="exam">1. 這項能力考什麼</h2>
+        <p>一台機器要把封包送給別人時，要先決定「往哪裡送」。這個決定靠一張路由表（routing table）：表裡一條一條寫著「要去某個網段，下一站交給誰」。大部分機器只有一條「預設路由」：不知道怎麼走的封包，全部交給預設閘道（gateway，通往外面的出口）。但如果公司內部還有別的網段，要經過另一台路由器才到得了，就要手動加一條「靜態路由」（static route）：靜態就是人工寫死、不會自己變。</p>
+        <p><strong>實考是兩台主機</strong>：<code>node01</code> 是你要設定的機器，<code>node02</code> 是同一段網路上的路由器，已經設好，通往內部網段。典型題目：</p>
+        <ul>
+          <li>node01 連不到內部網段 <code>172.24.0.0/24</code>（封包被送去預設閘道，從 <code>eth0</code> 出去了）。</li>
+          <li>請加一條靜態路由，讓往 <code>172.24.0.0/24</code> 的封包經由 <code>192.168.30.12</code>（node02）走第二張網卡 <code>ens4</code>。</li>
+          <li>預設路由（<code>eth0</code>）不要動；重開機後路由仍然有效；用 <code>ping</code> 驗證 <code>172.24.0.1</code> 連得到。</li>
+        </ul>
+        <p>看到下列字眼就是這一項：</p>
+        <ul>
+          <li><code>static route</code>、<code>routing table</code>、<code>gateway</code>、<code>next hop</code>、<code>via</code></li>
+          <li><code>ip route</code>、<code>default route</code>、<code>persistent</code>、<code>netplan</code> 的 <code>routes</code></li>
+        </ul>
+        <p>這些字眼的白話意思如下：</p>
+        <ul>
+          <li><code>next hop</code>／<code>gateway</code>（下一站、閘道）：封包下一步要交給哪台機器，這台機器必須在你直接連得到的網段裡（下面會實測不在的話會被拒絕）。</li>
+          <li><code>172.24.0.0/24</code>：網段的寫法。<code>/24</code> 代表前 24 個位元是網段編號，等於「172.24.0.1 到 172.24.0.254 這一整段」。這部分在 <a href="N1.html">N1</a> 有講。</li>
+          <li><code>dev ens4</code>：從哪張網卡送出去。</li>
+        </ul>
+        <p><strong>誰在哪一台做什麼</strong>：全部在 node01 做；node02 已經準備好，不用動。</p>
+        <p><strong>本篇的示範方式</strong>：為了一台機器就能練習，下面做了三件替身：這台機器扮演 node01；第二張網卡 <code>ens4</code> 用一條虛擬網路線（veth）接到另一頭 <code>r4</code>；<code>r4</code> 放進一個 network namespace（網路命名空間，可以想成一間獨立的小房間，有自己的網卡與位址）當作 node02：它有 <code>192.168.30.12</code> 與內部網段 <code>172.24.0.1</code>，而且開了 IP 轉送。指令和實考一樣。</p>
+
+        <h2 id="concept">2. 觀念</h2>
+        <h3>路由表怎麼挑路</h3>
+        <p>封包要送出去時，核心把目的地位址和路由表每一條比對。可能同時有好幾條符合，這時規則是：<strong>選前綴最長的（網段範圍最小、最具體的）那一條</strong>。預設路由是 <code>0.0.0.0/0</code>，前綴長度是 0，什麼都符合，但永遠最籠統，所以只有「沒有任何別條符合」時才輪到它。</p>
+        <figure class="fig">
+          <div class="fig__wrap">
+<svg viewBox="0 0 736 372" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="n6-lookup-title n6-lookup-desc">
+<title id="n6-lookup-title">核心查路由表：前綴最長的那條贏</title>
+<desc id="n6-lookup-desc">送往 172.24.0.1 的封包，核心在路由表裡找符合的路由：靜態路由 172.24.0.0/24 符合而且最具體，預設路由 0.0.0.0/0 也符合但最籠統，直連路由 192.168.30.0/24 不符合；最後採用最具體的那條，從 ens4 經 192.168.30.12 送出。</desc>
+<defs><marker id="n6-lookup-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head" points="0 0, 8 3, 0 6"/></marker></defs>
+<line class="dg-line" x1="168" y1="160" x2="216" y2="160" marker-end="url(#n6-lookup-arrow)"/>
+<path class="dg-line dg-line--accent" d="M316 116 L316 60 Q316 52 324 52 L480 52" marker-end="url(#n6-lookup-arrow)"/>
+<line class="dg-line" x1="416" y1="160" x2="480" y2="160" marker-end="url(#n6-lookup-arrow)"/>
+<path class="dg-line" d="M316 204 L316 280 Q316 288 324 288 L480 288" marker-end="url(#n6-lookup-arrow)"/>
+<rect class="dg-mask" x="0" y="132" width="168" height="56" rx="6"/><rect class="dg-box" x="0" y="132" width="168" height="56" rx="6"/>
+<text class="dg-name" x="84" y="154" text-anchor="middle">封包</text><text class="dg-sub" x="84" y="172" text-anchor="middle">目的地 172.24.0.1</text>
+<polygon class="dg-mask" points="216,160 316,116 416,160 316,204"/><polygon class="dg-box" points="216,160 316,116 416,160 316,204"/>
+<text class="dg-name" x="316" y="158" text-anchor="middle">查路由表</text><text class="dg-sub" x="316" y="175" text-anchor="middle">哪幾條符合？</text>
+<rect class="dg-mask" x="480" y="24" width="256" height="56" rx="6"/><rect class="dg-focal" x="480" y="24" width="256" height="56" rx="6"/>
+<text class="dg-name" x="608" y="46" text-anchor="middle">你要加的靜態路由</text><text class="dg-sub" x="608" y="64" text-anchor="middle">172.24.0.0/24 via 192.168.30.12</text>
+<rect class="dg-mask" x="480" y="132" width="256" height="56" rx="6"/><rect class="dg-opt" x="480" y="132" width="256" height="56" rx="6"/>
+<text class="dg-name" x="608" y="154" text-anchor="middle">直連路由（自動產生）</text><text class="dg-sub" x="608" y="172" text-anchor="middle">192.168.30.0/24 dev ens4</text>
+<rect class="dg-mask" x="480" y="260" width="256" height="56" rx="6"/><rect class="dg-box" x="480" y="260" width="256" height="56" rx="6"/>
+<text class="dg-name" x="608" y="282" text-anchor="middle">預設路由</text><text class="dg-sub" x="608" y="300" text-anchor="middle">default via 閘道 dev eth0</text>
+<rect class="dg-mask" x="320" y="31" width="110.2" height="16" rx="2"/><text class="dg-label" x="324" y="44" text-anchor="start">符合，/24 最具體</text>
+<rect class="dg-mask" x="425.25" y="139" width="45.5" height="16" rx="2"/><text class="dg-label" x="448" y="152" text-anchor="middle">不符合</text>
+<rect class="dg-mask" x="320" y="267" width="103.4" height="16" rx="2"/><text class="dg-label" x="324" y="280" text-anchor="start">符合，/0 最籠統</text>
+<text class="dg-note" x="0" y="350" text-anchor="start">核心採用「前綴最長」的那條。都符合時，/24 贏過 /0，所以 172.24.0.1 走 ens4。</text>
+</svg>
+          </div>
+          <figcaption>圖 1　核心怎麼挑路由：把目的地和路由表每一條比對，符合的裡面挑「網段範圍最小、最具體」的那條。綠色那條是你要加的。</figcaption>
+        </figure>
+        <p>路由表裡的路由有三種來源，用 <code>ip route</code> 看每行後面的 <code>proto</code>（來源）就分得出來：</p>
+        <ul>
+          <li><code>proto kernel</code>：核心在你幫網卡設好位址時自動產生的「直連路由」，例如 <code>192.168.30.0/24 dev ens4</code>（這個網段就在這張網卡上，直接送）。</li>
+          <li><code>proto dhcp</code>：從 DHCP 伺服器拿到的，例如 <code>eth0</code> 的預設路由。</li>
+          <li><code>proto static</code>：netplan 之類的設定檔寫下來的靜態路由。用 <code>ip route add</code> 手動加的，來源是 <code>proto boot</code>，但 <code>ip route</code> 預設把 <code>boot</code> 這個來源藏起來不印，所以那一行後面看不到 <code>proto</code>；加 <code>-d</code>（詳細）就看得到：<code>ip -d route show 172.24.0.0/24</code> 會印出 <code>proto boot</code>（實測 24.04）。這種路由重開機就消失。</li>
+        </ul>
+        <h3>下一站必須是「直接連得到」的</h3>
+        <p>靜態路由的 <code>via</code> 是下一站，這台機器必須能直接找到它（它在你某張網卡所在的網段裡）。實測 <code>ip route add 10.88.0.0/24 via 192.168.99.9 dev ens4</code>，而 <code>192.168.99.9</code> 不在任何已連接的網段上，會被拒絕：<code>Error: Nexthop has invalid gateway.</code>。</p>
+        <h3>臨時與永久</h3>
+        <p><code>ip route add</code> 只改核心當下的路由表，重開機就消失；永久的要寫進 netplan 的 <code>routes:</code>（netplan 的基本寫法見 <a href="N1.html">N1</a>）。這和 N1 講的 <code>ip addr add</code> 是同一個道理。</p>
+        <figure class="fig">
+          <div class="fig__wrap">
+<svg viewBox="0 0 736 300" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="n6-steps-title n6-steps-desc">
+<title id="n6-steps-title">設定靜態路由的步驟</title>
+<desc id="n6-steps-desc">先用 ip route get 看封包現在怎麼走，再用 ip route add 臨時加路由並 ping 測試，通了就寫進 netplan 的 routes，用 netplan apply 套用，最後重開機後再驗證。</desc>
+<defs><marker id="n6-steps-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head" points="0 0, 8 3, 0 6"/></marker></defs>
+<line class="dg-line" x1="208" y1="52" x2="264" y2="52" marker-end="url(#n6-steps-arrow)"/>
+<line class="dg-line" x1="472" y1="52" x2="528" y2="52" marker-end="url(#n6-steps-arrow)"/>
+<line class="dg-line" x1="632" y1="80" x2="632" y2="150" marker-end="url(#n6-steps-arrow)"/>
+<line class="dg-line" x1="528" y1="178" x2="472" y2="178" marker-end="url(#n6-steps-arrow)"/>
+<line class="dg-line" x1="264" y1="178" x2="208" y2="178" marker-end="url(#n6-steps-arrow)"/>
+<rect class="dg-mask" x="0" y="24" width="208" height="56" rx="6"/><rect class="dg-box" x="0" y="24" width="208" height="56" rx="6"/>
+<text class="dg-name" x="104" y="46" text-anchor="middle">1 看現況</text><text class="dg-sub" x="104" y="64" text-anchor="middle">ip route get 目的地</text>
+<rect class="dg-mask" x="264" y="24" width="208" height="56" rx="6"/><rect class="dg-box" x="264" y="24" width="208" height="56" rx="6"/>
+<text class="dg-name" x="368" y="46" text-anchor="middle">2 臨時加路由</text><text class="dg-sub" x="368" y="64" text-anchor="middle">ip route add … via …</text>
+<rect class="dg-mask" x="528" y="24" width="208" height="56" rx="6"/><rect class="dg-box" x="528" y="24" width="208" height="56" rx="6"/>
+<text class="dg-name" x="632" y="46" text-anchor="middle">3 ping 測試</text><text class="dg-sub" x="632" y="64" text-anchor="middle">ping、ip neigh</text>
+<rect class="dg-mask" x="528" y="150" width="208" height="56" rx="6"/><rect class="dg-focal" x="528" y="150" width="208" height="56" rx="6"/>
+<text class="dg-name" x="632" y="172" text-anchor="middle">4 寫進 netplan</text><text class="dg-sub" x="632" y="190" text-anchor="middle">routes: to、via</text>
+<rect class="dg-mask" x="264" y="150" width="208" height="56" rx="6"/><rect class="dg-box" x="264" y="150" width="208" height="56" rx="6"/>
+<text class="dg-name" x="368" y="172" text-anchor="middle">5 套用</text><text class="dg-sub" x="368" y="190" text-anchor="middle">netplan generate、apply</text>
+<rect class="dg-mask" x="0" y="150" width="208" height="56" rx="6"/><rect class="dg-box" x="0" y="150" width="208" height="56" rx="6"/>
+<text class="dg-name" x="104" y="172" text-anchor="middle">6 重開機再驗</text><text class="dg-sub" x="104" y="190" text-anchor="middle">ip route get、ping</text>
+<text class="dg-note" x="0" y="246" text-anchor="start">第 3 步不通，先 ping 下一站（閘道），再看 ip route get 走的是哪張網卡。</text>
+<text class="dg-note" x="0" y="268" text-anchor="start">臨時路由重開機就消失，所以第 4 步一定要做。</text>
+</svg>
+          </div>
+          <figcaption>圖 2　先臨時試、通了再寫進設定檔。只做到第 2 步的話，重開機後路由就沒了。</figcaption>
+        </figure>
+
+        <h2 id="commands">3. 常用指令與設定檔</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th>要做的事</th><th>指令</th></tr></thead>
+          <tbody>
+            <tr><td>看路由表（IPv4／IPv6）</td><td><code>ip route</code>、<code>ip -6 route</code>；只看預設路由：<code>ip route show default</code>；只看某個網段：<code>ip route show 172.24.0.0/24</code></td></tr>
+            <tr><td>問「這個位址會怎麼走」</td><td><code>ip route get 172.24.0.1</code>（最重要的排錯指令，會告訴你用哪個下一站、哪張網卡、哪個來源位址）</td></tr>
+            <tr><td>臨時加路由</td><td><code>ip route add 172.24.0.0/24 via 192.168.30.12 dev ens4</code></td></tr>
+            <tr><td>刪路由</td><td><code>ip route del 172.24.0.0/24</code></td></tr>
+            <tr><td>加或覆蓋（已存在就取代）</td><td><code>ip route replace 172.24.0.0/24 via 192.168.30.12 dev ens4</code>；加 <code>metric 50</code> 可以指定優先順序（數字越小越優先）</td></tr>
+            <tr><td>看下一站有沒有回應</td><td><code>ping -c 2 192.168.30.12</code>、<code>ip neigh show dev ens4</code>（鄰居表，記錄同網段機器的實體位址，<code>REACHABLE</code> 代表剛通訊過）</td></tr>
+            <tr><td>看一路經過哪些站</td><td><code>tracepath -n 172.24.0.1</code>（實測 24.04 預設有 <code>tracepath</code>，沒有 <code>traceroute</code>）</td></tr>
+            <tr><td>永久設定</td><td>在 <code>/etc/netplan/*.yaml</code> 的網卡底下寫 <code>routes:</code>，然後 <code>netplan generate</code>（檢查）、<code>netplan apply</code>（套用）</td></tr>
+            <tr><td>看 netplan 套用後的狀態</td><td><code>netplan status ens4</code>（<code>Routes:</code> 那一段）</td></tr>
+          </tbody>
+        </table></div>
+        <p>netplan 裡一條靜態路由的寫法（<code>to</code> 是目的網段，<code>via</code> 是下一站，另有 <code>metric</code> 可選）：</p>
+<pre>    ens4:
+      addresses: [192.168.30.11/24]
+      routes:
+        - to: 172.24.0.0/24
+          via: 192.168.30.12</pre>
+        <p>預設路由的寫法是 <code>to: default</code>，細節與 IPv6 路由見 <a href="N1.html">N1</a> 的預設閘道框。這題要求「預設路由不要動」，所以只加上面那一條，不要寫 <code>to: default</code>。</p>
+
+        <h2 id="steps">4. 實作步驟</h2>
+        <p>全部以 root 執行，先打 <code>sudo -i</code> 切換成 root。流程見圖 2。</p>
+        <h3>4-1 先看現況</h3>
+        <p>五行依序是：網卡與位址、IPv4 路由表、IPv6 路由表、netplan 設定資料夾、官方附的靜態路由範例檔在不在。這一段只是查看，會看到示範機的 <code>ens4</code> 還沒有位址；實考時它已經設好 <code>192.168.30.11/24</code>。</p>
+<pre data-run><code>ip -br addr
+ip route
+ip -6 route
+ls -l /etc/netplan/
+ls /usr/share/doc/netplan/examples/static-routes.yaml</code></pre>
+        <p>成功的樣子：<code>eth0</code> 有位址；<code>ip route</code> 有一條 <code>default via … dev eth0 proto dhcp</code>；<code>ens4</code> 還沒有位址。</p>
+        <h3>4-2 準備示範環境（實考時不用這一步）</h3>
+        <p>第一步：幫 <code>ens4</code> 設位址，這就是 N1 講過的 netplan 寫法，實考時題目已經幫你設好了。第二步：建立「node02 路由器」的替身腳本 <code>/usr/local/sbin/lab-router.sh</code>（示範環境重開機會消失，要重建，所以存成腳本）。腳本做的事：建一個叫 <code>node02</code> 的房間、把 <code>r4</code> 這一頭放進去、給它位址 <code>192.168.30.12</code>、在裡面做一張假網卡 <code>labnet0</code> 放內部網段位址 <code>172.24.0.1/24</code>、並開啟 IP 轉送（讓它像路由器）。最後 <code>ping</code> 一下 node02，並看鄰居表。</p>
+<pre data-run><code>cat &gt; /etc/netplan/60-ens4.yaml &lt;&lt;'EOF'
+network:
+  version: 2
+  ethernets:
+    ens4:
+      addresses: [192.168.30.11/24]
+EOF
+chmod 600 /etc/netplan/60-ens4.yaml
+netplan apply
+cat &gt; /usr/local/sbin/lab-router.sh &lt;&lt;'EOF'
+#!/usr/bin/env bash
+# 重建示範用的 node02（路由器）：重開機後這個 network namespace 會消失
+set -e
+ip netns add node02
+ip link set r4 netns node02
+ip netns exec node02 ip addr add 192.168.30.12/24 dev r4
+ip netns exec node02 ip link set r4 up
+ip netns exec node02 ip link set lo up
+ip netns exec node02 ip link add labnet0 type dummy
+ip netns exec node02 ip addr add 172.24.0.1/24 dev labnet0
+ip netns exec node02 ip link set labnet0 up
+ip netns exec node02 sysctl -qw net.ipv4.ip_forward=1
+EOF
+chmod 755 /usr/local/sbin/lab-router.sh
+/usr/local/sbin/lab-router.sh
+ip -br addr show ens4
+ping -c 1 -W 2 192.168.30.12
+ip neigh show dev ens4</code></pre>
+        <p>成功的樣子：<code>ens4</code> 有 <code>192.168.30.11/24</code>；<code>ping</code> 192.168.30.12 有回應（下一站本身是通的，這是加路由的前提）；鄰居表有 <code>192.168.30.12 … REACHABLE</code>。</p>
+        <h3>4-3 重現問題</h3>
+        <p>第一行問核心「送往 172.24.0.1 會怎麼走」，第二行 <code>ping</code> 兩次（<code>-W 1</code> 每次最多等 1 秒）：</p>
+<pre data-run><code>ip route get 172.24.0.1
+ping -c 2 -W 1 172.24.0.1 || true</code></pre>
+        <p>成功找到問題的樣子：<code>ip route get</code> 說 <code>172.24.0.1 via 10.…（預設閘道）dev eth0</code>，封包是從 <code>eth0</code> 出去的，不是 <code>ens4</code>；<code>ping</code> 顯示 <code>100% packet loss</code>。</p>
+        <h3>4-4 臨時加一條路由</h3>
+        <p>第一行加路由：目的網段 <code>172.24.0.0/24</code>，下一站 <code>192.168.30.12</code>，網卡 <code>ens4</code>。後面依序：確認封包現在怎麼走、<code>ping</code> 測試、確認預設路由沒被動到、看這條新路由。</p>
+<pre data-run><code>ip route add 172.24.0.0/24 via 192.168.30.12 dev ens4
+ip route get 172.24.0.1
+ping -c 2 -W 1 172.24.0.1
+ip route show default
+ip route show 172.24.0.0/24</code></pre>
+        <p>成功的樣子：<code>ip route get</code> 變成 <code>172.24.0.1 via 192.168.30.12 dev ens4 src 192.168.30.11</code>；<code>ping</code> 兩個都有回應（<code>0% packet loss</code>）；預設路由仍是 <code>dev eth0</code>；新路由那行是 <code>172.24.0.0/24 via 192.168.30.12 dev ens4</code>，沒有顯示 <code>proto</code>，因為手動加的來源是 <code>proto boot</code>，<code>ip route</code> 預設不印它（<code>ip -d route show 172.24.0.0/24</code> 才看得到 <code>proto boot</code>）。</p>
+        <h3>4-5 幾個會遇到的錯誤，以及「最具體的贏」</h3>
+        <p>先故意做錯，看訊息長什麼樣：同一條路由再加一次、下一站不在已連接的網段上。再示範一條 <code>/32</code>（只有一個位址）的 <code>unreachable</code> 路由，因為它比 <code>/24</code> 更具體，所以贏過 <code>/24</code>，<code>ping 172.24.0.1</code> 就會失敗。最後把臨時路由刪掉，並再刪一次看「刪不存在的路由」的訊息，最後確認封包又走回預設閘道了。</p>
+<pre data-run><code>ip route add 172.24.0.0/24 via 192.168.30.12 dev ens4 || true
+ip route add 10.88.0.0/24 via 192.168.99.9 dev ens4 || true
+ip route add unreachable 172.24.0.1/32
+ip route show 172.24.0.1/32
+ping -c 1 -W 1 172.24.0.1 || true
+ip route del unreachable 172.24.0.1/32
+ip route del 172.24.0.0/24
+ip route del 172.24.0.0/24 || true
+ip route get 172.24.0.1</code></pre>
+        <p>成功的樣子，依序是：<code>RTNETLINK answers: File exists</code>（已存在）；<code>Error: Nexthop has invalid gateway.</code>；<code>unreachable 172.24.0.1</code>；<code>ping: connect: No route to host</code>；第二次刪除印出 <code>RTNETLINK answers: No such process</code>（沒有這條路由可刪）；最後 <code>ip route get</code> 又回到 <code>via 10.… dev eth0</code>。現在臨時路由已刪，等於模擬了「重開機後消失」。</p>
+        <h3>4-6 寫進 netplan，永久生效</h3>
+        <p>改寫 <code>/etc/netplan/60-ens4.yaml</code>：保留原本的位址，在 <code>ens4</code> 底下加 <code>routes:</code>。<code>chmod 600</code> 是讓只有 root 能讀寫設定檔：權限太寬時，<code>netplan generate</code>、<code>netplan apply</code> 每次都會印警告 <code>Permissions for … are too open</code>（實測 24.04、netplan 1.1.2 只是警告，照樣套用，不會拒絕；和 <a href="N1.html#trouble">N1</a> 講的一致），所以還是要改成 600。<code>netplan generate</code> 先檢查語法，沒有輸出就是正確；<code>netplan apply</code> 才套用。<strong>如果你是遠端（例如用 SSH）改的，而且改到的網卡就是你連線用的那張，先用 <code>netplan try</code> 代替 <code>netplan apply</code></strong>（120 秒內沒按 Enter 就自動還原，不會把自己鎖在外面，說明見 <a href="N1.html#commands">N1</a>）；這題改的是額外那張 <code>ens4</code>，連線用的 <code>eth0</code> 不動，所以下面直接 <code>apply</code>。最後確認：</p>
+<pre data-run><code>cat &gt; /etc/netplan/60-ens4.yaml &lt;&lt;'EOF'
+network:
+  version: 2
+  ethernets:
+    ens4:
+      addresses: [192.168.30.11/24]
+      routes:
+        - to: 172.24.0.0/24
+          via: 192.168.30.12
+EOF
+chmod 600 /etc/netplan/60-ens4.yaml
+netplan generate
+netplan apply
+ip route show 172.24.0.0/24
+ip route get 172.24.0.1
+ping -c 2 -W 1 172.24.0.1
+ip route show default</code></pre>
+        <p>成功的樣子：路由出現 <code>172.24.0.0/24 via 192.168.30.12 dev ens4 proto static</code>（這次有 <code>proto static</code>，因為是 netplan 建立的）；<code>ip route get</code> 走 <code>ens4</code>；<code>ping</code> 通；預設路由仍是 <code>dev eth0</code>。</p>
+        <h3>4-7 用 metric 控制優先順序（選讀）</h3>
+        <p><code>metric</code> 是路由的「成本」，同一個網段有好幾條路由時，數字最小的先用。<code>ip route replace</code> 是「有就取代、沒有就新增」，不會報 File exists。下面加一條同網段但 <code>metric 50</code> 的路由，看路由表會同時有兩條，原本沒寫 metric 的那條仍排在前面；然後刪掉這條多的：</p>
+<pre data-run><code>ip route replace 172.24.0.0/24 via 192.168.30.12 dev ens4 metric 50
+ip route show 172.24.0.0/24
+ip route del 172.24.0.0/24 metric 50
+ip route show 172.24.0.0/24</code></pre>
+        <p>成功的樣子：中間那行 <code>ip route show</code> 列出兩條，一條是 <code>proto static</code>，一條是 <code>metric 50</code>；最後只剩 netplan 建立的那一條。</p>
+
+        <h2 id="persist">5. 讓設定撐過重開機</h2>
+        <ul>
+          <li><strong>靜態路由</strong>：寫在 <code>/etc/netplan/*.yaml</code> 的 <code>routes:</code> 才會留下來。<code>ip route add</code> 加的重開機就沒了。</li>
+          <li><strong>網卡要有連線訊號</strong>：路由是依附在網卡上的，網卡沒有連線（沒插線、對面沒開）時，路由不一定會裝上去。本篇示範用的虛擬網路線，另一頭 <code>r4</code> 也設成開機自動啟動，所以重開機後 <code>ens4</code> 有連線訊號，路由才會被裝上。</li>
+          <li><strong>示範用的路由器替身</strong>（<code>node02</code> 房間）重開機會消失，這只是本篇示範才有的；實考的 node02 是真的主機。重開機後要先跑 <code>/usr/local/sbin/lab-router.sh</code> 才能 <code>ping</code> 得到 172.24.0.1。</li>
+          <li>做完先自己確認一次：<code>netplan get</code>（設定）、<code>ip route</code>（現況）、<code>ping</code>（通不通）。本篇的自動測試重開機後會確認路由還在、預設路由沒被動到，再重建 node02 替身後 <code>ping</code> 一次。</li>
+        </ul>
+        <div class="box box--tip"><span class="box__label">下一站設錯了，netplan 不會告訴你</span><p>實測在 netplan 裡把 <code>via</code> 寫成不在任何已連接網段的位址（例如 <code>192.168.99.9</code>），<code>netplan apply</code> 沒有任何錯誤訊息、結束碼是 0，但那條路由根本沒有裝上去（<code>ip route show 172.24.0.0/24</code> 沒有輸出）。所以套用後一定要用 <code>ip route show</code> 或 <code>ip route get</code> 看一次，不要只看有沒有報錯。</p><p>如果下一站就是不在直連網段（例如雲端主機的閘道本來就在網段外），解法是在那條路由底下加 <code>on-link: true</code>（意思是「別管它在不在我的網段，直接當直連的送」）：</p><pre>      routes:
+        - to: 10.88.0.0/24
+          via: 192.168.99.9
+          on-link: true</pre><p>實測加了之後 <code>netplan apply</code> 路由有裝上去，<code>ip route show 10.88.0.0/24</code> 印出 <code>10.88.0.0/24 via 192.168.99.9 dev ens4 proto static onlink</code>。不確定下一站真的存在時別亂加，路由裝上了但送不到。</p></div>
+
+        <h2 id="trouble">6. 常見錯誤</h2>
+        <p>下面的訊息都是在 Ubuntu 24.04 測試機上實際弄出來的。</p>
+        <div class="table-wrap"><table>
+          <thead><tr><th>現象</th><th>原因與處理</th></tr></thead>
+          <tbody>
+            <tr><td><code>ping</code> 目的地 <code>100% packet loss</code>，<code>ip route get</code> 顯示走 <code>eth0</code></td><td>沒有那條靜態路由，或路由沒裝上。用 <code>ip route show 網段</code> 確認。</td></tr>
+            <tr><td><code>RTNETLINK answers: File exists</code></td><td>同樣的路由已經有了。要改就先 <code>ip route del</code>，或直接用 <code>ip route replace</code>。</td></tr>
+            <tr><td><code>Error: Nexthop has invalid gateway.</code></td><td>下一站不在任何已連接的網段上（網卡位址設錯、或網段寫錯）。先確認 <code>ip -br addr</code> 與下一站的位址在同一段。</td></tr>
+            <tr><td><code>RTNETLINK answers: No such process</code></td><td>刪除的路由不存在，或寫法和當初加的不一樣。先 <code>ip route show</code> 看清楚再刪。</td></tr>
+            <tr><td><code>netplan generate</code> 出現 <code>Error in network definition: unknown key 'vai'</code></td><td>YAML 的項目名稱拼錯（這裡 <code>via</code> 寫成 <code>vai</code>）。訊息會指出檔案、行號與位置。</td></tr>
+            <tr><td><code>netplan apply</code> 沒報錯，路由卻沒出現</td><td>下一站不在直連網段（見上面的提示框），或 <code>routes:</code> 寫在錯的層級（要在網卡底下，和 <code>addresses</code> 同一層）。</td></tr>
+            <tr><td>加了路由，下一站 <code>ping</code> 得到，目的地還是不通</td><td>問題在對面：路由器（node02）沒有開 IP 轉送，或它沒有回程路由（見 <a href="N5.html">N5</a> 的 IP 轉送）。<code>ip route get</code> 若已經走對網卡，就是對面的問題。</td></tr>
+            <tr><td>重開機後路由不見了</td><td>只用 <code>ip route add</code>，沒寫進 netplan。</td></tr>
+            <tr><td>設完後 SSH 斷線</td><td>動到了連線用網卡的預設路由或位址。這題要求不要動預設路由（<code>eth0</code>），只加 <code>to: 網段</code>，不要寫 <code>to: default</code>。遠端改 netplan 先用 <code>netplan try</code>，沒按 Enter 確認就會自動還原（見 <a href="N1.html#trouble">N1</a> 的常見錯誤）。</td></tr>
+          </tbody>
+        </table></div>
+
+        <h2 id="docs">7. 考場上查哪裡</h2>
+        <ul>
+          <li><code>man ip-route</code>：<code>ip route</code> 所有子指令、<code>via</code>、<code>dev</code>、<code>metric</code>、路由類型（<code>unreachable</code> 等）。</li>
+          <li><code>man 5 netplan</code>（man 是指令的說明手冊）：<code>routes</code> 底下可寫的項目（<code>to</code>、<code>via</code>、<code>metric</code>、<code>on-link</code>…）。</li>
+          <li><code>/usr/share/doc/netplan/examples/static-routes.yaml</code>：靜態路由的範例，N1 的「考場上查哪裡」也提到同一個資料夾，直接複製來改。</li>
+          <li><code>ip route get 位址</code>：不用查文件，直接問核心。</li>
+        </ul>
+        <h3>延伸閱讀（考試時不能用，平常學習用）</h3>
+        <ul>
+          <li><a href="https://netplan.readthedocs.io/en/stable/netplan-yaml/" target="_blank" rel="noopener">Netplan 官方文件：YAML 設定欄位（含 routes）</a></li>
+          <li><a href="https://documentation.ubuntu.com/server/explanation/networking/configuring-networks/" target="_blank" rel="noopener">Ubuntu Server 文件：設定網路</a></li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man8/ip-route.8.html" target="_blank" rel="noopener">Ubuntu man page：ip-route</a></li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man8/tracepath.8.html" target="_blank" rel="noopener">Ubuntu man page：tracepath</a></li>
+        </ul>
+
+        <h2 id="rhel">8. RHEL 系差異</h2>
+        <div class="box box--rhel"><span class="box__label">RHEL／Rocky／Alma 9 跟 Ubuntu 不一樣的地方</span>
+          <ul>
+            <li><code>ip route</code>、<code>ip route get</code>、<code>ip route add/del/replace</code> 的用法完全相同（iproute2 的共通指令）。</li>
+            <li>沒有 netplan，永久的靜態路由由 NetworkManager 管：用 <code>nmcli con mod ens4 +ipv4.routes "172.24.0.0/24 192.168.30.12"</code> 再 <code>nmcli con up ens4</code>；設定會存在 <code>/etc/NetworkManager/system-connections/</code> 的連線檔。Fedora 45 實測（用一張虛擬網卡代替 ens4）：<code>ip route</code> 出現 <code>172.24.0.0/24 via 192.168.30.12</code>，連線檔裡多了一行 <code>route1=172.24.0.0/24,192.168.30.12</code>。</li>
+            <li>舊教材的 <code>/etc/sysconfig/network-scripts/route-ens4</code> 在 RHEL 9 已不建議使用（依官方文件）。Fedora 45 實測：這個資料夾已經不存在，讀這種舊格式的 <code>NetworkManager-initscripts-ifcfg-rh</code> 套件也沒裝，寫了不會生效。</li>
+          </ul>
+        </div>
+
+        <h2 id="quiz">9. 自我檢查</h2>
+        <div class="quiz">
+          <details><summary>題目要「往 172.24.0.0/24 經 192.168.30.12 走 ens4」，用哪個指令先臨時試？怎麼確認封包真的走對？</summary><p><code>ip route add 172.24.0.0/24 via 192.168.30.12 dev ens4</code>。確認：<code>ip route get 172.24.0.1</code> 要顯示 <code>via 192.168.30.12 dev ens4</code>，再 <code>ping 172.24.0.1</code>。</p></details>
+          <details><summary>路由用 <code>ip route add</code> 加好了、ping 也通，重開機後為什麼不見？怎麼修？</summary><p><code>ip route add</code> 只改核心當下的路由表。要在 <code>/etc/netplan/*.yaml</code> 的網卡底下加 <code>routes:</code>（<code>to: 172.24.0.0/24</code>、<code>via: 192.168.30.12</code>），<code>netplan generate</code> 檢查後 <code>netplan apply</code>，再用 <code>ip route show</code> 確認有出現（<code>proto static</code>）。</p></details>
+          <details><summary>路由表同時有 <code>172.24.0.0/24</code> 和 <code>default</code> 兩條都符合，核心用哪一條？為什麼？</summary><p>用 <code>172.24.0.0/24</code>。規則是前綴最長（最具體）的優先，<code>default</code> 的前綴長度是 0，最籠統，只在沒有別條符合時才用。</p></details>
+        </div>
+
+        <h2 id="practice">10. 去練習</h2>
+        <p>下面的題目是兩台 Ubuntu：<code>node01</code>（要設定的機器）和 <code>node02</code>（路由器）。每台都多接了一張網卡 <code>ens4</code>。驗收時會重開機，確認路由還在。</p>
+
+        <div class="related" id="related"></div>
+        <div class="note__next" id="note-next"></div>
+      </article>
+    </div>
+  </main>
+
+  <footer class="footer">
+    <div class="footer__inner">
+      本筆記依 iproute2 與 netplan 1.1.2（Ubuntu 24.04）的 man page 與實機操作撰寫，2026-12-10 在 Ubuntu 24.04 測試機執行過全部標示的指令並重開機確認。實考是兩台主機，本篇用一台機器加一個 network namespace 當路由器示範。 本站為個人練習用途，與 Linux Foundation、Canonical、Red Hat 無關。
+    </div>
+  </footer>
+</body>
+</html>

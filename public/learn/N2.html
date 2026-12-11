@@ -1,0 +1,318 @@
+<!doctype html>
+<!-- 學習筆記 N2：時間同步。指令區塊標 data-run 的會由 scripts/run-note.js 抽出來在 Ubuntu 24.04 測試機上實際執行。 -->
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>N2 時間同步｜基礎學習｜opskata 維運修煉場</title>
+  <link rel="icon" href="../assets/img/terminal-window.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../assets/css/style.css">
+  <script src="../assets/js/theme.js"></script>
+  <script src="../assets/js/lfcs.js" defer></script>
+  <script src="../assets/js/progress.js" defer></script>
+  <script src="../assets/js/note.js" defer></script>
+</head>
+<body>
+  <header class="nav">
+    <div class="nav__inner">
+      <a class="nav__brand" href="../"><span class="nav__dot" aria-hidden="true"></span>opskata 維運修煉場</a>
+      <span class="pill">預覽版</span>
+      <nav class="nav__menu" aria-label="主選單">
+        <a class="nav__link" href="./" aria-current="page">基礎學習</a>
+        <a class="nav__link" href="../practice.html">題目練習</a>
+        <a class="nav__link" href="../exam.html">模擬考</a>
+      </nav>
+      <span class="nav__spacer"></span>
+    </div>
+  </header>
+
+  <main class="page">
+    <div class="note-layout">
+      <nav class="note-toc" id="note-toc" aria-label="本頁目錄"></nav>
+      <article class="note" data-comp="N2">
+        <p class="note__crumb"><a href="./">基礎學習</a> › 網路</p>
+        <h1 class="note__title">設定時區與網路校時：讓伺服器的時鐘又準又對</h1>
+        <p class="note__en">N2 · Set and synchronize system time using time servers</p>
+        <div class="note__meta"><span class="pill">網路・權重 25%</span><span class="pill">Ubuntu 24.04 實測</span><span class="pill">約 15 分鐘</span></div>
+
+        <h2 id="exam">1. 這項能力考什麼</h2>
+        <p>伺服器要記錄「什麼時候發生了什麼事」，所以時鐘要準，時區也要對。時鐘不準會出很多怪事：日誌的時間對不起來、排程在錯的時間執行、加密連線的憑證被當成「還沒生效」或「已經過期」。要讓時鐘一直準，做法是定期問網路上的「時間伺服器」現在幾點，這叫校時（time synchronization）。這項能力就是在設定這件事。</p>
+        <p>典型題目有三件事，通常放在同一題：</p>
+        <ul>
+          <li>把系統時區設成某個地方，例如 <code>Asia/Taipei</code>。</li>
+          <li>指定這台機器向某一台時間伺服器校時，例如 <code>time.cloudflare.com</code>，而且要寫進設定檔。</li>
+          <li>題目說「自動校時被關掉了」，要把它打開，重開機後仍然有效。</li>
+        </ul>
+        <p><strong>實考是一台主機</strong>：題目會寫在哪一台做，登入那一台操作就好，不必碰別台。本站的練習題也是一台（node01）。看到下列字眼就是這一項：</p>
+        <ul>
+          <li><code>time zone</code>、<code>timedatectl</code>、<code>set-timezone</code></li>
+          <li><code>NTP server</code>、<code>time synchronization</code>、<code>time server</code></li>
+          <li><code>systemd-timesyncd</code>、<code>chrony</code>、<code>chronyd</code></li>
+          <li><code>persist</code>、<code>survive a reboot</code></li>
+        </ul>
+        <p>這些字眼的白話意思如下：</p>
+        <ul>
+          <li><code>time zone</code>（時區）：同一個瞬間，台北和柏林牆上的鐘不一樣。時區就是「用哪個地方的鐘面來顯示」。名稱的格式是「洲/城市」，例如 <code>Asia/Taipei</code>。</li>
+          <li><code>NTP</code>（Network Time Protocol，網路時間協定）：電腦向時間伺服器問時間用的約定，走網路的 UDP 123 埠（UDP 是一種傳輸方式，123 是這個約定專用的出入口編號）。</li>
+          <li><code>systemd-timesyncd</code> 與 <code>chrony</code>：兩套在背景負責校時的常駐程式（常駐就是開機後一直在跑），下一段會比較。</li>
+        </ul>
+        <p>本站的驗收看四件事：時區對不對、設定檔裡有沒有指定那台時間伺服器、自動校時是不是開著、校時服務是不是設成開機自動啟動。重開機後會再看一次。</p>
+
+        <h2 id="concept">2. 觀念</h2>
+        <h3>時間是怎麼對準的</h3>
+        <p>先看下面這張圖，有三條線：</p>
+        <ul>
+          <li>最上面一排是「校時」：校時服務定期問網路上的 NTP 伺服器現在幾點，再去校正系統時鐘（作業系統核心裡一直在走的那個時鐘）。</li>
+          <li>中間的「設定檔」決定要問哪一台伺服器。</li>
+          <li>最下面的「時區」決定系統時鐘的時間要換算成哪個地方的當地時間。</li>
+        </ul>
+        <figure class="fig">
+          <div class="fig__wrap">
+<svg viewBox="0 0 736 360" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="n2-flow-title n2-flow-desc">
+<title id="n2-flow-title">伺服器的時間怎麼對準：校時服務與時區</title>
+<desc id="n2-flow-desc">校時服務向網路上的 NTP 伺服器問時間並校正系統時鐘；系統時鐘內部是 UTC，再依時區設定換算成你看到的當地時間。設定檔決定問哪台伺服器，時區決定怎麼換算。</desc>
+<defs><marker id="n2-flow-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head" points="0 0, 8 3, 0 6"/></marker></defs>
+<line class="dg-line" x1="192" y1="52" x2="272" y2="52" marker-end="url(#n2-flow-arrow)"/>
+<line class="dg-line" x1="464" y1="52" x2="544" y2="52" marker-end="url(#n2-flow-arrow)"/>
+<line class="dg-line dg-line--accent" x1="368" y1="150" x2="368" y2="80" marker-end="url(#n2-flow-arrow)"/>
+<line class="dg-line" x1="640" y1="80" x2="640" y2="276" marker-end="url(#n2-flow-arrow)"/>
+<line class="dg-line" x1="464" y1="304" x2="544" y2="304" marker-end="url(#n2-flow-arrow)"/>
+<rect class="dg-mask" x="0" y="24" width="192" height="56" rx="6"/><rect class="dg-opt" x="0" y="24" width="192" height="56" rx="6"/>
+<text class="dg-name" x="96" y="46" text-anchor="middle">網路上的 NTP 伺服器</text><text class="dg-sub" x="96" y="64" text-anchor="middle">time.cloudflare.com</text>
+<rect class="dg-mask" x="272" y="24" width="192" height="56" rx="6"/><rect class="dg-box" x="272" y="24" width="192" height="56" rx="6"/>
+<text class="dg-name" x="368" y="46" text-anchor="middle">校時服務</text><text class="dg-sub" x="368" y="64" text-anchor="middle">systemd-timesyncd</text>
+<rect class="dg-mask" x="544" y="24" width="192" height="56" rx="6"/><rect class="dg-store" x="544" y="24" width="192" height="56" rx="6"/>
+<text class="dg-name" x="640" y="46" text-anchor="middle">系統時鐘</text><text class="dg-sub" x="640" y="64" text-anchor="middle">核心裡的時間（UTC）</text>
+<rect class="dg-mask" x="272" y="150" width="192" height="56" rx="6"/><rect class="dg-focal" x="272" y="150" width="192" height="56" rx="6"/>
+<text class="dg-name" x="368" y="172" text-anchor="middle">設定檔</text><text class="dg-sub" x="368" y="190" text-anchor="middle">timesyncd.conf.d/ntp.conf</text>
+<rect class="dg-mask" x="272" y="276" width="192" height="56" rx="6"/><rect class="dg-focal" x="272" y="276" width="192" height="56" rx="6"/>
+<text class="dg-name" x="368" y="298" text-anchor="middle">時區</text><text class="dg-sub" x="368" y="316" text-anchor="middle">/etc/localtime</text>
+<rect class="dg-mask" x="544" y="276" width="192" height="56" rx="6"/><rect class="dg-box" x="544" y="276" width="192" height="56" rx="6"/>
+<text class="dg-name" x="640" y="298" text-anchor="middle">你看到的當地時間</text><text class="dg-sub" x="640" y="316" text-anchor="middle">date、timedatectl</text>
+<rect class="dg-mask" x="209.25" y="31" width="45.5" height="16" rx="2"/><text class="dg-label" x="232" y="44" text-anchor="middle">問時間</text>
+<rect class="dg-mask" x="487.5" y="31" width="33" height="16" rx="2"/><text class="dg-label" x="504" y="44" text-anchor="middle">校正</text>
+<rect class="dg-mask" x="372" y="109" width="104.5" height="16" rx="2"/><text class="dg-label" x="376" y="122" text-anchor="start">NTP= 指定伺服器</text>
+<rect class="dg-mask" x="644" y="177" width="60.2" height="16" rx="2"/><text class="dg-label" x="648" y="190" text-anchor="start">UTC 時間</text>
+<rect class="dg-mask" x="487.5" y="283" width="33" height="16" rx="2"/><text class="dg-label" x="504" y="296" text-anchor="middle">換算</text>
+<text class="dg-note" x="0" y="176" text-anchor="start">系統時鐘裡只存一份 UTC 時間</text>
+<text class="dg-note" x="0" y="196" text-anchor="start">時區只決定「怎麼顯示」</text>
+</svg>
+          </div>
+          <figcaption>圖 1　上面一排是校時：校時服務向網路上的 NTP 伺服器問時間，校正系統時鐘。設定檔決定問哪一台伺服器。下面一排是時區：系統時鐘裡只有 UTC，時區決定怎麼換算成當地時間。綠色兩格是你要改的地方。</figcaption>
+        </figure>
+        <p>圖裡綠色的兩格，就是這項能力要動手改的地方。</p>
+        <h3>時區和時間是兩回事</h3>
+        <p>系統內部只存一份標準時間，叫 UTC（Coordinated Universal Time，世界協調時間，不分地區，可以當成「格林威治那邊的鐘」）。時區只管「顯示的時候加減幾個小時」，所以改時區不會改變時間本身。實測把時區從 UTC 換成 <code>Asia/Taipei</code> 後，<code>date -u</code> 顯示的 UTC 時間沒變，<code>date</code> 顯示的當地時間多了 8 小時。</p>
+        <p>時區設定的實體只是一個連結（類似捷徑）：<code>/etc/localtime</code> 指向 <code>/usr/share/zoneinfo/Asia/Taipei</code> 這類檔案，另外 <code>/etc/timezone</code> 記著名稱。</p>
+        <h3>兩套校時軟體：timesyncd 與 chrony</h3>
+        <p>Linux 上常見兩套負責校時的程式。題目沒指定時，先看這台機器現在跑的是哪一套（<code>systemctl is-active systemd-timesyncd chrony</code>），沿用它。</p>
+        <div class="table-wrap"><table>
+          <thead><tr><th></th><th>systemd-timesyncd</th><th>chrony</th></tr></thead>
+          <tbody>
+            <tr><td>特色</td><td>很輕量，只能當「用戶端」：向別人問時間，不能當別人的時間伺服器</td><td>功能完整：可以當用戶端，也可以當別人的時間伺服器，能查看的狀態資訊也比較多</td></tr>
+            <tr><td>Ubuntu 24.04</td><td>預設已安裝、已啟動（實測）</td><td>預設沒裝（實測 <code>dpkg -l chrony</code> 顯示未安裝），要自己 <code>apt install chrony</code></td></tr>
+            <tr><td>設定檔</td><td><code>/etc/systemd/timesyncd.conf</code>，以及 <code>/etc/systemd/timesyncd.conf.d/*.conf</code>；伺服器寫在 <code>NTP=</code></td><td><code>/etc/chrony/chrony.conf</code>，以及 <code>/etc/chrony/sources.d/*.sources</code>；伺服器寫成 <code>server</code> 或 <code>pool</code> 開頭的行</td></tr>
+            <tr><td>查狀態</td><td><code>timedatectl timesync-status</code></td><td><code>chronyc sources</code>、<code>chronyc tracking</code></td></tr>
+            <tr><td>服務名稱</td><td><code>systemd-timesyncd</code></td><td><code>chrony</code>（別名 <code>chronyd</code>）</td></tr>
+          </tbody>
+        </table></div>
+        <p>兩個套件互斥，裝一套就會移除另一套。實測在 24.04 上 <code>apt install chrony</code> 會把 systemd-timesyncd 一起移除，之後 <code>timedatectl timesync-status</code> 會報錯（這個指令只對 timesyncd 有用）。<code>timedatectl</code> 本身兩套都能用，所以時區和「自動校時開關」不管用哪一套，指令都一樣。</p>
+        <p>官方文件（About time synchronization）寫 Ubuntu 25.10 起預設改成 chrony，24.04 還是 timesyncd。這點沒有實測，因為測試機是 24.04。本站題目的環境是 24.04，驗收兩套都接受。</p>
+
+        <h2 id="commands">3. 常用指令與設定檔</h2>
+        <p>下表的 <code>Asia/Taipei</code>、<code>time.cloudflare.com</code> 是範例，實際操作時換成題目給的值。</p>
+        <div class="table-wrap"><table>
+          <thead><tr><th>要做的事</th><th>指令</th></tr></thead>
+          <tbody>
+            <tr><td>看時間、時區、校時狀態</td><td><code>timedatectl</code>（<code>Time zone</code> 是時區，<code>NTP service</code> 是自動校時開關，<code>System clock synchronized</code> 是目前有沒有對準）</td></tr>
+            <tr><td>查時區名稱</td><td><code>timedatectl list-timezones | grep Taipei</code>（24.04 實測共 497 個名稱）</td></tr>
+            <tr><td>設時區</td><td><code>timedatectl set-timezone Asia/Taipei</code>（名稱拼錯會報錯，不會亂設）</td></tr>
+            <tr><td>打開／關閉自動校時</td><td><code>timedatectl set-ntp true</code>、<code>timedatectl set-ntp false</code>（同時控制「現在有沒有在跑」和「開機會不會啟動」）</td></tr>
+            <tr><td>看 timesyncd 的伺服器設定</td><td><code>timedatectl show-timesync</code>：<code>SystemNTPServers</code> 是你設定的，<code>FallbackNTPServers</code> 是備用的</td></tr>
+            <tr><td>看最近一次校時的結果</td><td><code>timedatectl timesync-status</code>：<code>Server</code> 是問的伺服器，<code>Offset</code> 是本機和伺服器差多少，<code>Packet count</code> 是收過幾次回應</td></tr>
+            <tr><td>看合併後的 timesyncd 設定</td><td><code>systemd-analyze cat-config systemd/timesyncd.conf</code></td></tr>
+            <tr><td>手動調時間</td><td><code>timedatectl set-time '2030-01-01 12:00:00'</code>（自動校時開著時會被拒絕）</td></tr>
+            <tr><td>暫時用別的時區看一下時間</td><td><code>TZ=Asia/Tokyo date</code>（只影響這一行指令，不改系統設定）</td></tr>
+            <tr><td>chrony：看來源與偏差</td><td><code>chronyc sources</code>、<code>chronyc tracking</code>；改了 <code>sources.d</code> 之後 <code>chronyc reload sources</code></td></tr>
+          </tbody>
+        </table></div>
+        <p>先講 timesyncd 的設定檔。預設的 <code>/etc/systemd/timesyncd.conf</code> 裡每個項目都被 <code>#</code> 註解掉了，所以 <code>NTP=</code> 預設是空的，實測這時用的是備用伺服器 <code>ntp.ubuntu.com</code>。官方建議不要改原檔，而是在 <code>/etc/systemd/timesyncd.conf.d/</code> 放一個副檔名是 <code>.conf</code> 的檔案（這種放在旁邊補充設定的小檔案叫 drop-in）。</p>
+        <p><code>FallbackNTP=</code>（備用）和 <code>NTP=</code> 不一樣：只有沒設 <code>NTP=</code> 的時候才會用到備用。題目要你「改用某台伺服器」，寫的是 <code>NTP=</code>。實測 <code>NTP=</code> 寫了一個不存在的名稱後，<code>timesync-status</code> 的 <code>Server</code> 是 <code>n/a</code>、<code>Packet count</code> 是 0，沒有自動換成備用伺服器。</p>
+        <p>手動調時間（<code>set-time</code>）和自動校時互斥，下一段會親手試。另外，實測 cloud 映像檔沒有 <code>hwclock</code> 指令（<code>command not found</code>）。<code>timedatectl</code> 顯示的 <code>RTC time</code> 是主機板上的硬體時鐘，<code>RTC in local TZ: no</code> 代表它存的是 UTC，一般不用動。</p>
+
+        <h2 id="steps">4. 實作步驟</h2>
+        <p>下面以 timesyncd 為主，把題目的三件事做一遍：時區 <code>Asia/Taipei</code>、伺服器 <code>time.cloudflare.com</code>、打開自動校時。全部以 root（系統管理員帳號）執行，先打 <code>sudo -i</code> 切換成 root。流程如下：</p>
+        <figure class="fig">
+          <div class="fig__wrap">
+<svg viewBox="0 0 736 336" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="n2-steps-title n2-steps-desc">
+<title id="n2-steps-title">設定時區與校時的步驟</title>
+<desc id="n2-steps-desc">先看現況，依序設時區、指定校時伺服器、打開自動校時，再驗證；驗證不對就回頭查原因，都對就重開機後再驗一次。</desc>
+<defs><marker id="n2-steps-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head" points="0 0, 8 3, 0 6"/></marker></defs>
+<line class="dg-line" x1="192" y1="52" x2="272" y2="52" marker-end="url(#n2-steps-arrow)"/>
+<line class="dg-line" x1="464" y1="52" x2="544" y2="52" marker-end="url(#n2-steps-arrow)"/>
+<line class="dg-line" x1="640" y1="80" x2="640" y2="150" marker-end="url(#n2-steps-arrow)"/>
+<line class="dg-line" x1="544" y1="178" x2="464" y2="178" marker-end="url(#n2-steps-arrow)"/>
+<line class="dg-line" x1="272" y1="178" x2="192" y2="178" marker-end="url(#n2-steps-arrow)"/>
+<line class="dg-line" x1="96" y1="138" x2="96" y2="80" marker-end="url(#n2-steps-arrow)"/>
+<line class="dg-line" x1="96" y1="218" x2="96" y2="258" marker-end="url(#n2-steps-arrow)"/>
+<rect class="dg-mask" x="0" y="24" width="192" height="56" rx="6"/><rect class="dg-box" x="0" y="24" width="192" height="56" rx="6"/>
+<text class="dg-name" x="96" y="46" text-anchor="middle">1 看現況</text><text class="dg-sub" x="96" y="64" text-anchor="middle">timedatectl</text>
+<rect class="dg-mask" x="272" y="24" width="192" height="56" rx="6"/><rect class="dg-focal" x="272" y="24" width="192" height="56" rx="6"/>
+<text class="dg-name" x="368" y="46" text-anchor="middle">2 設時區</text><text class="dg-sub" x="368" y="64" text-anchor="middle">set-timezone</text>
+<rect class="dg-mask" x="544" y="24" width="192" height="56" rx="6"/><rect class="dg-focal" x="544" y="24" width="192" height="56" rx="6"/>
+<text class="dg-name" x="640" y="46" text-anchor="middle">3 指定校時伺服器</text><text class="dg-sub" x="640" y="64" text-anchor="middle">NTP= 寫進 drop-in 檔</text>
+<rect class="dg-mask" x="544" y="150" width="192" height="56" rx="6"/><rect class="dg-box" x="544" y="150" width="192" height="56" rx="6"/>
+<text class="dg-name" x="640" y="172" text-anchor="middle">4 打開自動校時</text><text class="dg-sub" x="640" y="190" text-anchor="middle">set-ntp true、restart</text>
+<rect class="dg-mask" x="272" y="150" width="192" height="56" rx="6"/><rect class="dg-box" x="272" y="150" width="192" height="56" rx="6"/>
+<text class="dg-name" x="368" y="172" text-anchor="middle">5 驗證</text><text class="dg-sub" x="368" y="190" text-anchor="middle">用 timedatectl 看</text>
+<polygon class="dg-mask" points="0,178 96,138 192,178 96,218"/><polygon class="dg-box" points="0,178 96,138 192,178 96,218"/>
+<text class="dg-name" x="96" y="176" text-anchor="middle">都對嗎？</text>
+<rect class="dg-mask" x="0" y="258" width="192" height="56" rx="6"/><rect class="dg-box" x="0" y="258" width="192" height="56" rx="6"/>
+<text class="dg-name" x="96" y="280" text-anchor="middle">6 重開機後再驗</text><text class="dg-sub" x="96" y="298" text-anchor="middle">重跑第 5 步</text>
+<rect class="dg-mask" x="100" y="103" width="70.5" height="16" rx="2"/><text class="dg-label" x="104" y="116" text-anchor="start">否，查原因</text>
+<rect class="dg-mask" x="100" y="231" width="20.5" height="16" rx="2"/><text class="dg-label" x="104" y="244" text-anchor="start">是</text>
+<text class="dg-note" x="232" y="296" text-anchor="start">實考通常是 2、3、4 三件事；5、6 是自己確認。</text>
+</svg>
+          </div>
+          <figcaption>圖 2　先看現況，依序設時區、指定伺服器、打開自動校時，然後驗證。驗證不對就回頭查原因，都對就重開機再驗一次。</figcaption>
+        </figure>
+        <h3>4-1 先看現況</h3>
+        <p>動手之前先看現在的狀態。第一行看時間、時區與自動校時；第二行只列出伺服器相關的欄位；第三行看校時服務有沒有設成開機自動啟動；最後一行確認 man page（說明手冊，考場可以查）在不在。這四行只是查看，不會改任何東西。</p>
+<pre data-run><code>timedatectl
+timedatectl show-timesync | grep NTPServers
+systemctl is-enabled systemd-timesyncd
+man -w timesyncd.conf</code></pre>
+        <p>成功的樣子：<code>NTP service: active</code>；<code>FallbackNTPServers=ntp.ubuntu.com</code>（還沒有 <code>SystemNTPServers</code> 那一行，因為你還沒設定）；<code>enabled</code>；最後印出 man page 的檔案位置。</p>
+        <h3>4-2 把環境調成題目一開始的樣子</h3>
+        <p>本站練習機一開始的時區是 <code>Etc/UTC</code>，自動校時是關著的。乾淨的機器不一定是這樣，所以先照題目的起點設一遍，後面的操作才跟考場一樣。前兩行是設定，後兩行是確認：應該看到 <code>Etc/UTC</code>、<code>NTP service: inactive</code>、<code>disabled</code>。</p>
+<pre data-run><code>timedatectl set-timezone Etc/UTC
+timedatectl set-ntp false
+timedatectl | grep -E 'Time zone|NTP service'
+systemctl is-enabled systemd-timesyncd || true</code></pre>
+        <p>最後一行加 <code>|| true</code>，是因為 <code>is-enabled</code> 回答 <code>disabled</code> 時結束碼不是 0，不加的話整段腳本會在這裡停下來。</p>
+        <h3>4-3 設時區</h3>
+        <p>時區名稱要先查，不要用猜的。第一行列出名稱裡有 Taipei 或 Tokyo 的時區；第二行設定；第三行確認 <code>Time zone</code> 變成 <code>Asia/Taipei (CST, +0800)</code>；第四、五行比較 UTC 時間和當地時間，兩者差 8 小時；<code>TZ=</code> 那行只對這一行指令換成東京時間，不改系統設定；最後兩行看時區設定的實體（連結與名稱檔）。</p>
+<pre data-run><code>timedatectl list-timezones | grep -E 'Taipei|Tokyo'
+timedatectl set-timezone Asia/Taipei
+timedatectl | grep 'Time zone'
+date -u
+date
+TZ=Asia/Tokyo date
+ls -l /etc/localtime
+cat /etc/timezone</code></pre>
+        <p>想看名稱打錯會怎樣，可以故意少打一個字。系統會拒絕並說名稱不存在，原本的時區不會被改掉：</p>
+<pre data-run><code>timedatectl set-timezone Asia/Taipe || true
+timedatectl | grep 'Time zone'</code></pre>
+        <p>第一行應該印出 <code>Failed to set time zone: Invalid or not installed time zone 'Asia/Taipe'</code>，第二行仍是 <code>Asia/Taipei</code>。</p>
+        <h3>4-4 指定校時伺服器</h3>
+        <p>建立一個 drop-in 檔案，裡面只有兩行：<code>[Time]</code> 是區段名稱（沒有它，下面那行會被忽略），<code>NTP=</code> 後面接伺服器名稱，要寫多台就用空白隔開。最後一行把合併後的設定印出來，<code>grep</code> 濾掉註解與空行，方便看。成功的樣子是看得到 <code>NTP=time.cloudflare.com</code>。</p>
+<pre data-run><code>mkdir -p /etc/systemd/timesyncd.conf.d
+cat &gt; /etc/systemd/timesyncd.conf.d/ntp.conf &lt;&lt;'EOF'
+[Time]
+NTP=time.cloudflare.com
+EOF
+systemd-analyze cat-config systemd/timesyncd.conf | grep -v '^#' | grep -v '^$'</code></pre>
+        <p>輸出會有兩個 <code>[Time]</code>：一個來自原本的 <code>timesyncd.conf</code>（內容全被註解掉，只剩區段名稱），一個來自你的 drop-in 檔。</p>
+        <h3>4-5 打開自動校時並讓設定生效</h3>
+        <p><code>timedatectl set-ntp true</code> 會把校時服務設成開機自動啟動，並且現在就啟動。服務如果已經在跑，不會自己重讀設定檔，所以要再 <code>restart</code>（重新啟動服務）一次。<code>sleep 5</code> 是等它連上伺服器，最後兩行看結果。</p>
+<pre data-run><code>timedatectl set-ntp true
+systemctl restart systemd-timesyncd
+sleep 5
+timedatectl show-timesync | grep -E 'SystemNTPServers|ServerName'
+timedatectl timesync-status</code></pre>
+        <p>成功的樣子：<code>SystemNTPServers=time.cloudflare.com</code>，<code>ServerName=time.cloudflare.com</code>，<code>timesync-status</code> 的 <code>Server</code> 那一行有 <code>time.cloudflare.com</code>，<code>Packet count</code> 至少是 1。<code>Offset</code> 是本機時鐘和伺服器的差距。剛開機後的第一次校時可能差好幾百毫秒到幾秒（這次實測是 +1.27 秒），之後會縮到幾毫秒。</p>
+        <h3>4-6 驗證</h3>
+        <p>把題目要求的三件事再看一遍：時區、自動校時（<code>NTP service: active</code>、<code>System clock synchronized: yes</code>）、服務開機自動啟動（<code>enabled</code>）而且正在執行（<code>active</code>）。</p>
+<pre data-run><code>timedatectl
+systemctl is-enabled systemd-timesyncd
+systemctl is-active systemd-timesyncd</code></pre>
+        <h3>4-7 試試手動調時間（會被拒絕）</h3>
+        <p>自動校時開著時，系統不讓你手動調時間，以免兩邊打架。這一步只是讓你看到錯誤訊息。題目要的是設時區與校時，用不到手動調時間。</p>
+<pre data-run><code>timedatectl set-time '2030-01-01 12:00:00' || true
+date</code></pre>
+        <p>第一行應該印出 <code>Failed to set time: Automatic time synchronization is enabled</code>，<code>date</code> 還是正確的現在時間。</p>
+        <div class="box box--tip"><span class="box__label">題目指定用 chrony 時</span><p>上面是 timesyncd 的做法。題目明講要用 chrony 的話，做法如下。這段沒有放進本篇的自動測試，因為 chrony 會把 timesyncd 移除，兩套無法在同一台機器上依序測。我們另外開了一台新的測試機，把下面的指令實際跑過一遍（chrony 4.5）。<code>sources.d</code> 裡的檔案不用重啟服務，<code>chronyc reload sources</code> 就會生效，下面為求保險直接 restart。</p>
+<pre>apt install -y chrony
+echo 'server time.cloudflare.com iburst' &gt; /etc/chrony/sources.d/lab.sources
+systemctl restart chrony
+chronyc waitsync 30 0.1 0 2
+chronyc sources
+timedatectl | grep 'NTP service'</pre>
+        <p><code>chronyc waitsync</code> 是等 chrony 校準好才往下走，不加的話 <code>chronyc sources</code> 會看得太早。四個數字依序是：最多試 30 次、時間差要小於 0.1 秒、不限制誤差範圍（0）、每 2 秒試一次。實測 restart 後立刻 <code>chronyc sources</code>，列表上全是 <code>^?</code>（還沒連上），<code>time.cloudflare.com</code> 甚至還沒出現，也沒有 <code>^*</code>；要等幾秒到幾十秒（這台測試機約 8 秒，另一次約 30 秒，看 DNS 解析快慢）才會出現。</p>
+        <p>成功的樣子：<code>chronyc sources</code> 的列表裡有 <code>time.cloudflare.com</code>，<code>^*</code> 開頭的那一行代表「目前正在用它校時」（chrony 會從所有來源挑一個最好的，實測 <code>^*</code> 也可能落在預設 <code>pool</code> 的某台，cloudflare 那行顯示 <code>^+</code> 或 <code>^-</code> 也算正常，只要它出現在列表裡就是設定有生效）；<code>NTP service: active</code>。<code>iburst</code> 的意思是剛啟動時連問幾次，比較快對準。裝完 chrony 預設就會開機自動啟動。預設的 <code>/etc/chrony/chrony.conf</code> 本來就有幾行 <code>pool</code>（Ubuntu 的公用伺服器），不刪也不影響題目要求的那一台。要完全只用那一台，就把 <code>pool</code> 開頭的行加 <code>#</code> 註解掉再 restart。</p></div>
+
+        <h2 id="persist">5. 讓設定撐過重開機</h2>
+        <ul>
+          <li><strong>時區</strong>：<code>timedatectl set-timezone</code> 改的是 <code>/etc/localtime</code> 這個連結與 <code>/etc/timezone</code>，都是檔案，重開機後還在。</li>
+          <li><strong>校時伺服器</strong>：寫在 <code>/etc/systemd/timesyncd.conf.d/*.conf</code>，也是檔案，重開機後還在。重點是檔案要放對地方、副檔名要是 <code>.conf</code>、要有 <code>[Time]</code> 那一行，不然會被忽略（見下一段）。</li>
+          <li><strong>自動校時開著</strong>：<code>timedatectl set-ntp true</code> 做的事等於 <code>systemctl enable --now</code>（設成開機自動啟動，並且現在就啟動）。實測 <code>set-ntp false</code> 之後服務是 <code>disabled</code>、<code>inactive</code>，<code>set-ntp true</code> 之後是 <code>enabled</code>、<code>active</code>，這個狀態同樣會被記住。</li>
+          <li>只做 <code>systemctl start systemd-timesyncd</code> 沒做 <code>enable</code>，重開機後服務就不會起來。用 <code>set-ntp true</code> 一次做完最保險。</li>
+          <li>做完先自己確認一次：<code>timedatectl</code>（時區與 <code>NTP service</code>）、<code>timedatectl show-timesync</code>（<code>SystemNTPServers</code>）、<code>systemctl is-enabled</code>。本篇的自動測試會在重開機後再檢查這幾項。</li>
+        </ul>
+
+        <h2 id="trouble">6. 常見錯誤</h2>
+        <p>下面的訊息都是在 Ubuntu 24.04 測試機上實際弄出來的。</p>
+        <div class="table-wrap"><table>
+          <thead><tr><th>現象</th><th>原因與處理</th></tr></thead>
+          <tbody>
+            <tr><td><code>Failed to set time zone: Invalid or not installed time zone 'Asia/Taipe'</code></td><td>時區名稱拼錯。用 <code>timedatectl list-timezones | grep 關鍵字</code> 查正確的名稱。</td></tr>
+            <tr><td><code>Failed to set time: Automatic time synchronization is enabled</code></td><td>自動校時開著，系統不讓手動調時間。題目要的是設時區與校時，用不到手動調時間。</td></tr>
+            <tr><td><code>NTP service: inactive</code></td><td>自動校時沒開。執行 <code>timedatectl set-ntp true</code>。</td></tr>
+            <tr><td>設了 <code>NTP=</code>，但 <code>show-timesync</code> 沒有 <code>SystemNTPServers</code>，<code>ServerName</code> 還是 <code>ntp.ubuntu.com</code></td><td>設定被忽略了。常見三個原因：檔案副檔名不是 <code>.conf</code>（實測 <code>ntp.cfg</code> 完全不讀）；少了 <code>[Time]</code> 那一行（日誌會寫 <code>Assignment outside of section. Ignoring.</code>）；項目名稱拼錯，例如寫成 <code>NPT=</code>（日誌會寫 <code>Unknown key name 'NPT' in section 'Time', ignoring.</code>）。日誌用 <code>journalctl -u systemd-timesyncd</code> 看。</td></tr>
+            <tr><td>改了設定檔，<code>show-timesync</code> 還是舊的</td><td>沒有 <code>systemctl restart systemd-timesyncd</code>。實測改完檔案立刻看，<code>SystemNTPServers</code> 仍是舊值，restart 之後才會換。</td></tr>
+            <tr><td><code>timesync-status</code> 的 <code>Packet count: 0</code></td><td>一個回應都沒收到。伺服器名稱寫錯（解析不到）時 <code>Server</code> 欄會是 <code>n/a</code>；防火牆擋住往外的 UDP 123 時，<code>Server</code> 欄有位址，但 <code>Packet count</code> 一樣是 0（兩種都實測過）。先用 <code>getent hosts 伺服器名稱</code> 看名稱查不查得到。</td></tr>
+            <tr><td><code>timedatectl timesync-status</code> 出現 <code>Failed to query server: The name org.freedesktop.timesync1 was not provided by any .service files</code></td><td>這台機器沒有 timesyncd（例如裝了 chrony 之後）。改用 <code>chronyc sources</code>。</td></tr>
+            <tr><td><code>chronyc</code> 回 <code>506 Cannot talk to daemon</code></td><td>chrony 服務沒在跑。實測停掉服務時會這樣，服務還在 <code>activating</code>（剛啟動）時也會。用 <code>systemctl status chrony</code> 看狀態。</td></tr>
+            <tr><td>裝了 chrony，<code>systemctl status systemd-timesyncd</code> 說找不到</td><td>apt 安裝 chrony 時把 timesyncd 移除了，這是正常的。</td></tr>
+          </tbody>
+        </table></div>
+
+        <h2 id="docs">7. 考場上查哪裡</h2>
+        <ul>
+          <li><code>man timedatectl</code>（man 是指令的說明手冊，打 <code>man 名稱</code> 就能看）：<code>set-timezone</code>、<code>set-ntp</code>、<code>timesync-status</code> 的用法。</li>
+          <li><code>man timesyncd.conf</code>：<code>NTP=</code> 與 <code>FallbackNTP=</code> 的差別，以及設定檔會讀哪些資料夾。</li>
+          <li><code>man chrony.conf</code>、<code>man chronyc</code>：chrony 的設定與指令（要先裝 chrony 才有這兩份）。</li>
+          <li><code>/etc/systemd/timesyncd.conf</code> 檔案本身：裡面列了所有可設的項目，都被註解起來，可以直接複製來改。</li>
+          <li><code>timedatectl list-timezones</code>：時區名稱不確定就在這裡查。</li>
+        </ul>
+        <h3>延伸閱讀（考試時不能用，平常學習用）</h3>
+        <ul>
+          <li><a href="https://documentation.ubuntu.com/server/how-to/networking/timedatectl-and-timesyncd/" target="_blank" rel="noopener">Ubuntu Server 文件：用 timedatectl 與 timesyncd 同步時間</a></li>
+          <li><a href="https://documentation.ubuntu.com/server/how-to/networking/chrony-client/" target="_blank" rel="noopener">Ubuntu Server 文件：用 chrony 同步時間</a></li>
+          <li><a href="https://documentation.ubuntu.com/server/explanation/networking/about-time-synchronisation/" target="_blank" rel="noopener">Ubuntu Server 文件：關於時間同步（觀念說明）</a></li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man1/timedatectl.1.html" target="_blank" rel="noopener">Ubuntu man page：timedatectl</a></li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man5/timesyncd.conf.5.html" target="_blank" rel="noopener">Ubuntu man page：timesyncd.conf</a></li>
+        </ul>
+
+        <h2 id="rhel">8. RHEL 系差異</h2>
+        <div class="box box--rhel"><span class="box__label">RHEL／Rocky／Alma 9 跟 Ubuntu 不一樣的地方</span>
+          <ul>
+            <li><code>timedatectl</code> 的用法（<code>set-timezone</code>、<code>set-ntp</code>、<code>list-timezones</code>）與 Ubuntu 相同，因為它是 systemd 的一部分。</li>
+            <li>RHEL 系預設用 chrony 校時，服務叫 <code>chronyd</code>，設定檔是 <code>/etc/chrony.conf</code>（不是 Ubuntu 的 <code>/etc/chrony/chrony.conf</code>），伺服器同樣寫成 <code>server</code>／<code>pool</code> 行，改完 <code>systemctl restart chronyd</code>，用 <code>chronyc sources</code> 確認。Fedora 45 實測：chrony 預裝且 <code>chronyd</code> 開機自動啟動，沒有 <code>/etc/chrony/</code> 資料夾；把 <code>/etc/chrony.conf</code> 的 <code>pool</code> 行換成 <code>server time.cloudflare.com iburst</code>、重啟 <code>chronyd</code> 後，<code>chronyc sources</code> 那一行開頭出現 <code>^*</code>（正在用它校時），<code>timedatectl</code> 也顯示已同步。</li>
+            <li>RHEL 系沒有 timesyncd 的 <code>NTP=</code> 設定檔那一套寫法。Fedora 45 實測：<code>systemd-timesyncd</code> 套件沒裝，服務是停用狀態，校時全交給 chronyd，伺服器只能寫在 <code>/etc/chrony.conf</code>。</li>
+          </ul>
+        </div>
+
+        <h2 id="quiz">9. 自我檢查</h2>
+        <div class="quiz">
+          <details><summary>題目要「改用 time.cloudflare.com 校時」，在 <code>timesyncd.conf</code> 該改哪一個項目？<code>FallbackNTP=</code> 可以嗎？</summary><p>要寫 <code>NTP=time.cloudflare.com</code>（最好放在 <code>timesyncd.conf.d/</code> 的 <code>.conf</code> 檔，並有 <code>[Time]</code> 區段）。<code>FallbackNTP=</code> 是沒設 <code>NTP=</code> 時才用的備用，不是這題要的。改完要 <code>systemctl restart systemd-timesyncd</code>，用 <code>timedatectl show-timesync</code> 看 <code>SystemNTPServers</code> 確認。</p></details>
+          <details><summary><code>timedatectl</code> 顯示 <code>NTP service: inactive</code>，怎麼打開，而且重開機後也還開著？</summary><p><code>timedatectl set-ntp true</code>。它會把校時服務設成開機自動啟動並立刻啟動，所以重開機後也還開著。用 <code>systemctl is-enabled systemd-timesyncd</code> 與 <code>is-active</code> 確認。</p></details>
+          <details><summary>想手動把時間調到 2030 年，<code>timedatectl set-time</code> 回「Automatic time synchronization is enabled」，怎麼辦？</summary><p>這是正常的保護：自動校時開著，就不讓手動調。要調就得先 <code>timedatectl set-ntp false</code>。但題目要的是設時區與校時，用不到手動調時間。</p></details>
+        </div>
+
+        <h2 id="practice">10. 去練習</h2>
+        <p>下面的題目是一台 Ubuntu（node01），時區一開始是 UTC，自動校時是關著的。驗收時會重開機，確認設定撐得過重開機。</p>
+
+        <div class="related" id="related"></div>
+        <div class="note__next" id="note-next"></div>
+      </article>
+    </div>
+  </main>
+
+  <footer class="footer">
+    <div class="footer__inner">
+      本筆記依 systemd 255.4（Ubuntu 24.04）的 man page、chrony 4.5 與實機操作撰寫，2026-12-10 在 Ubuntu 24.04 測試機執行過全部標示的指令並重開機確認。 本站為個人練習用途，與 Linux Foundation、Canonical、Red Hat 無關。
+    </div>
+  </footer>
+</body>
+</html>

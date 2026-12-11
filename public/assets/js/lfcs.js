@@ -72,7 +72,7 @@ window.LFCS = (() => {
   ];
 
   // 已寫好的學習筆記（learn/<編號>.html）。還沒寫的頁面在清單上顯示「撰寫中」，其他頁面不放連結。
-  const NOTES = new Set(["B3", "S1", "N1"]);
+  const NOTES = new Set(["B1", "B2", "B3", "B4", "B5", "B6", "S1", "N1", "S2", "S3", "S4", "S5", "S6", "S7", "U1", "U2", "U3", "U4", "U5", "N2", "N3", "N4", "N5", "N6", "N7", "N8", "O1", "O2", "O3", "O4", "O5", "O6", "O7", "O8", "E1", "E2", "E3", "E4", "E5", "E6"]);
 
   const all = () => [
     ...BASICS.map(([id, zh, en]) => ({ id, zh, en, domain: "基礎篇" })),
@@ -81,22 +81,22 @@ window.LFCS = (() => {
   const find = (id) => all().find((c) => c.id === id) || null;
   const hasNote = (id) => NOTES.has(id);
 
-  // 已讀紀錄：和練習進度一樣只存在這個瀏覽器
-  const READ_KEY = "lp.read.v1";
-  function readAll() {
+  // 讀完確認：使用者在基礎學習清單上自己打勾（2026-12-10 起取代「讀到最後自動記成已讀」），只存在這個瀏覽器
+  const CHECK_KEY = "lp.check.v1";
+  function checkedAll() {
     try {
-      const v = JSON.parse(localStorage.getItem(READ_KEY) || "{}");
+      const v = JSON.parse(localStorage.getItem(CHECK_KEY) || "{}");
       return v && typeof v === "object" && !Array.isArray(v) ? v : {};
     } catch {
       return {};
     }
   }
-  function markRead(id) {
-    const all = readAll();
-    if (all[id]) return;
-    all[id] = new Date().toISOString();
-    try { localStorage.setItem(READ_KEY, JSON.stringify(all)); } catch { /* 存不了就算了 */ }
+  function setChecked(id, on) {
+    const all = checkedAll();
+    if (on) all[id] = new Date().toISOString();
+    else delete all[id];
+    try { localStorage.setItem(CHECK_KEY, JSON.stringify(all)); } catch { /* 存不了就算了 */ }
   }
 
-  return { DOMAINS, BASICS, all, find, hasNote, readAll, markRead };
+  return { DOMAINS, BASICS, all, find, hasNote, checkedAll, setChecked };
 })();

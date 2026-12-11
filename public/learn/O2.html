@@ -1,0 +1,301 @@
+<!doctype html>
+<!-- 學習筆記 O2：程序與服務排錯。指令區塊標 data-run 的會由 scripts/run-note.js 抽出來在測試機上實際執行。 -->
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>O2 程序與服務排錯｜基礎學習｜opskata 維運修煉場</title>
+  <link rel="icon" href="../assets/img/terminal-window.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../assets/css/style.css">
+  <script src="../assets/js/theme.js"></script>
+  <script src="../assets/js/lfcs.js" defer></script>
+  <script src="../assets/js/progress.js" defer></script>
+  <script src="../assets/js/note.js" defer></script>
+</head>
+<body>
+  <header class="nav">
+    <div class="nav__inner">
+      <a class="nav__brand" href="../"><span class="nav__dot" aria-hidden="true"></span>opskata 維運修煉場</a>
+      <span class="pill">預覽版</span>
+      <nav class="nav__menu" aria-label="主選單">
+        <a class="nav__link" href="./" aria-current="page">基礎學習</a>
+        <a class="nav__link" href="../practice.html">題目練習</a>
+        <a class="nav__link" href="../exam.html">模擬考</a>
+      </nav>
+      <span class="nav__spacer"></span>
+    </div>
+  </header>
+
+  <main class="page">
+    <div class="note-layout">
+      <nav class="note-toc" id="note-toc" aria-label="本頁目錄"></nav>
+      <article class="note" data-comp="O2">
+        <p class="note__crumb"><a href="./">基礎學習</a> › 維運部署</p>
+        <h1 class="note__title">程序與服務排錯：服務起不來、CPU 被吃光怎麼辦</h1>
+        <p class="note__en">O2 · Diagnose, identify, manage, and troubleshoot processes and services</p>
+        <div class="note__meta"><span class="pill">維運部署・權重 25%</span><span class="pill">Ubuntu 24.04 實測</span><span class="pill">約 20 分鐘</span></div>
+
+
+        <h2 id="exam">1. 這項能力考什麼</h2>
+        <p>這項能力有兩個畫面：一個服務（在背景一直跑的程式，例如網站伺服器）起不來，你要找出原因並修好；或是機器變慢，你要找出是哪個程序（process，一個正在執行的程式）把 CPU 吃光，再讓它結束。</p>
+        <p>實考題目是英文，通常長這樣：</p>
+        <ul>
+          <li>「The service foo fails to start. Find the cause, fix it, and make sure it starts at boot.」（服務 foo 起不來，找原因、修好，並設成開機自動啟動。）</li>
+          <li>「Identify the process using the most CPU and terminate it.」（找出最吃 CPU 的程序並結束它。）</li>
+          <li>「Change the priority of process …」（調整某個程序的優先順序。）</li>
+        </ul>
+        <p>看到下列字眼就是這一項：</p>
+        <ul>
+          <li><code>systemctl status</code>、<code>journalctl</code>、<code>failed</code>、<code>troubleshoot</code></li>
+          <li><code>kill</code>、<code>terminate</code>、<code>PID</code>、<code>nice</code>／<code>renice</code>（優先順序）</li>
+          <li><code>enable</code>／<code>start at boot</code>（開機自動啟動）</li>
+        </ul>
+        <p>批改看結果：服務有沒有在跑、有沒有設成開機自動啟動、那個程序還在不在；有些題目還要你把程序名稱寫進指定的檔案。</p>
+
+        <h2 id="concept">2. 觀念</h2>
+        <p>程序是「正在跑的一個程式」，每個程序有一個編號叫 PID（process ID）。服務是一種長時間待在背景的程序，由 systemd（管理開機與服務的系統）負責啟動、停止、失敗時記錄。每個服務由一個「單元檔」（unit file，副檔名 <code>.service</code>）描述，裡面最重要的一行是 <code>ExecStart=</code>：要執行哪個程式。</p>
+        <p>服務起不來時，systemd 會把原因濃縮成一個結束碼，記在 <code>systemctl status</code> 與紀錄裡。實測與常考的幾種：</p>
+        <div class="table-wrap"><table>
+          <thead><tr><th>看到的訊息</th><th>通常的意思</th></tr></thead>
+          <tbody>
+            <tr><td><code>status=203/EXEC</code></td><td>systemd 執行不了 <code>ExecStart</code> 指的程式：檔案沒有執行權限、路徑寫錯，或檔案開頭指定的直譯器（負責讀懂並執行那支腳本的程式，例如 <code>/bin/sh</code>、<code>python3</code>）不存在。</td></tr>
+            <tr><td><code>status=1/FAILURE</code>（或其他數字）</td><td>程式有被執行，但自己出錯離開。原因在程式自己印的錯誤，用 <code>journalctl</code> 看。實測埠被別人占用就是這樣。埠（port）是一台機器對外提供網路服務的編號，像大樓的分機號碼，一個編號同一時間只能給一個程式用。</td></tr>
+            <tr><td><code>Unit … could not be found</code></td><td>單元檔名稱打錯、放錯資料夾，或是新放的檔案還沒 <code>daemon-reload</code>。</td></tr>
+          </tbody>
+        </table></div>
+                <figure class="fig">
+          <div class="fig__wrap">
+<svg viewBox="0 0 736 236" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="o2-svc-title o2-svc-desc">
+<title id="o2-svc-title">服務起不來時的排錯順序</title>
+<desc id="o2-svc-desc">服務起不來時依序做七件事：看狀態、查紀錄找原因、對照結束碼、修好並重讀設定、重新啟動、驗證服務有回應、確認開機自動啟動。</desc>
+<defs><marker id="o2-svc-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head" points="0 0, 8 3, 0 6"/></marker><marker id="o2-svc-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head dg-head--accent" points="0 0, 8 3, 0 6"/></marker></defs>
+<line class="dg-line" x1="160" y1="52" x2="192" y2="52" marker-end="url(#o2-svc-arrow)"/>
+<line class="dg-line" x1="352" y1="52" x2="384" y2="52" marker-end="url(#o2-svc-arrow)"/>
+<line class="dg-line" x1="544" y1="52" x2="576" y2="52" marker-end="url(#o2-svc-arrow)"/>
+<line class="dg-line" x1="656" y1="80" x2="656" y2="144" marker-end="url(#o2-svc-arrow)"/>
+<line class="dg-line" x1="576" y1="172" x2="544" y2="172" marker-end="url(#o2-svc-arrow)"/>
+<line class="dg-line" x1="384" y1="172" x2="352" y2="172" marker-end="url(#o2-svc-arrow)"/>
+<rect class="dg-mask" x="0" y="24" width="160" height="56" rx="6"/><rect class="dg-box" x="0" y="24" width="160" height="56" rx="6"/>
+<text class="dg-name" x="80" y="48" text-anchor="middle">1 看狀態</text><text class="dg-sub" x="80" y="66" text-anchor="middle">systemctl status</text>
+<rect class="dg-mask" x="192" y="24" width="160" height="56" rx="6"/><rect class="dg-box" x="192" y="24" width="160" height="56" rx="6"/>
+<text class="dg-name" x="272" y="48" text-anchor="middle">2 查原因</text><text class="dg-sub" x="272" y="66" text-anchor="middle">journalctl -u 名稱</text>
+<rect class="dg-mask" x="384" y="24" width="160" height="56" rx="6"/><rect class="dg-box" x="384" y="24" width="160" height="56" rx="6"/>
+<text class="dg-name" x="464" y="48" text-anchor="middle">3 對照結束碼</text><text class="dg-sub" x="464" y="66" text-anchor="middle">203／exit-code</text>
+<rect class="dg-mask" x="576" y="24" width="160" height="56" rx="6"/><rect class="dg-box" x="576" y="24" width="160" height="56" rx="6"/>
+<text class="dg-name" x="656" y="48" text-anchor="middle">4 修好、重讀</text><text class="dg-sub" x="656" y="66" text-anchor="middle">daemon-reload</text>
+<rect class="dg-mask" x="576" y="144" width="160" height="56" rx="6"/><rect class="dg-box" x="576" y="144" width="160" height="56" rx="6"/>
+<text class="dg-name" x="656" y="168" text-anchor="middle">5 重新啟動</text><text class="dg-sub" x="656" y="186" text-anchor="middle">restart／enable --now</text>
+<rect class="dg-mask" x="384" y="144" width="160" height="56" rx="6"/><rect class="dg-focal" x="384" y="144" width="160" height="56" rx="6"/>
+<text class="dg-name" x="464" y="168" text-anchor="middle">6 驗證</text><text class="dg-sub" x="464" y="186" text-anchor="middle">curl／is-active</text>
+<rect class="dg-mask" x="192" y="144" width="160" height="56" rx="6"/><rect class="dg-box" x="192" y="144" width="160" height="56" rx="6"/>
+<text class="dg-name" x="272" y="168" text-anchor="middle">7 開機自動啟動</text><text class="dg-sub" x="272" y="186" text-anchor="middle">is-enabled</text>
+<text class="dg-note" x="0" y="228">第 3 步看不出原因時，回到第 2 步多看幾行紀錄；改過單元檔一定要 daemon-reload。</text>
+</svg>
+          </div>
+          <figcaption>圖 1　服務排錯的順序。第 3 步對照結束碼後修好，第 6 步一定要驗證服務真的有回應，第 7 步別忘了開機自動啟動。</figcaption>
+        </figure>
+        <p>另外一個常見的狀況是「失控的程序」：寫壞的程式一直繞圈，把 CPU 吃滿。結束程序的做法是用 <code>kill</code> 送一個「訊號」（signal）過去。常用兩個：<code>SIGTERM</code>（15，有禮貌地請它結束，程式可以先存檔再走，<code>kill</code> 預設送這個）和 <code>SIGKILL</code>（9，強制，程式沒有機會反應）。</p>
+        <p><code>nice</code> 值是程序的「客氣程度」，範圍 -20 到 19，數字越大越客氣、CPU 不夠時越讓別人先用。一般帳號只能把自己的程序調得更客氣，要調小（更不客氣）需要 root。</p>
+
+        <h2 id="commands">3. 常用指令與設定檔</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th>要做的事</th><th>指令</th></tr></thead>
+          <tbody>
+            <tr><td>看服務狀態（含最近幾行紀錄）</td><td><code>systemctl status 名稱</code></td></tr>
+            <tr><td>只看是否在跑／是否開機啟動</td><td><code>systemctl is-active 名稱</code>、<code>systemctl is-enabled 名稱</code></td></tr>
+            <tr><td>列出所有失敗的服務</td><td><code>systemctl list-units --failed</code></td></tr>
+            <tr><td>看某服務的完整紀錄</td><td><code>journalctl -u 名稱 --no-pager</code>（<code>-n 20</code> 只看最後 20 行、<code>-f</code> 持續追蹤、<code>-b</code> 只看這次開機後）</td></tr>
+            <tr><td>只看錯誤等級以上的紀錄</td><td><code>journalctl -p err -b</code></td></tr>
+            <tr><td>檢查單元檔有沒有問題</td><td><code>systemd-analyze verify /etc/systemd/system/名稱.service</code></td></tr>
+            <tr><td>啟動、停止、重啟</td><td><code>systemctl start／stop／restart 名稱</code></td></tr>
+            <tr><td>開機自動啟動（加 <code>--now</code> 就是現在也啟動）</td><td><code>systemctl enable --now 名稱</code>；取消用 <code>disable</code></td></tr>
+            <tr><td>改了單元檔之後，讓 systemd 重讀</td><td><code>systemctl daemon-reload</code></td></tr>
+            <tr><td>清除「failed」記號</td><td><code>systemctl reset-failed 名稱</code></td></tr>
+            <tr><td>看誰在聽某個埠</td><td><code>ss -ltnp</code>（<code>-l</code> 只列在等連線的、<code>-t</code> TCP、<code>-n</code> 用數字、<code>-p</code> 顯示程序）</td></tr>
+            <tr><td>列出程序、依 CPU 排序</td><td><code>ps -eo pid,ni,stat,%cpu,comm --sort=-%cpu</code></td></tr>
+            <tr><td>即時看誰最吃 CPU</td><td><code>top</code>（按 <code>q</code> 離開）；寫成腳本用 <code>top -b -n 1</code></td></tr>
+            <tr><td>找最吃記憶體的程序</td><td><code>ps -eo pid,comm,%mem --sort=-%mem | head</code></td></tr>
+            <tr><td>用名稱找 PID</td><td><code>pgrep -x 名稱</code>（<code>-x</code> 要求名稱完全相同，<code>-a</code> 連完整命令列一起列出）。注意程序名稱（<code>comm</code>）最多只記 15 個字元：實測名稱比 15 個字長時，<code>pgrep -x 全名</code> 會直接報錯，<code>ps</code> 的 <code>comm</code> 欄也只會顯示前 15 個字；要看完整名稱用 <code>pgrep -a</code> 或 <code>ps -eo pid,args</code></td></tr>
+            <tr><td>結束程序</td><td><code>kill PID</code>、<code>kill -9 PID</code>、<code>pkill -x 名稱</code></td></tr>
+            <tr><td>改優先順序</td><td><code>renice -n 10 -p PID</code>（執行中的程序）、<code>nice -n 10 指令</code>（開始時指定）</td></tr>
+          </tbody>
+        </table></div>
+        <p>單元檔放兩個地方：<code>/usr/lib/systemd/system/</code> 是套件附的，不要改；自己寫的或要蓋掉套件設定的放 <code>/etc/systemd/system/</code>。</p>
+
+        <h2 id="steps">4. 實作步驟</h2>
+        <p>下面全部以 root 執行，先打 <code>sudo -i</code> 切換成 root。為了讓你照著打就能重現，這裡先自己造一個壞掉的服務，再排除。這和本站的練習題是同一種故障。</p>
+        <h3>4-1 造一個「起不來」的服務</h3>
+        <p>先寫一支小腳本，它會在本機的 8100 埠開一個網頁；再寫單元檔，用 <code>ExecStart=</code> 指向它。注意腳本用 <code>chmod 644</code>，故意不給執行權限。最後啟動它，預期會失敗；<code>|| true</code> 是讓腳本在失敗時不要停下來。</p>
+<pre data-run><code>mkdir -p /srv/inventory
+echo "inventory OK" &gt; /srv/inventory/index.html
+cat &gt; /usr/local/bin/inventory &lt;&lt;'EOF'
+#!/bin/sh
+exec /usr/bin/python3 -m http.server 8100 --bind 127.0.0.1 --directory /srv/inventory
+EOF
+chmod 644 /usr/local/bin/inventory
+cat &gt; /etc/systemd/system/inventory.service &lt;&lt;'EOF'
+[Unit]
+Description=inventory internal web service
+After=network.target
+
+[Service]
+ExecStart=/usr/local/bin/inventory
+
+[Install]
+WantedBy=multi-user.target
+EOF
+systemctl daemon-reload
+systemctl start inventory || true</code></pre>
+        <h3>4-2 照順序診斷</h3>
+        <p>第一步看狀態。重點是這幾行：<code>Active: failed (Result: exit-code)</code> 代表失敗；<code>status=203/EXEC</code> 代表 systemd 執行不了那個程式；<code>Loaded</code> 那行的 <code>disabled</code> 代表也還沒設成開機自動啟動。</p>
+<pre data-run><code>systemctl status inventory --no-pager || true
+journalctl -u inventory --no-pager -n 5
+systemctl is-enabled inventory || true
+systemctl is-active inventory || true</code></pre>
+        <p>紀錄只告訴你 203/EXEC，沒有講原因。這時 <code>systemd-analyze verify</code> 會直接指出：<code>Command /usr/local/bin/inventory is not executable: Permission denied</code>（沒有執行權限）。再用 <code>ls -l</code> 確認，權限欄的開頭是 <code>-rw-r--r--</code>，沒有 <code>x</code>。</p>
+<pre data-run><code>systemd-analyze verify /etc/systemd/system/inventory.service || true
+ls -l /usr/local/bin/inventory</code></pre>
+        <h3>4-3 修好，並設成開機自動啟動</h3>
+        <p><code>chmod +x</code> 補上執行權限。<code>systemctl enable --now</code> 一次做兩件事：設成開機自動啟動（<code>enable</code>），而且現在就啟動（<code>--now</code>）。服務剛啟動需要一點時間，所以用迴圈重試 <code>curl</code>（用網址取得網頁內容的工具）最多 20 次；成功會印出 <code>inventory OK</code>。</p>
+<pre data-run><code>chmod +x /usr/local/bin/inventory
+systemctl enable --now inventory
+for i in $(seq 20); do curl -s -m 2 http://127.0.0.1:8100/ &amp;&amp; break; sleep 0.5; done
+systemctl is-enabled inventory
+systemctl is-active inventory</code></pre>
+        <h3>4-4 另一種失敗：程式自己出錯（埠被占用）</h3>
+        <p>再造第二個服務，故意也用 8100 埠。一個埠同一時間只能一個程式使用，所以它會失敗，這次的結束碼是 <code>status=1/FAILURE</code>，不是 203。原因要去紀錄裡找：紀錄裡的 <code>OSError: [Errno 98] Address already in use</code> 就是「這個埠已經有人在用」。再用 <code>ss -ltnp</code> 找出是誰占著。看完把測試用的服務拿掉；<code>reset-failed</code> 清掉失敗記號。</p>
+<pre data-run><code>cat &gt; /etc/systemd/system/inventory2.service &lt;&lt;'EOF'
+[Unit]
+Description=second web service (port clash)
+
+[Service]
+ExecStart=/usr/bin/python3 -m http.server 8100 --bind 127.0.0.1 --directory /srv/inventory
+EOF
+systemctl daemon-reload
+systemctl start inventory2 || true
+sleep 1
+journalctl -u inventory2 --no-pager -n 3
+ss -ltnp | grep 8100
+systemctl list-units --failed --no-pager
+systemctl reset-failed inventory2
+rm /etc/systemd/system/inventory2.service
+systemctl daemon-reload</code></pre>
+        <h3>4-5 找出並結束吃滿 CPU 的程序</h3>
+        <p>先造一個。把 <code>python3</code> 連結成名為 <code>datacrunch</code> 的檔案，這樣程序名稱會顯示成 <code>datacrunch</code>；再用 <code>systemd-run</code>（把一個指令當成臨時服務在背景跑）啟動一個永遠繞圈的程式，並且用 <code>--nice=19</code> 讓它很客氣，這樣你的終端機不會被拖慢。</p>
+<pre data-run><code>ln -s /usr/bin/python3 /usr/local/bin/datacrunch
+systemd-run --unit=job-datacrunch --nice=19 /usr/local/bin/datacrunch -c 'while True: pass'
+sleep 3</code></pre>
+                <figure class="fig">
+          <div class="fig__wrap">
+<svg viewBox="0 0 736 300" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="o2-hog-title o2-hog-desc">
+<title id="o2-hog-title">處理吃滿 CPU 的程序</title>
+<desc id="o2-hog-desc">先用 top 或 ps 找出最吃 CPU 的程序並記下 PID 與名稱，再用 kill 送出結束訊號；程序還在就改送 kill -9，最後用 pgrep 確認它已不在。</desc>
+<defs><marker id="o2-hog-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head" points="0 0, 8 3, 0 6"/></marker><marker id="o2-hog-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head dg-head--accent" points="0 0, 8 3, 0 6"/></marker></defs>
+<line class="dg-line" x1="216" y1="52" x2="260" y2="52" marker-end="url(#o2-hog-arrow)"/>
+<line class="dg-line" x1="476" y1="52" x2="520" y2="52" marker-end="url(#o2-hog-arrow)"/>
+<line class="dg-line" x1="628" y1="80" x2="628" y2="128" marker-end="url(#o2-hog-arrow)"/>
+<line class="dg-line" x1="544" y1="164" x2="476" y2="164" marker-end="url(#o2-hog-arrow)"/>
+<line class="dg-line" x1="628" y1="200" x2="628" y2="232" marker-end="url(#o2-hog-arrow)"/>
+<path class="dg-line" d="M368 192 L368 252 Q368 260 376 260 L520 260" marker-end="url(#o2-hog-arrow)"/>
+<rect class="dg-mask" x="494" y="144" width="32" height="16" rx="2"/><text class="dg-label" x="510" y="156" text-anchor="middle">還在</text>
+<rect class="dg-mask" x="652" y="208" width="32" height="16" rx="2"/><text class="dg-label" x="668" y="220" text-anchor="middle">沒了</text>
+<rect class="dg-mask" x="0" y="24" width="216" height="56" rx="6"/><rect class="dg-box" x="0" y="24" width="216" height="56" rx="6"/>
+<text class="dg-name" x="108" y="48" text-anchor="middle">1 找出最吃 CPU 的</text><text class="dg-sub" x="108" y="66" text-anchor="middle">top／ps --sort=-%cpu</text>
+<rect class="dg-mask" x="260" y="24" width="216" height="56" rx="6"/><rect class="dg-box" x="260" y="24" width="216" height="56" rx="6"/>
+<text class="dg-name" x="368" y="48" text-anchor="middle">2 記下 PID 與名稱</text><text class="dg-sub" x="368" y="66" text-anchor="middle">COMMAND 欄</text>
+<rect class="dg-mask" x="520" y="24" width="216" height="56" rx="6"/><rect class="dg-box" x="520" y="24" width="216" height="56" rx="6"/>
+<text class="dg-name" x="628" y="48" text-anchor="middle">3 請它結束</text><text class="dg-sub" x="628" y="66" text-anchor="middle">kill PID（SIGTERM）</text>
+<polygon class="dg-mask" points="544,164 628,128 712,164 628,200"/><polygon class="dg-box" points="544,164 628,128 712,164 628,200"/>
+<text class="dg-name" x="628" y="168" text-anchor="middle">還在嗎？</text>
+<rect class="dg-mask" x="260" y="136" width="216" height="56" rx="6"/><rect class="dg-box" x="260" y="136" width="216" height="56" rx="6"/>
+<text class="dg-name" x="368" y="160" text-anchor="middle">4 強制結束</text><text class="dg-sub" x="368" y="178" text-anchor="middle">kill -9 PID（SIGKILL）</text>
+<rect class="dg-mask" x="520" y="232" width="216" height="56" rx="6"/><rect class="dg-focal" x="520" y="232" width="216" height="56" rx="6"/>
+<text class="dg-name" x="628" y="256" text-anchor="middle">5 確認</text><text class="dg-sub" x="628" y="274" text-anchor="middle">pgrep -x 名稱</text>
+<text class="dg-note" x="0" y="292">先 kill 不加 -9：給程式機會把資料存好再結束。</text>
+</svg>
+          </div>
+          <figcaption>圖 2　處理失控程序。先請它結束（SIGTERM），不行再強制（SIGKILL）；最後用 pgrep 確認它已經不在。</figcaption>
+        </figure>
+        <p>找它有兩個方法。<code>ps</code> 是列一張表，<code>--sort=-%cpu</code> 讓 CPU 最高的排第一；注意 <code>ps</code> 的 <code>%CPU</code> 是「從程序開始到現在的平均」，剛啟動的程序數字會偏低。<code>top -b -n 1</code> 是看這一刻的使用率，最上面那一列就是最吃的，表頭的 <code>100.0 ni</code> 代表 CPU 幾乎都被 nice 過的程序用掉。</p>
+        <p>小陷阱：<code>top</code> 的 COMMAND 欄太窄，名稱會被截短，例如 <code>datacrunch</code> 顯示成 <code>datacru+</code>。題目要你「把名稱寫進檔案」時，用 <code>pgrep -a</code> 或 <code>ps -eo pid,args</code> 看完整名稱，不要抄 top 的。</p>
+<pre data-run><code>ps -eo pid,ni,stat,%cpu,comm --sort=-%cpu | sed -n 1,4p
+top -b -n 1 -o %CPU | sed -n 1,10p
+pgrep -a datacrunch</code></pre>
+        <p>找到後先調整優先順序當練習：<code>renice -n 15 -p PID</code> 把 nice 從 19 改成 15。然後用 <code>kill</code> 請它結束（預設送 SIGTERM）。最後 <code>pgrep -x</code> 沒有輸出就代表已經不在了；<code>$(pgrep -x datacrunch)</code> 是把 PID 直接帶進指令。</p>
+<pre data-run><code>renice -n 15 -p $(pgrep -x datacrunch)
+kill -l | sed -n 1,3p
+kill $(pgrep -x datacrunch)
+sleep 1
+pgrep -x datacrunch || echo "已經不在了"</code></pre>
+        <p>如果 <code>kill</code> 之後程序還在（卡住的程式有時不理 SIGTERM），才改用 <code>kill -9 PID</code>。</p>
+
+        <h2 id="persist">5. 讓設定撐過重開機</h2>
+        <ul>
+          <li><code>start</code> 只管「現在」，<code>enable</code> 管「開機」。題目說 start at boot，就一定要 <code>enable</code>；<code>enable --now</code> 兩個一起做。</li>
+          <li><code>systemctl is-enabled 名稱</code> 印出 <code>enabled</code> 才算設好。<code>disabled</code> 就是重開機後不會自己起來。</li>
+          <li>改過單元檔後要 <code>systemctl daemon-reload</code>，不然 systemd 還在用舊的內容。</li>
+          <li><code>systemd-run</code> 開出來的臨時服務與 <code>kill</code> 掉的程序，重開機後都不會回來，不用另外處理。</li>
+        </ul>
+        <p>本站實測：重開機後 <code>inventory</code> 是 enabled 又 active，網頁照樣有回應，<code>datacrunch</code> 不在。</p>
+
+        <h2 id="trouble">6. 常見錯誤</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th>現象</th><th>原因與處理</th></tr></thead>
+          <tbody>
+            <tr><td><code>status=203/EXEC</code></td><td>執行不了 <code>ExecStart</code>。依序查：<code>ls -l</code> 有沒有 <code>x</code> 權限、路徑有沒有打錯、腳本第一行 <code>#!</code> 指的直譯器存不存在。用 <code>systemd-analyze verify</code> 常能直接講出原因。</td></tr>
+            <tr><td><code>status=1/FAILURE</code></td><td>程式自己出錯。看 <code>journalctl -u 名稱</code> 最後幾行的錯誤；埠被占用用 <code>ss -ltnp</code> 找占用者。</td></tr>
+            <tr><td>修好了服務，重開機後又沒了</td><td>忘了 <code>enable</code>。<code>systemctl is-enabled</code> 查一下。</td></tr>
+            <tr><td>改了單元檔，行為沒變</td><td>忘了 <code>systemctl daemon-reload</code>，再 <code>restart</code>。</td></tr>
+            <tr><td><code>kill</code> 之後程序還在</td><td>程式沒理 SIGTERM，改 <code>kill -9 PID</code>。也可能是有別的程序（或服務的 <code>Restart=</code> 設定）又把它帶起來，用 <code>systemctl status</code> 看它屬於哪個服務，從服務那邊 <code>stop</code>。</td></tr>
+            <tr><td><code>pkill 名稱</code> 殺錯對象</td><td><code>pkill</code> 預設是部分比對，會連名稱裡含這串字的程序一起殺。加 <code>-x</code> 要求完全相同。</td></tr>
+            <tr><td><code>top</code> 抄到的名稱有 <code>+</code></td><td>名稱被截短了。用 <code>pgrep -a</code> 或 <code>ps -eo pid,args</code> 看完整的（<code>ps</code> 的 <code>comm</code> 欄超過 15 個字也會被截斷）。</td></tr>
+          </tbody>
+        </table></div>
+
+        <h2 id="docs">7. 考場上查哪裡</h2>
+        <ul>
+          <li><code>man systemctl</code>（man 是指令的說明手冊，打 <code>man 名稱</code> 就能看）：所有子指令。</li>
+          <li><code>man systemd.exec</code>：搜尋 <code>203</code>，有每個結束碼的意思。</li>
+          <li><code>man systemd.service</code>：單元檔 <code>[Service]</code> 區段能寫什麼。</li>
+          <li><code>man journalctl</code>、<code>man ps</code>、<code>man kill</code>、<code>man 7 signal</code>（訊號清單）。</li>
+          <li><code>systemctl --help</code>、<code>journalctl --help</code>：想快速看選項時比 man 快。</li>
+        </ul>
+        <h3>延伸閱讀（考試時不能用，平常學習用）</h3>
+        <ul>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man1/systemctl.1.html" target="_blank" rel="noopener">Ubuntu man page：systemctl(1) 管理服務</a></li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man1/journalctl.1.html" target="_blank" rel="noopener">Ubuntu man page：journalctl(1) 查看紀錄</a></li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man5/systemd.exec.5.html" target="_blank" rel="noopener">Ubuntu man page：systemd.exec(5) 含結束碼 203 等的說明</a></li>
+          <li><a href="https://man7.org/linux/man-pages/man7/signal.7.html" target="_blank" rel="noopener">man7.org：signal(7) 訊號清單</a></li>
+        </ul>
+
+        <h2 id="rhel">8. RHEL 系差異</h2>
+        <div class="box box--rhel"><span class="box__label">RHEL／Rocky／Alma 9 跟 Ubuntu 不一樣的地方</span>
+          <ul>
+            <li><code>systemctl</code>、<code>journalctl</code>、<code>ps</code>、<code>top</code>、<code>kill</code> 的用法相同。</li>
+            <li>Ubuntu 用 apt 裝好的服務會自動啟動並設成開機啟動（實測 at 套件裝完 atd 就是 enabled 且 active）；RHEL 系通常要自己 <code>systemctl enable --now</code>。Fedora 45 實測：<code>dnf install at</code> 之後 <code>atd</code> 是 enabled，但 inactive（設成開機啟動，這次沒有啟動），要 <code>systemctl enable --now atd</code> 才會馬上跑。</li>
+            <li>RHEL 預設開著 SELinux，它也可能讓服務起不來，見 O8。</li>
+          </ul>
+        </div>
+
+        <h2 id="quiz">9. 自我檢查</h2>
+        <div class="quiz">
+          <details><summary>服務起不來，<code>systemctl status</code> 顯示 <code>status=203/EXEC</code>，先查什麼？</summary><p><code>ExecStart</code> 指的檔案：路徑對不對、有沒有執行權限（<code>ls -l</code>）、第一行的直譯器存不存在。<code>systemd-analyze verify 單元檔</code> 常能直接說出原因。</p></details>
+          <details><summary>題目要求服務「重開機後自動啟動」，只做 <code>systemctl start</code> 夠嗎？</summary><p>不夠。<code>start</code> 只管現在。要 <code>systemctl enable 名稱</code>（或 <code>enable --now</code>），用 <code>is-enabled</code> 確認。</p></details>
+          <details><summary>要把最吃 CPU 的程序名稱寫進檔案，為什麼不要直接抄 <code>top</code> 的 COMMAND 欄？</summary><p>top 會把長的名稱截短（例如 <code>datacru+</code>）。用 <code>ps -eo pid,comm --sort=-%cpu</code> 或 <code>pgrep -a</code> 取得完整名稱。</p></details>
+        </div>
+
+        <h2 id="practice">10. 去練習</h2>
+        <p>下面的題目會開一台 Ubuntu，裡面有一個起不來的服務，和一個吃滿 CPU 的程序。你要修好服務、找出並結束那個程序。</p>
+        <div class="related" id="related"></div>
+        <div class="note__next" id="note-next"></div>
+      </article>
+    </div>
+  </main>
+
+  <footer class="footer">
+    <div class="footer__inner">
+      本筆記依 systemd 255 與 procps-ng 4.0.4（Ubuntu 24.04）的 man page 與實機操作撰寫，2026-12-10 在 Ubuntu 24.04 測試機執行過全部標示的指令，並重開機檢查服務仍會自動啟動。 本站為個人練習用途，與 Linux Foundation、Canonical、Red Hat 無關。
+    </div>
+  </footer>
+</body>
+</html>

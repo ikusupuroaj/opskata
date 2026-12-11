@@ -50,7 +50,11 @@
         <p class="progress__text"><span class="progress__count" id="progress-count"></span><span class="progress__note">進度只存在這台電腦的這個瀏覽器；換電腦、換瀏覽器或清除瀏覽資料就不見了。</span></p>
         <button class="btn btn--ghost" id="progress-clear" type="button"><span class="icon icon--trash" aria-hidden="true"></span>清除進度</button>
       </div>
-      <div class="domains" id="domain-grid" aria-live="polite"></div>
+      <div class="fold-tools" id="fold-tools">
+        <button class="btn btn--ghost" id="fold-open" type="button">全部展開</button>
+        <button class="btn btn--ghost" id="fold-close" type="button">全部收合</button>
+      </div>
+      <div class="folds" id="domain-grid" aria-live="polite"></div>
     </section>
 
     <section class="examlink" aria-labelledby="examlink-title">

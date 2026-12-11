@@ -1,0 +1,265 @@
+<!doctype html>
+<!-- 學習筆記 S5：swap。指令區塊標 data-run 的會由 scripts/run-note.js 抽出來在 Ubuntu 24.04 測試機上實際執行。 -->
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>S5 swap｜基礎學習｜opskata 維運修煉場</title>
+  <link rel="icon" href="../assets/img/terminal-window.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../assets/css/style.css">
+  <script src="../assets/js/theme.js"></script>
+  <script src="../assets/js/lfcs.js" defer></script>
+  <script src="../assets/js/progress.js" defer></script>
+  <script src="../assets/js/note.js" defer></script>
+</head>
+<body>
+  <header class="nav">
+    <div class="nav__inner">
+      <a class="nav__brand" href="../"><span class="nav__dot" aria-hidden="true"></span>opskata 維運修煉場</a>
+      <span class="pill">預覽版</span>
+      <nav class="nav__menu" aria-label="主選單">
+        <a class="nav__link" href="./" aria-current="page">基礎學習</a>
+        <a class="nav__link" href="../practice.html">題目練習</a>
+        <a class="nav__link" href="../exam.html">模擬考</a>
+      </nav>
+      <span class="nav__spacer"></span>
+    </div>
+  </header>
+
+  <main class="page">
+    <div class="note-layout">
+      <nav class="note-toc" id="note-toc" aria-label="本頁目錄"></nav>
+      <article class="note" data-comp="S5">
+        <p class="note__crumb"><a href="./">基礎學習</a> › 儲存</p>
+        <h1 class="note__title">swap：記憶體不夠時的備用空間</h1>
+        <p class="note__en">S5 · Configure and manage swap space</p>
+        <div class="note__meta"><span class="pill">儲存・權重 20%</span><span class="pill">Ubuntu 24.04 實測</span><span class="pill">約 15 分鐘</span></div>
+
+        <h2 id="exam">1. 這項能力考什麼</h2>
+        <p>電腦的記憶體（RAM）是有限的。記憶體快用完時，系統會把很久沒用到的資料暫時搬到磁碟上一塊專門的區域，騰出記憶體給正在用的程式。那塊區域就叫 <strong>swap</strong>（交換空間，可以想成「備用記憶體」）。swap 比 RAM 慢很多，但有它，系統比較不會因為一時記憶體不夠，直接把程式砍掉。</p>
+        <p>實考題目是英文，通常長這樣：</p>
+        <ul>
+          <li>「把新磁碟整顆拿來當 swap，優先順序（priority）設為 20，重開機後要自動啟用」。</li>
+          <li>「建立一個 256 MB 的 swap 檔 <code>/swapfile</code>，權限只有 root 能讀寫，優先順序 5，重開機後要自動啟用」。</li>
+          <li>「停用並移除舊的 swap 檔 <code>/swap-old.img</code>」（要停用、從 fstab 拿掉、檔案刪掉，三樣都要做）。</li>
+        </ul>
+        <p>看到下列字眼就是這一項：</p>
+        <ul>
+          <li><code>swap</code>、<code>swap space</code>、<code>swap file</code>、<code>swap partition</code>（swap 區、swap 檔、swap 分割區）</li>
+          <li><code>mkswap</code>、<code>swapon</code>、<code>swapoff</code>（建立、啟用、停用）</li>
+          <li><code>priority</code>、<code>pri=</code>（優先順序）</li>
+          <li><code>persistent</code>、<code>survive a reboot</code>（要寫進 <code>/etc/fstab</code>）</li>
+        </ul>
+        <p>批改只看結果：swap 有沒有啟用、優先順序對不對、檔案的大小與權限，以及重開機之後還在不在。</p>
+
+        <h2 id="concept">2. 觀念</h2>
+        <p>swap 有兩種形式，用起來沒有差別，只是放的地方不同：</p>
+        <ul>
+          <li><strong>swap 分割區或整顆磁碟</strong>：專門劃一塊磁碟空間，整塊都給 swap。</li>
+          <li><strong>swap 檔</strong>：在一般檔案系統裡放一個檔案，把它當 swap 用。比較有彈性，大小說加就加。</li>
+        </ul>
+        <figure class="fig">
+          <div class="fig__wrap">
+<svg viewBox="0 0 736 240" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="swap-pri-title swap-pri-desc">
+<title id="swap-pri-title">記憶體不夠時，先用優先順序高的 swap</title>
+<desc id="swap-pri-desc">記憶體不夠時把冷資料搬到 swap。有兩個 swap：整顆磁碟 /dev/loop10 優先順序 20，先用；swap 檔 /swapfile 優先順序 5，磁碟用完後才用。</desc>
+<defs><marker id="swap-pri-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head" points="0 0, 8 3, 0 6"/></marker></defs>
+<line class="dg-line" x1="200" y1="60" x2="336" y2="60" marker-end="url(#swap-pri-arrow)"/>
+<line class="dg-line" x1="200" y1="180" x2="336" y2="180" marker-end="url(#swap-pri-arrow)"/>
+<rect class="dg-mask" x="212" y="34" width="112" height="16" rx="2"/><text class="dg-label" x="268" y="47" text-anchor="middle">優先順序 20，先用</text>
+<rect class="dg-mask" x="212" y="154" width="112" height="16" rx="2"/><text class="dg-label" x="268" y="167" text-anchor="middle">優先順序 5，再用</text>
+<rect class="dg-mask" x="0" y="32" width="200" height="176" rx="6"/><rect class="dg-store" x="0" y="32" width="200" height="176" rx="6"/>
+<text class="dg-name" x="100" y="104" text-anchor="middle">記憶體（RAM）</text><text class="dg-sub" x="100" y="124" text-anchor="middle">不夠用時，把很久</text><text class="dg-sub" x="100" y="140" text-anchor="middle">沒用的資料搬出去</text>
+<rect class="dg-mask" x="336" y="32" width="400" height="56" rx="6"/><rect class="dg-focal" x="336" y="32" width="400" height="56" rx="6"/>
+<text class="dg-name" x="536" y="56" text-anchor="middle">swap 磁碟：/dev/loop10</text><text class="dg-sub" x="536" y="74" text-anchor="middle">整顆磁碟都拿來當 swap</text>
+<rect class="dg-mask" x="336" y="152" width="400" height="56" rx="6"/><rect class="dg-box" x="336" y="152" width="400" height="56" rx="6"/>
+<text class="dg-name" x="536" y="176" text-anchor="middle">swap 檔：/swapfile</text><text class="dg-sub" x="536" y="194" text-anchor="middle">一般檔案系統裡的一個檔案</text>
+</svg>
+          </div>
+          <figcaption>圖 1　有好幾個 swap 時，系統先用優先順序數字大的，用完才換下一個。優先順序相同的會輪流使用。</figcaption>
+        </figure>
+        <p>幾件事常被考到：</p>
+        <ul>
+          <li><strong>優先順序</strong>：數字越大越先用（可以設 -1 到 32767）。沒有指定時，系統自動給負數，依序是 -2、-3…（實測第一個是 -2）。慢的磁碟放小數字，快的放大數字。</li>
+          <li><strong>swap 檔的權限</strong>要設成 600（只有擁有者 root 能讀寫）。swap 裡可能暫存著密碼、金鑰這類資料，別的帳號不能看。沒設的話指令會警告 <code>insecure permissions</code>。</li>
+          <li><strong>swap 檔不能有「洞」</strong>：檔案要真的佔滿空間。用 <code>fallocate</code> 建的可以，用 <code>truncate</code> 建的（只是宣告大小，沒有真的配置空間，叫稀疏檔）會被拒絕。</li>
+          <li>建好之後要先 <code>mkswap</code>（在空間上寫入 swap 的標記，就像格式化），再 <code>swapon</code>（啟用），這是兩個不同的動作。</li>
+          <li><strong>swappiness</strong>：一個 0 到 100 的核心參數，決定系統多愛用 swap，預設 60，改法見 S2 的 sysctl。它和 swap 的存在與否是兩回事，不是這一項的重點。</li>
+        </ul>
+
+        <h2 id="commands">3. 常用指令與設定檔</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th>要做的事</th><th>指令</th></tr></thead>
+          <tbody>
+            <tr><td>看目前的 swap</td><td><code>swapon --show</code>、<code>free -h</code>、<code>cat /proc/swaps</code></td></tr>
+            <tr><td>建立 swap 檔（空間要真的配置）</td><td><code>fallocate -l 256M /swapfile</code></td></tr>
+            <tr><td>設定權限</td><td><code>chmod 600 /swapfile</code></td></tr>
+            <tr><td>寫入 swap 標記</td><td><code>mkswap /swapfile</code>（磁碟：<code>mkswap /dev/sdb</code>）</td></tr>
+            <tr><td>啟用（可同時指定優先順序）</td><td><code>swapon /swapfile</code>、<code>swapon -p 5 /swapfile</code></td></tr>
+            <tr><td>啟用 fstab 裡所有的 swap</td><td><code>swapon -a</code></td></tr>
+            <tr><td>停用</td><td><code>swapoff /swapfile</code>、<code>swapoff -a</code>（全部）</td></tr>
+            <tr><td>查 UUID（寫 fstab 用）</td><td><code>blkid -s UUID -o value /dev/sdb</code></td></tr>
+          </tbody>
+        </table></div>
+        <p>設定檔是 <code>/etc/fstab</code>。swap 的那一行和一般掛載不太一樣，沒有「掛載點」，第二欄固定寫 <code>none</code>，類型寫 <code>swap</code>：</p>
+<pre>/swapfile                 none  swap  sw,pri=5   0  0     ← swap 檔：第一欄寫檔案路徑
+UUID=1f2e…（blkid 查到的）   none  swap  sw,pri=20  0  0     ← 整顆磁碟：第一欄寫 UUID</pre>
+        <p>如果是 swap 分割區，也可以在 <code>mkswap -L 標籤 /dev/sdb1</code> 時貼標籤，fstab 第一欄就能寫 <code>LABEL=標籤</code>。第四欄選項裡，<code>sw</code> 代表一般的 swap，<code>pri=數字</code> 指定優先順序，用逗號隔開，不要加空白。</p>
+
+        <h2 id="steps">4. 實作步驟</h2>
+        <p>下面用本站練習機的一顆 512 MB 練習磁碟 <code>/dev/loop10</code> 示範。真實主機上換成 <code>lsblk</code> 看到的新磁碟，例如 <code>/dev/sdb</code>。全部以 root（系統管理員帳號）執行，先打 <code>sudo -i</code> 切換成 root。</p>
+        <figure class="fig">
+          <div class="fig__wrap">
+<svg viewBox="0 0 736 216" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="swap-flow-title swap-flow-desc">
+<title id="swap-flow-title">新增 swap 與移除舊 swap 的步驟</title>
+<desc id="swap-flow-desc">新增 swap 四步：準備空間、mkswap、swapon、寫進 fstab。移除舊 swap 三步，順序相反：swapoff 停用、刪掉 fstab 那一行、刪掉檔案。</desc>
+<defs><marker id="swap-flow-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head" points="0 0, 8 3, 0 6"/></marker></defs>
+<line class="dg-line" x1="160" y1="52" x2="190" y2="52" marker-end="url(#swap-flow-arrow)"/>
+<line class="dg-line" x1="352" y1="52" x2="382" y2="52" marker-end="url(#swap-flow-arrow)"/>
+<line class="dg-line" x1="544" y1="52" x2="574" y2="52" marker-end="url(#swap-flow-arrow)"/>
+<line class="dg-line" x1="160" y1="164" x2="190" y2="164" marker-end="url(#swap-flow-arrow)"/>
+<line class="dg-line" x1="352" y1="164" x2="382" y2="164" marker-end="url(#swap-flow-arrow)"/>
+<text class="dg-note" x="0" y="16">新增：</text>
+<text class="dg-note" x="0" y="116">移除舊的 swap（順序要先停用，再拿掉設定，最後才刪檔案）：</text>
+<rect class="dg-mask" x="0" y="24" width="160" height="56" rx="6"/><rect class="dg-box" x="0" y="24" width="160" height="56" rx="6"/>
+<text class="dg-name" x="80" y="48" text-anchor="middle">1 準備空間</text><text class="dg-sub" x="80" y="66" text-anchor="middle">磁碟或 fallocate</text>
+<rect class="dg-mask" x="192" y="24" width="160" height="56" rx="6"/><rect class="dg-box" x="192" y="24" width="160" height="56" rx="6"/>
+<text class="dg-name" x="272" y="48" text-anchor="middle">2 寫入標記</text><text class="dg-sub" x="272" y="66" text-anchor="middle">mkswap</text>
+<rect class="dg-mask" x="384" y="24" width="160" height="56" rx="6"/><rect class="dg-box" x="384" y="24" width="160" height="56" rx="6"/>
+<text class="dg-name" x="464" y="48" text-anchor="middle">3 啟用</text><text class="dg-sub" x="464" y="66" text-anchor="middle">swapon -p 優先順序</text>
+<rect class="dg-mask" x="576" y="24" width="160" height="56" rx="6"/><rect class="dg-focal" x="576" y="24" width="160" height="56" rx="6"/>
+<text class="dg-name" x="656" y="48" text-anchor="middle">4 寫進 fstab</text><text class="dg-sub" x="656" y="66" text-anchor="middle">重開機才會自動啟用</text>
+<rect class="dg-mask" x="0" y="136" width="160" height="56" rx="6"/><rect class="dg-box" x="0" y="136" width="160" height="56" rx="6"/>
+<text class="dg-name" x="80" y="160" text-anchor="middle">1 停用</text><text class="dg-sub" x="80" y="178" text-anchor="middle">swapoff</text>
+<rect class="dg-mask" x="192" y="136" width="160" height="56" rx="6"/><rect class="dg-box" x="192" y="136" width="160" height="56" rx="6"/>
+<text class="dg-name" x="272" y="160" text-anchor="middle">2 刪 fstab 那一行</text><text class="dg-sub" x="272" y="178" text-anchor="middle">sed -i</text>
+<rect class="dg-mask" x="384" y="136" width="160" height="56" rx="6"/><rect class="dg-box" x="384" y="136" width="160" height="56" rx="6"/>
+<text class="dg-name" x="464" y="160" text-anchor="middle">3 刪檔案</text><text class="dg-sub" x="464" y="178" text-anchor="middle">rm</text>
+</svg>
+          </div>
+          <figcaption>圖 2　新增與移除的流程。新增時最容易漏掉第 4 步：只做到第 3 步，現在看起來正常，重開機後 swap 就沒了。</figcaption>
+        </figure>
+        <h3>4-1 先看目前有沒有 swap</h3>
+        <p>三個指令看同一件事：<code>swapon --show</code> 列出啟用中的 swap，<code>free -h</code>（<code>-h</code> 是用 KB、MB 這種好讀的單位）的最後一列 <code>Swap</code> 是總量，<code>/proc/swaps</code> 是核心提供的原始清單。這台測試機是全新的，沒有 swap，所以 <code>swapon --show</code> 沒有任何輸出，<code>free</code> 的 Swap 那列全是 0。</p>
+<pre data-run><code>swapon --show
+free -h
+cat /proc/swaps</code></pre>
+        <h3>4-2 整顆磁碟當 swap，優先順序 20</h3>
+        <p>三個動作：<code>mkswap</code> 在磁碟上寫入 swap 標記（會清掉原本的資料）；<code>swapon -p 20</code> 啟用並指定優先順序；然後把設定寫進 fstab。fstab 第一欄用 UUID（<code>blkid</code> 與 UUID 的說明見 S3），<code>/dev/loop10</code> 是本站練習機的練習磁碟，真實主機上換成 <code>lsblk</code> 看到的新磁碟或分割區。<code>$(…)</code> 的意思是先執行括號裡的指令，把結果貼進來。最後 <code>swapon --show</code> 應該看到 <code>/dev/loop10</code>，大小約 512M，PRIO 欄是 20。</p>
+<pre data-run><code>mkswap /dev/loop10
+swapon -p 20 /dev/loop10
+echo "UUID=$(blkid -s UUID -o value /dev/loop10) none swap sw,pri=20 0 0" &gt;&gt; /etc/fstab
+swapon --show</code></pre>
+        <h3>4-3 建立 swap 檔，優先順序 5</h3>
+        <p>四個動作：<code>fallocate -l 256M</code> 建立 256 MB 的檔案；<code>chmod 600</code> 把權限收緊；<code>mkswap</code> 寫入標記；<code>swapon -p 5</code> 啟用。fstab 的第一欄直接寫檔案路徑。最後 <code>swapon --show</code> 應該有兩列：磁碟（PRIO 20）在前面，檔案（PRIO 5）在後面。</p>
+<pre data-run><code>fallocate -l 256M /swapfile
+chmod 600 /swapfile
+mkswap /swapfile
+swapon -p 5 /swapfile
+echo '/swapfile none swap sw,pri=5 0 0' &gt;&gt; /etc/fstab
+swapon --show
+free -h</code></pre>
+        <h3>4-4 移除舊的 swap</h3>
+        <p>先模擬一個「前任管理員留下來的舊 swap 檔」：建立 128 MB 的 <code>/swap-old.img</code>，不指定優先順序（所以會是自動的 -2），也寫進 fstab。實考的練習機通常已經幫你做好這一段，你要做的是下一個區塊。</p>
+<pre data-run><code>fallocate -l 128M /swap-old.img
+chmod 600 /swap-old.img
+mkswap -q /swap-old.img
+swapon /swap-old.img
+echo '/swap-old.img none swap sw 0 0' &gt;&gt; /etc/fstab
+swapon --show</code></pre>
+        <p>移除要做三件事，順序不能亂：<code>swapoff</code> 停用（系統會把 swap 裡的資料搬回記憶體，記憶體不夠大時會失敗）；用 <code>sed</code> 把 fstab 裡那一行刪掉（<code>\#…#d</code> 是用 <code>#</code> 當分隔符號，避免路徑裡的斜線干擾；<code>[[:space:]]</code> 代表空白或 Tab）；最後才 <code>rm</code> 刪檔案。只刪檔案、沒停用，檔案會繼續被系統占著；沒改 fstab，下次開機會找不到檔案。</p>
+<pre data-run><code>swapoff /swap-old.img
+sed -i '\#^/swap-old.img[[:space:]]#d' /etc/fstab
+rm /swap-old.img
+systemctl daemon-reload
+swapon --show
+cat /etc/fstab</code></pre>
+        <h3>4-5 兩個常見的警告與錯誤</h3>
+        <p>故意做錯來認識錯誤訊息。第一個：swap 檔忘了 <code>chmod 600</code>，<code>mkswap</code> 與 <code>swapon</code> 都會警告 <code>insecure permissions 0644, 0600 suggested</code>（不安全的權限，建議 0600）。雖然 swap 還是會啟用，但題目要求權限 600 的話，批改會不過。第二個：用 <code>truncate</code> 建的檔案有「洞」，<code>mkswap</code> 先警告 <code>contains holes</code>，<code>swapon</code> 直接拒絕，說 <code>skipping - it appears to have holes</code>。每個指令後面的 <code>|| true</code> 只是讓示範腳本在出錯後繼續，平常不用加。</p>
+<pre data-run><code>fallocate -l 64M /tmp/perm.swap
+mkswap /tmp/perm.swap || true
+swapon /tmp/perm.swap || true
+swapoff /tmp/perm.swap 2&gt;/dev/null || true
+truncate -s 64M /tmp/holes.swap
+chmod 600 /tmp/holes.swap
+mkswap /tmp/holes.swap
+swapon /tmp/holes.swap || true
+rm -f /tmp/perm.swap /tmp/holes.swap
+swapon --show</code></pre>
+
+        <h2 id="persist">5. 讓設定撐過重開機</h2>
+        <ul>
+          <li>只做 <code>swapon</code> 不會撐過重開機。每一個 swap 都要有一行 fstab：整顆磁碟用 <code>UUID=…</code>，swap 檔用檔案路徑。</li>
+          <li>優先順序也要寫進 fstab 的第四欄（<code>sw,pri=20</code>）。<code>swapon -p</code> 只對目前有效。</li>
+          <li>swap 檔的權限（600）、大小是檔案自己的屬性，重開機不會變。</li>
+          <li>改完 fstab 先 <code>systemctl daemon-reload</code>，再用 <code>swapon -a</code> 驗證：沒有任何輸出表示正常（已經啟用的會被略過）。</li>
+          <li>移除舊 swap 時，fstab 那一行一定要刪。實測 fstab 留著一個不存在的 swap 檔：開機不會被卡住（約 6.5 秒開完），但那個 swap 的單元會失敗（<code>systemctl --failed</code> 看得到，系統整體狀態變成 <code>degraded</code>），<code>swapon -a</code> 也會報 <code>cannot open …: No such file or directory</code>。</li>
+        </ul>
+        <p>下面兩行用來驗證設定：<code>swapoff -a</code> 先把所有 swap 關掉，再 <code>swapon -a</code> 依照 fstab 全部開起來，最後 <code>swapon --show</code> 看到的結果應該和重開機後一樣：兩個 swap，PRIO 分別是 20 與 5，沒有舊的 <code>/swap-old.img</code>。</p>
+<pre data-run><code>swapoff -a
+swapon -a
+swapon --show
+grep swap /etc/fstab</code></pre>
+        <p>以上實測在重開機後檢查過：<code>/dev/loop10</code>（優先順序 20）與 <code>/swapfile</code>（優先順序 5）都自動啟用，<code>/swap-old.img</code> 沒有出現，檔案權限仍是 600。</p>
+
+        <h2 id="trouble">6. 常見錯誤</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th>現象</th><th>原因與處理</th></tr></thead>
+          <tbody>
+            <tr><td>重開機後 swap 不見了</td><td>沒寫進 <code>/etc/fstab</code>，或寫了但選項、路徑有誤。用 <code>swapon -a</code> 看有沒有錯誤訊息。</td></tr>
+            <tr><td><code>insecure permissions 0644, 0600 suggested</code></td><td>swap 檔忘了 <code>chmod 600</code>（<code>mkswap</code> 與 <code>swapon</code> 都會警告，swap 仍會啟用，但權限不對就是不對）。補上 <code>chmod 600</code>。</td></tr>
+            <tr><td><code>swapon: … skipping - it appears to have holes.</code></td><td>檔案是用 <code>truncate</code>（稀疏檔）建的。刪掉重建，改用 <code>fallocate -l 大小 檔名</code>，或 <code>dd if=/dev/zero of=檔名 bs=1M count=大小</code>。</td></tr>
+            <tr><td><code>swapon: … read swap header failed</code></td><td>忘了 <code>mkswap</code>：空間還沒寫入 swap 標記。先 <code>mkswap</code> 再 <code>swapon</code>。</td></tr>
+            <tr><td><code>swapoff: … Cannot allocate memory</code></td><td>swap 裡存的資料比現在空閒的記憶體還多，搬不回去。先結束一些程式，或先加另一個 swap，再停用這個。</td></tr>
+            <tr><td>PRIO 不是題目要求的數字</td><td>啟用時沒指定 <code>-p</code>，或 fstab 的 <code>pri=</code> 沒寫。要改優先順序：<code>swapoff</code> 這個 swap，改 fstab，再 <code>swapon -a</code>。</td></tr>
+            <tr><td><code>rm: cannot remove '…': Operation not permitted</code></td><td>這個 swap 檔還在使用中，系統不讓你刪。先 <code>swapoff 檔名</code> 再 <code>rm</code>。</td></tr>
+            <tr><td><code>/etc/fstab</code> 刪錯行</td><td>用 <code>sed -i</code> 前先看清楚符合的是哪一行。刪之前 <code>grep -n swap /etc/fstab</code> 確認，改之前可以先 <code>cp /etc/fstab /etc/fstab.bak</code> 備份。</td></tr>
+          </tbody>
+        </table></div>
+
+        <h2 id="docs">7. 考場上查哪裡</h2>
+        <ul>
+          <li><code>man swapon</code>：<code>swapon</code> 與 <code>swapoff</code> 的選項，其中 <code>-p</code>（優先順序）、<code>--show</code>、<code>-a</code> 最常用；也有 swap 檔建立步驟的說明。</li>
+          <li><code>man mkswap</code>：寫入標記的指令，檔案的建議作法（含為什麼不能有洞）看 NOTES 那一節。</li>
+          <li><code>man fstab</code>：swap 那一行怎麼寫（找 <code>swap</code> 與 <code>pri=</code>）。</li>
+          <li>忘了 swap 檔怎麼建，<code>man swapon</code> 往下找 <code>fallocate</code> 的範例。</li>
+        </ul>
+        <h3>延伸閱讀（考試時不能用，平常學習用）</h3>
+        <ul>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man8/swapon.8.html" target="_blank" rel="noopener">Ubuntu man page：swapon(8) 啟用與停用 swap</a></li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man8/mkswap.8.html" target="_blank" rel="noopener">Ubuntu man page：mkswap(8) 建立 swap 區</a></li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man5/fstab.5.html" target="_blank" rel="noopener">Ubuntu man page：fstab(5) swap 在 fstab 的寫法</a></li>
+          <li><a href="https://docs.kernel.org/admin-guide/sysctl/vm.html" target="_blank" rel="noopener">Linux 核心文件：vm 參數，含 swappiness（英文，進階）</a></li>
+        </ul>
+
+        <h2 id="rhel">8. RHEL 系差異</h2>
+        <div class="box box--rhel"><span class="box__label">RHEL／Rocky／Alma 9 跟 Ubuntu 不一樣的地方</span>
+          <ul>
+            <li><code>mkswap</code>、<code>swapon</code>、<code>swapoff</code>、<code>free</code>、fstab 的寫法與選項都相同。</li>
+            <li>預設 swap 的位置不同：RHEL 的安裝程式預設在 LVM 裡切一個 swap 的邏輯卷（名稱像 <code>rhel-swap</code>），所以題目常考「在 LVM 上建 swap」（做法見 S1 的 4-3）。Ubuntu 的雲端映像沒有預設 swap；用安裝光碟安裝的 Ubuntu Server 常會有一個 <code>/swap.img</code> 檔（這兩點未在安裝版實測）。</li>
+            <li>swap 檔放在哪種檔案系統上有些限制（例如 btrfs 要用專門的方式建立）。題目沒特別指定時，放在 ext4 或 xfs 上，步驟和本筆記相同。</li>
+          </ul>
+        </div>
+
+        <h2 id="quiz">9. 自我檢查</h2>
+        <div class="quiz">
+          <details><summary>建立 swap 檔後，只做了 <code>mkswap</code>、<code>swapon</code>，重開機後 swap 會在嗎？</summary><p>不會。要把設定寫進 <code>/etc/fstab</code>，例如 <code>/swapfile none swap sw,pri=5 0 0</code>，再用 <code>swapon -a</code> 驗證沒有錯誤。</p></details>
+          <details><summary>兩個 swap，優先順序分別是 20 與 5，哪一個先被用？</summary><p>20 的先用，用滿了才用 5 的。數字越大越先用。同優先順序的會輪流用。</p></details>
+          <details><summary>要移除一個舊的 swap 檔，順序是什麼？為什麼不能先刪檔案？</summary><p>先 <code>swapoff</code> 停用，再把 fstab 那一行刪掉，最後才刪檔案。還在使用中的 swap 檔，系統不讓你刪（<code>Operation not permitted</code>），必須先 <code>swapoff</code>；而 fstab 沒改的話，開機時也會找不到它。</p></details>
+        </div>
+
+        <h2 id="practice">10. 去練習</h2>
+        <p>下面的題目會開一台有一顆 512 MB 練習磁碟的 Ubuntu：把磁碟與一個 swap 檔設成不同優先順序，移除舊的 swap，並確認重開機後都還在。</p>
+        <div class="related" id="related"></div>
+        <div class="note__next" id="note-next"></div>
+      </article>
+    </div>
+  </main>
+
+  <footer class="footer">
+    <div class="footer__inner">
+      本筆記依 Ubuntu 24.04 的 util-linux（swapon、mkswap）man page 與實機操作撰寫，2026-12-09 在 Ubuntu 24.04 測試機執行過全部標示的指令。 本站為個人練習用途，與 Linux Foundation、Canonical、Red Hat 無關。
+    </div>
+  </footer>
+</body>
+</html>

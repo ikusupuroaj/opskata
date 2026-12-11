@@ -1,0 +1,388 @@
+<!doctype html>
+<!-- 學習筆記 N8：反向代理與負載平衡。指令區塊標 data-run 的會由 scripts/run-note.js 抽出來在 Ubuntu 24.04 測試機上實際執行。 -->
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>N8 反向代理與負載平衡｜基礎學習｜opskata 維運修煉場</title>
+  <link rel="icon" href="../assets/img/terminal-window.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../assets/css/style.css">
+  <script src="../assets/js/theme.js"></script>
+  <script src="../assets/js/lfcs.js" defer></script>
+  <script src="../assets/js/progress.js" defer></script>
+  <script src="../assets/js/note.js" defer></script>
+</head>
+<body>
+  <header class="nav">
+    <div class="nav__inner">
+      <a class="nav__brand" href="../"><span class="nav__dot" aria-hidden="true"></span>opskata 維運修煉場</a>
+      <span class="pill">預覽版</span>
+      <nav class="nav__menu" aria-label="主選單">
+        <a class="nav__link" href="./" aria-current="page">基礎學習</a>
+        <a class="nav__link" href="../practice.html">題目練習</a>
+        <a class="nav__link" href="../exam.html">模擬考</a>
+      </nav>
+      <span class="nav__spacer"></span>
+    </div>
+  </header>
+
+  <main class="page">
+    <div class="note-layout">
+      <nav class="note-toc" id="note-toc" aria-label="本頁目錄"></nav>
+      <article class="note" data-comp="N8">
+        <p class="note__crumb"><a href="./">基礎學習</a> › 網路</p>
+        <h1 class="note__title">nginx 反向代理與負載平衡：一個入口，輪流分給好幾台後端</h1>
+        <p class="note__en">N8 · Implement reverse proxies and load balancers</p>
+        <div class="note__meta"><span class="pill">網路・權重 25%</span><span class="pill">Ubuntu 24.04 實測</span><span class="pill">約 40 分鐘</span></div>
+
+        <h2 id="exam">1. 這項能力考什麼</h2>
+        <p>一個網站如果只靠一個程式服務所有人，那個程式忙不過來或掛掉，網站就整個不能用了。常見做法是：後面放好幾個一模一樣的程式（叫後端，backend），前面放一個「門口」，所有人都只連門口，門口再把每個請求分給後面的程式。這個門口就是反向代理（reverse proxy）；它把請求輪流或依規則分給多個後端，就是負載平衡（load balancing，把工作量平均分攤）。</p>
+        <p>為什麼叫「反向」？一般的代理（forward proxy）是替使用者出去上網；反向代理則是替伺服器接客：客人以為自己連的就是網站本身，看不到後面有幾台機器。</p>
+        <p>典型題目（一台主機）：「兩個後端已經在 node01 上跑著，分別在 <code>127.0.0.1:8010</code> 和 <code>127.0.0.1:8050</code>。nginx 已經裝好，但 80 埠目前只顯示 nginx 預設頁。請讓 nginx 在 80 埠當反向代理，把請求輪流分給兩個後端，重開機後仍然有效。」看到下列字眼就是這一項：</p>
+        <ul>
+          <li><code>reverse proxy</code>、<code>proxy_pass</code>、<code>upstream</code>、<code>load balancer</code>、<code>round-robin</code></li>
+          <li><code>nginx</code>、<code>HAProxy</code>、<code>backend</code>、<code>default page</code></li>
+        </ul>
+        <p>這些字眼的白話意思如下：</p>
+        <ul>
+          <li><code>nginx</code>（唸作 engine-x）：很常用的網頁伺服器，也很擅長當反向代理。<code>HAProxy</code>：專門做負載平衡的另一套軟體。本篇以 nginx 為主，HAProxy 在最後給一個等價的寫法。</li>
+          <li><code>upstream</code>：nginx 設定裡「一組後端」的名字，裡面一行一台。</li>
+          <li><code>round-robin</code>（輪詢）：依序輪流，第 1 個請求給 a、第 2 個給 b、第 3 個又給 a…</li>
+          <li><code>proxy_pass</code>：告訴 nginx「把這個請求轉給誰」。</li>
+        </ul>
+        <p>本站的驗收看三件事：80 埠回應的是後端的內容（不再是 nginx 預設頁）；連續請求時兩個後端都有輪到；nginx 設成開機自動啟動，重開機後再檢查一次。</p>
+
+        <h2 id="concept">2. 觀念</h2>
+        <h3>請求怎麼走</h3>
+        <figure class="fig">
+          <div class="fig__wrap">
+<svg viewBox="0 0 736 330" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="n8-proxy-title n8-proxy-desc">
+<title id="n8-proxy-title">nginx 反向代理與輪詢</title>
+<desc id="n8-proxy-desc">用戶端只連 nginx 的 80 埠；nginx 依 upstream 的清單，把請求輪流轉給後端 a（8010 埠）與後端 b（8050 埠），用戶端看不到後端。</desc>
+<defs><marker id="n8-proxy-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head" points="0 0, 8 3, 0 6"/></marker></defs>
+<line class="dg-line" x1="144" y1="160" x2="192" y2="160" marker-end="url(#n8-proxy-arrow)"/>
+<path class="dg-line dg-line--accent" d="M292 132 L292 76 Q292 68 300 68 L480 68" marker-end="url(#n8-proxy-arrow)"/>
+<path class="dg-line dg-line--accent" d="M292 188 L292 244 Q292 252 300 252 L480 252" marker-end="url(#n8-proxy-arrow)"/>
+<rect class="dg-mask" x="0" y="132" width="144" height="56" rx="6"/><rect class="dg-box" x="0" y="132" width="144" height="56" rx="6"/>
+<text class="dg-name" x="72" y="154" text-anchor="middle">用戶端</text><text class="dg-sub" x="72" y="172" text-anchor="middle">curl、瀏覽器</text>
+<rect class="dg-mask" x="192" y="132" width="200" height="56" rx="6"/><rect class="dg-focal" x="192" y="132" width="200" height="56" rx="6"/>
+<text class="dg-name" x="292" y="154" text-anchor="middle">nginx（80 埠）</text><text class="dg-sub" x="292" y="172" text-anchor="middle">proxy_pass、upstream</text>
+<rect class="dg-mask" x="480" y="40" width="256" height="56" rx="6"/><rect class="dg-box" x="480" y="40" width="256" height="56" rx="6"/>
+<text class="dg-name" x="608" y="62" text-anchor="middle">後端 a</text><text class="dg-sub" x="608" y="80" text-anchor="middle">127.0.0.1:8010</text>
+<rect class="dg-mask" x="480" y="224" width="256" height="56" rx="6"/><rect class="dg-box" x="480" y="224" width="256" height="56" rx="6"/>
+<text class="dg-name" x="608" y="246" text-anchor="middle">後端 b</text><text class="dg-sub" x="608" y="264" text-anchor="middle">127.0.0.1:8050</text>
+<rect class="dg-mask" x="296" y="47" width="92" height="16" rx="2"/><text class="dg-label" x="300" y="60" text-anchor="start">第 1、3、5 次</text>
+<rect class="dg-mask" x="296" y="231" width="92" height="16" rx="2"/><text class="dg-label" x="300" y="244" text-anchor="start">第 2、4、6 次</text>
+<text class="dg-note" x="0" y="312" text-anchor="start">預設站台（歡迎頁）要拿掉，否則兩個站台搶 80 埠的 default_server。</text>
+</svg>
+          </div>
+          <figcaption>圖 1　用戶端只認得 nginx 這個入口。nginx 依 upstream 清單輪流轉給後端，預設就是輪詢（round robin）：兩台各一次。</figcaption>
+        </figure>
+        <p>用戶端（<code>curl</code> 或瀏覽器）只連 nginx 的 80 埠，完全不知道後端。nginx 收到請求後，依 <code>upstream</code> 的清單選一台後端，把請求轉過去，再把後端的回應原樣送回給用戶端。</p>
+        <h3>nginx 的設定檔怎麼組成</h3>
+        <p>實測 Ubuntu 24.04 用 apt 裝的 nginx 是 1.24.0，裝完就自動啟動，而且已經是開機自動啟動（<code>systemctl is-enabled nginx</code> 是 <code>enabled</code>）。主設定檔 <code>/etc/nginx/nginx.conf</code> 在 <code>http { … }</code> 區塊裡引入了兩個地方（實測在第 59、60 行）：</p>
+        <ul>
+          <li><code>include /etc/nginx/conf.d/*.conf;</code>：你自己的設定檔放這裡，副檔名一定要是 <code>.conf</code>。</li>
+          <li><code>include /etc/nginx/sites-enabled/*;</code>：Debian／Ubuntu 的習慣，放「已啟用的站台」。實測裡面已經有一個 <code>default</code>（預設站台，歡迎頁），它宣告了 <code>listen 80 default_server;</code>。</li>
+        </ul>
+        <p>設定檔的結構是一層一層的區塊：<code>upstream 名稱 { server 位址:埠; … }</code> 定義一組後端；<code>server { listen 80; … }</code> 是一個「網站」，規定它聽哪個埠；<code>location / { proxy_pass http://名稱; }</code> 是這個網站裡「路徑符合 <code>/</code>（所有請求）時要做的事」。</p>
+        <p><code>default_server</code> 的意思是「這個埠上沒有別的網站符合時，由我回應」，同一個埠上只能有一個。你的設定檔也寫 <code>listen 80 default_server;</code> 的話，會和預設站台衝突，實測 <code>nginx -t</code> 會報 <code>a duplicate default server for 0.0.0.0:80 in …/default:22</code>。所以要把預設站台拿掉（刪掉 <code>sites-enabled/default</code> 這個連結，原檔 <code>sites-available/default</code> 還在，不會遺失）。</p>
+        <h3>負載平衡的幾種分法</h3>
+        <p>實測 24.04 的 nginx 都支援：</p>
+        <div class="table-wrap"><table>
+          <thead><tr><th>寫法</th><th>意思</th><th>實測結果（連續請求）</th></tr></thead>
+          <tbody>
+            <tr><td>（不寫）</td><td>預設輪詢，依序輪流</td><td>6 次：a 3 次、b 3 次，a、b 交替</td></tr>
+            <tr><td><code>server … weight=3;</code></td><td>加權，數字大的分到比較多</td><td>a 設 3：8 次裡 a 6 次、b 2 次</td></tr>
+            <tr><td><code>server … backup;</code></td><td>備用，平常不用，其他都壞了才用</td><td>b 設 backup：4 次全是 a；停掉 a，才換 b</td></tr>
+            <tr><td><code>ip_hash;</code>（寫在 upstream 裡）</td><td>依用戶端位址固定分給同一台</td><td>從同一個位址連 6 次，全是 a</td></tr>
+            <tr><td><code>least_conn;</code></td><td>分給目前連線最少的</td><td>連續單一請求時，結果和輪詢一樣（a、b 各 3 次）</td></tr>
+          </tbody>
+        </table></div>
+        <p>另外，nginx 預設會在後端「連不上」或「等太久沒回應」（逾時）時自動換下一台：實測停掉 a，連續 4 次請求全是 200，內容都是 b；兩台都停掉才回 <code>502 Bad Gateway</code>（下面 4-7 會親手試）。<strong>後端有回應但回的是錯誤碼（例如 500）時，預設不會換台</strong>：實測 a 一律回 500、b 回 200，連續 6 次請求是 500、200、500、200、500、200，用戶端照樣拿到 a 的 500。要連 5xx 也換台，在 <code>location</code> 裡加 <code>proxy_next_upstream error timeout http_500;</code>：實測加了之後同樣 6 次全是 200。</p>
+        <figure class="fig">
+          <div class="fig__wrap">
+<svg viewBox="0 0 736 300" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="n8-steps-title n8-steps-desc">
+<title id="n8-steps-title">設定反向代理與輪詢的步驟</title>
+<desc id="n8-steps-desc">先確認後端服務在跑，寫 upstream 與 server 設定檔，移除預設站台，用 nginx -t 檢查，reload，連續請求確認兩個後端都輪到，最後重開機後再測一次。</desc>
+<defs><marker id="n8-steps-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head" points="0 0, 8 3, 0 6"/></marker></defs>
+<line class="dg-line" x1="208" y1="52" x2="264" y2="52" marker-end="url(#n8-steps-arrow)"/>
+<line class="dg-line" x1="472" y1="52" x2="528" y2="52" marker-end="url(#n8-steps-arrow)"/>
+<line class="dg-line" x1="632" y1="80" x2="632" y2="150" marker-end="url(#n8-steps-arrow)"/>
+<line class="dg-line" x1="528" y1="178" x2="472" y2="178" marker-end="url(#n8-steps-arrow)"/>
+<line class="dg-line" x1="264" y1="178" x2="208" y2="178" marker-end="url(#n8-steps-arrow)"/>
+<rect class="dg-mask" x="0" y="24" width="208" height="56" rx="6"/><rect class="dg-box" x="0" y="24" width="208" height="56" rx="6"/>
+<text class="dg-name" x="104" y="46" text-anchor="middle">1 確認後端在跑</text><text class="dg-sub" x="104" y="64" text-anchor="middle">curl 後端的埠</text>
+<rect class="dg-mask" x="264" y="24" width="208" height="56" rx="6"/><rect class="dg-focal" x="264" y="24" width="208" height="56" rx="6"/>
+<text class="dg-name" x="368" y="46" text-anchor="middle">2 寫設定檔</text><text class="dg-sub" x="368" y="64" text-anchor="middle">conf.d/*.conf</text>
+<rect class="dg-mask" x="528" y="24" width="208" height="56" rx="6"/><rect class="dg-focal" x="528" y="24" width="208" height="56" rx="6"/>
+<text class="dg-name" x="632" y="46" text-anchor="middle">3 移除預設站台</text><text class="dg-sub" x="632" y="64" text-anchor="middle">sites-enabled/default</text>
+<rect class="dg-mask" x="528" y="150" width="208" height="56" rx="6"/><rect class="dg-box" x="528" y="150" width="208" height="56" rx="6"/>
+<text class="dg-name" x="632" y="172" text-anchor="middle">4 檢查語法</text><text class="dg-sub" x="632" y="190" text-anchor="middle">nginx -t</text>
+<rect class="dg-mask" x="264" y="150" width="208" height="56" rx="6"/><rect class="dg-box" x="264" y="150" width="208" height="56" rx="6"/>
+<text class="dg-name" x="368" y="172" text-anchor="middle">5 重新載入</text><text class="dg-sub" x="368" y="190" text-anchor="middle">reload，等 1 秒</text>
+<rect class="dg-mask" x="0" y="150" width="208" height="56" rx="6"/><rect class="dg-box" x="0" y="150" width="208" height="56" rx="6"/>
+<text class="dg-name" x="104" y="172" text-anchor="middle">6 連續測試</text><text class="dg-sub" x="104" y="190" text-anchor="middle">curl 迴圈，重開機再測</text>
+<text class="dg-note" x="0" y="246" text-anchor="start">nginx -t 沒通過就不要 reload；reload 之後等一下再測，不然可能還是舊設定在回應。</text>
+</svg>
+          </div>
+          <figcaption>圖 2　綠色兩步最容易漏：設定檔要放對地方，預設站台要拿掉。檢查通過才 reload。</figcaption>
+        </figure>
+
+        <h2 id="commands">3. 常用指令與設定檔</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th>要做的事</th><th>指令或設定</th></tr></thead>
+          <tbody>
+            <tr><td>檢查設定語法</td><td><code>nginx -t</code>（成功印 <code>syntax is ok</code> 與 <code>test is successful</code>）</td></tr>
+            <tr><td>重新載入設定（不中斷）</td><td><code>systemctl reload nginx</code>。實測 reload 前後主程序編號（<code>MainPID</code>）不變，服務沒有重啟</td></tr>
+            <tr><td>開機自動啟動、看狀態</td><td><code>systemctl enable nginx</code>、<code>systemctl is-enabled nginx</code>、<code>systemctl status nginx</code></td></tr>
+            <tr><td>看 nginx 實際讀到的完整設定</td><td><code>nginx -T</code>（含所有 include 進來的檔案，也會順便檢查語法）</td></tr>
+            <tr><td>看誰在聽 80 埠</td><td><code>ss -ltnp | grep nginx</code></td></tr>
+            <tr><td>看日誌</td><td><code>/var/log/nginx/access.log</code>（每個請求一行）、<code>/var/log/nginx/error.log</code>（錯誤）</td></tr>
+            <tr><td>測試輪流</td><td><code>for i in 1 2 3 4 5 6; do curl -s http://127.0.0.1/; done</code>，加 <code>| sort | uniq -c</code> 統計次數</td></tr>
+            <tr><td>設定檔位置</td><td><code>/etc/nginx/nginx.conf</code>、<code>/etc/nginx/conf.d/*.conf</code>、<code>/etc/nginx/sites-enabled/</code></td></tr>
+          </tbody>
+        </table></div>
+        <p>常用的設定項目（寫在 <code>location</code> 裡面）：<code>proxy_set_header Host $host;</code>、<code>proxy_set_header X-Real-IP $remote_addr;</code>、<code>proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;</code>，作用在 4-8 說明。實測 24.04 還附了一個現成的片段 <code>/etc/nginx/proxy_params</code>，內容是四行：<code>proxy_set_header Host $http_host;</code>、<code>X-Real-IP $remote_addr</code>、<code>X-Forwarded-For $proxy_add_x_forwarded_for</code>、<code>X-Forwarded-Proto $scheme</code>，可以用 <code>include proxy_params;</code> 一行引入。注意它的 <code>Host</code> 寫的是 <code>$http_host</code>，不是上面的 <code>$host</code>：<code>$http_host</code> 是用戶端送來的 <code>Host</code> 原樣（用戶端連 <code>:8080</code> 時會帶著埠號），<code>$host</code> 則是去掉埠號的名稱，兩者在連標準埠（80）時看起來一樣。</p>
+        <p><strong>一個容易搞錯的地方：<code>proxy_pass</code> 結尾有沒有斜線 <code>/</code>，後端收到的路徑不一樣。</strong>實測 <code>location /app/</code> 搭配 <code>proxy_pass http://pool/;</code>（有斜線），用戶端要 <code>/app/x/y?z=1</code>，後端收到 <code>/x/y?z=1</code>（<code>/app/</code> 這段被換掉了）；換成 <code>location /noslash/</code> 搭配 <code>proxy_pass http://pool;</code>（沒斜線），同樣要 <code>/noslash/x/y?z=1</code>，後端收到的是 <code>/noslash/x/y?z=1</code>，路徑原封不動。後端網站如果不認 <code>/app/</code> 這個前綴，就用有斜線的寫法。
+
+        <h2 id="steps">4. 實作步驟</h2>
+        <p>全部以 root 執行，先打 <code>sudo -i</code> 切換成 root。流程見上一節的圖 2。</p>
+        <h3>4-1 安裝並看現況</h3>
+        <p>實考時 nginx 已經裝好，這一步的前兩行是為了在全新機器上準備。如果 <code>apt</code> 出現 <code>File has unexpected size</code> 或 <code>Mirror sync in progress</code>，是軟體來源網站正在同步，等一下重跑就好。後面幾行依序是：nginx 版本、是否開機自動啟動與正在執行、自訂設定資料夾與站台資料夾裡有什麼、主設定檔 include 了哪些、80 埠現在回應什麼、預設站台範本檔裡有沒有 <code>location</code>。</p>
+<pre data-run><code>apt-get update -q
+DEBIAN_FRONTEND=noninteractive apt-get install -y -q nginx
+nginx -v
+systemctl is-enabled nginx
+systemctl is-active nginx
+ls /etc/nginx/conf.d /etc/nginx/sites-enabled
+grep -n include /etc/nginx/nginx.conf
+curl -s http://127.0.0.1/ | grep -o '&lt;title&gt;[^&lt;]*&lt;/title&gt;'
+grep -c location /etc/nginx/sites-available/default</code></pre>
+        <p>成功的樣子：<code>nginx version: nginx/1.24.0 (Ubuntu)</code>；<code>enabled</code>、<code>active</code>；<code>conf.d</code> 是空的、<code>sites-enabled</code> 裡有 <code>default</code>；include 那兩行；印出 <code>&lt;title&gt;Welcome to nginx!&lt;/title&gt;</code>；最後印出預設站台範本檔裡 <code>location</code> 出現的行數（大於 0）。</p>
+        <h3>4-2 準備兩個後端（實考時已經準備好）</h3>
+        <p>用 Python 內建的簡易網站當後端：<code>shop-a</code> 在 8010 埠、<code>shop-b</code> 在 8050 埠，只聽 <code>127.0.0.1</code>（只有本機連得到，所以對外必須經過 nginx）。每個後端的網頁內容不同（<code>shop backend a</code>、<code>shop backend b</code>），這樣才看得出請求被分到哪一台。下面用迴圈一次建兩個 systemd 服務，<code>DynamicUser=yes</code> 是讓系統臨時配一個沒有權限的帳號來跑它，<code>enable --now</code> 是開機自動啟動並且現在就啟動。</p>
+<pre data-run><code>for x in a b; do
+  if [ "$x" = a ]; then p=8010; else p=8050; fi
+  mkdir -p /srv/shop-$x
+  echo "shop backend $x" &gt; /srv/shop-$x/index.html
+  cat &gt; /etc/systemd/system/shop-$x.service &lt;&lt;EOF
+[Unit]
+Description=shop backend $x
+After=network.target
+
+[Service]
+DynamicUser=yes
+ExecStart=/usr/bin/python3 -m http.server $p --bind 127.0.0.1 --directory /srv/shop-$x
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
+EOF
+done
+systemctl daemon-reload
+systemctl enable --now shop-a shop-b
+sleep 1
+curl -s http://127.0.0.1:8010/
+curl -s http://127.0.0.1:8050/</code></pre>
+        <p>成功的樣子：最後兩行分別印出 <code>shop backend a</code> 與 <code>shop backend b</code>。</p>
+        <h3>4-3 寫反向代理設定，並遇到預設站台衝突</h3>
+        <p>先照題目的需求寫設定檔 <code>/etc/nginx/conf.d/shop.conf</code>：<code>upstream shop_pool</code> 列出兩台後端；<code>server</code> 聽 80 埠並宣告 <code>default_server</code>；所有路徑都 <code>proxy_pass</code> 給 <code>shop_pool</code>。然後先故意不拿掉預設站台，執行 <code>nginx -t</code> 看會怎樣。<code>|| true</code> 是讓失敗時腳本不要停下來。</p>
+<pre data-run><code>cat &gt; /etc/nginx/conf.d/shop.conf &lt;&lt;'EOF'
+upstream shop_pool {
+    server 127.0.0.1:8010;
+    server 127.0.0.1:8050;
+}
+server {
+    listen 80 default_server;
+    location / {
+        proxy_pass http://shop_pool;
+    }
+}
+EOF
+nginx -t || true</code></pre>
+        <p>應該看到 <code>[emerg] … a duplicate default server for 0.0.0.0:80 in /etc/nginx/sites-enabled/default:22</code> 與 <code>test failed</code>。這就是題目埋的雷：預設站台和你的站台都想當 80 埠的 <code>default_server</code>。</p>
+        <h3>4-4 拿掉預設站台，檢查並重新載入</h3>
+        <p>刪掉預設站台的連結，再 <code>nginx -t</code>，通過後 <code>reload</code>。<code>sleep 1</code> 很重要：<code>systemctl reload</code> 只是對 nginx 送出「重讀設定」的訊號就馬上返回，新設定要等 nginx 把新的工作程序（負責處理請求的子程序）啟動起來才生效，這中間有一點空檔，空檔裡的請求還是舊的工作程序在處理。實測 reload 之後立刻連線，拿到的是上一版的內容（連續改 8 次設定、每次 reload 後立刻 <code>curl</code>，多數次拿到的是上一版）；等 1 秒就是新的。</p>
+<pre data-run><code>rm -f /etc/nginx/sites-enabled/default
+nginx -t
+systemctl reload nginx
+sleep 1
+for i in 1 2 3 4 5 6; do curl -s http://127.0.0.1/; done</code></pre>
+        <p>成功的樣子：<code>nginx -t</code> 印出 <code>syntax is ok</code>、<code>test is successful</code>；六個請求依序是 <code>shop backend a</code>、<code>shop backend b</code> 交替出現。</p>
+        <h3>4-5 統計輪流的結果</h3>
+        <p><code>sort | uniq -c</code> 把輸出排序並統計每種出現幾次：</p>
+<pre data-run><code>for i in 1 2 3 4 5 6; do curl -s http://127.0.0.1/; done | sort | uniq -c
+ss -ltnp | grep nginx</code></pre>
+        <p>成功的樣子：兩行統計，a 與 b 各 3 次；<code>ss</code> 顯示 nginx 在 <code>0.0.0.0:80</code> 聽。</p>
+        <h3>4-6 試試加權、備用與固定分配</h3>
+        <p>用 <code>sed</code> 改設定看不同分法的效果（每次改完都要 <code>nginx -t</code> 和 <code>reload</code>，再 <code>sleep 1</code>）。下面的 <code>sed -i 's/舊/新/' 檔案</code> 是「直接在檔案裡把舊字串換成新字串」（<code>-i</code> 是改原檔），一行裡用分號隔開就是依序換好幾個；<code>s/ weight=3//</code> 後面的新字串是空的，等於把它刪掉；<code>\n</code> 是換行；<code>sed -i '/ip_hash;/d'</code> 是刪掉含這串字的整行；<code>nginx -t &amp;&amp; systemctl reload nginx</code> 的意思是「檢查通過才 reload」；<code>$(seq 8)</code> 產生 1 到 8，等於迴圈跑 8 次。第一段：a 加 <code>weight=3</code>，8 次請求 a 約 6 次、b 約 2 次。第二段：b 改成 <code>backup</code>，4 次全是 a；停掉 a 之後才換 b。第三段：改回平等並加 <code>ip_hash;</code>，同一個來源永遠到同一台。最後恢復成原本的輪詢。</p>
+<pre data-run><code>C=/etc/nginx/conf.d/shop.conf
+sed -i 's/server 127.0.0.1:8010;/server 127.0.0.1:8010 weight=3;/' $C
+nginx -t &amp;&amp; systemctl reload nginx
+sleep 1
+for i in $(seq 8); do curl -s http://127.0.0.1/; done | sort | uniq -c
+sed -i 's/ weight=3//; s/server 127.0.0.1:8050;/server 127.0.0.1:8050 backup;/' $C
+nginx -t &amp;&amp; systemctl reload nginx
+sleep 1
+for i in $(seq 4); do curl -s http://127.0.0.1/; done | sort | uniq -c
+systemctl stop shop-a
+for i in $(seq 3); do curl -s http://127.0.0.1/; done | sort | uniq -c
+systemctl start shop-a
+sleep 1
+sed -i 's/ backup//; s/upstream shop_pool {/upstream shop_pool {\n    ip_hash;/' $C
+nginx -t &amp;&amp; systemctl reload nginx
+sleep 1
+for i in $(seq 6); do curl -s http://127.0.0.1/; done | sort | uniq -c
+sed -i '/ip_hash;/d' $C
+nginx -t &amp;&amp; systemctl reload nginx
+sleep 1
+for i in $(seq 6); do curl -s http://127.0.0.1/; done | sort | uniq -c</code></pre>
+        <p>成功的樣子，依序是：<code>6 shop backend a</code> 加 <code>2 shop backend b</code>；<code>4 shop backend a</code>；<code>3 shop backend b</code>（a 停掉後）；<code>6 shop backend a</code>（ip_hash 固定）；最後 a、b 各 3 次（恢復輪詢）。</p>
+        <h3>4-7 後端掛掉的時候</h3>
+        <p>只停一台，nginx 會自動避開它；兩台都停，就回 <code>502 Bad Gateway</code>，錯誤日誌會寫原因。下面印出狀態碼與日誌最後兩行。其中 <code>curl -s -o /dev/null -w '%{http_code} '</code> 的意思是：<code>-s</code> 不顯示進度，<code>-o /dev/null</code> 把網頁內容丟掉，<code>-w '%{http_code} '</code> 在結束時只印出 HTTP 狀態碼（<code>200</code> 是成功，<code>502</code> 是 nginx 連不到後端）。看完把後端恢復：</p>
+<pre data-run><code>systemctl stop shop-a
+for i in 1 2 3 4; do curl -s -o /dev/null -w '%{http_code} ' http://127.0.0.1/; done; echo
+systemctl stop shop-b
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1/
+tail -2 /var/log/nginx/error.log | cut -c1-200
+systemctl start shop-a shop-b
+sleep 1
+systemctl reload nginx
+sleep 1
+for i in 1 2 3 4; do curl -s http://127.0.0.1/; done | sort | uniq -c</code></pre>
+        <p>成功的樣子：第一行四個 <code>200</code>；兩台都停時印出 <code>502</code>；日誌有 <code>connect() failed (111: Connection refused) while connecting to upstream</code> 與 <code>no live upstreams while connecting to upstream</code>（沒有活著的後端）；最後恢復後 a、b 各 2 次。恢復後多做一次 <code>reload</code> 是因為：nginx 會把失敗的後端標成「暫時不用」一小段時間。實測兩台恢復後不 reload，1 秒後的請求還是 <code>502</code>，過了約 11 秒才恢復正常（nginx 文件說預設是 10 秒，即 <code>fail_timeout</code>）；reload 可以讓它馬上重新評估。</p>
+        <h3>4-8 讓後端看到真正的客人資訊</h3>
+        <p>反向代理有一個容易被忽略的副作用：後端看到的連線都來自 nginx（<code>127.0.0.1</code>），看不到真正的客人位址，連網站名稱（<code>Host</code>）也可能被改掉。下面用一個會把收到的資訊印出來的小後端（8099 埠）示範，用 <code>systemd-run --unit=echo-headers</code> 把它當背景服務跑起來（<code>systemd-run</code> 叫 systemd 臨時跑一個指令，<code>--unit</code> 是替它取名字，之後用 <code>systemctl stop echo-headers</code> 停掉）。先不設任何東西，再用 <code>proxy_set_header</code> 補上：</p>
+<pre data-run><code>cat &gt; /usr/local/bin/echo-headers.py &lt;&lt;'EOF'
+from http.server import BaseHTTPRequestHandler, HTTPServer
+class H(BaseHTTPRequestHandler):
+    def do_GET(self):
+        body = "client=%s\n%s" % (self.client_address[0], "".join("%s: %s\n" % kv for kv in self.headers.items()))
+        data = body.encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+    def log_message(self, *args):
+        pass
+HTTPServer(("127.0.0.1", 8099), H).serve_forever()
+EOF
+systemd-run --unit=echo-headers --quiet python3 /usr/local/bin/echo-headers.py
+sleep 1
+cat &gt; /etc/nginx/conf.d/echo.conf &lt;&lt;'EOF'
+server {
+    listen 8081;
+    location / {
+        proxy_pass http://127.0.0.1:8099;
+    }
+}
+EOF
+nginx -t &amp;&amp; systemctl reload nginx
+sleep 1
+curl -s http://127.0.0.1:8081/
+cat &gt; /etc/nginx/conf.d/echo.conf &lt;&lt;'EOF'
+server {
+    listen 8081;
+    location / {
+        proxy_pass http://127.0.0.1:8099;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    }
+}
+EOF
+nginx -t &amp;&amp; systemctl reload nginx
+sleep 1
+curl -s -H 'Host: shop.example.com' http://127.0.0.1:8081/
+systemctl stop echo-headers
+rm -f /etc/nginx/conf.d/echo.conf /usr/local/bin/echo-headers.py
+nginx -t &amp;&amp; systemctl reload nginx
+sleep 1</code></pre>
+        <p>成功的樣子：第一次（沒設）後端看到的 <code>Host</code> 是 <code>127.0.0.1:8099</code>（nginx 預設會改成後端自己的位址），沒有任何客人位址的資訊；第二次有 <code>Host: shop.example.com</code>（客人原本要連的網站名稱）、<code>X-Real-IP: 127.0.0.1</code>、<code>X-Forwarded-For: 127.0.0.1</code>。這次因為是從本機連，客人位址就是 <code>127.0.0.1</code>；從別台連，這兩個欄位就是那台的位址。最後把示範用的東西都收掉。</p>
+        <div class="box box--tip"><span class="box__label">考試等價的 HAProxy 寫法</span><p>題目如果指定用 HAProxy，做法如下。這段沒有放進本篇的自動測試（它和 nginx 都要用 80 埠，不能同時存在）；我們另外開一台新測試機，把這些指令實際跑過（HAProxy 2.8.30）：<code>apt install haproxy</code> 之後它也是自動啟動、開機自動啟動（實測 <code>enabled</code>、<code>active</code>）。在 <code>/etc/haproxy/haproxy.cfg</code> 最後面加：</p>
+<pre>frontend shop_front
+    bind *:80
+    default_backend shop_back
+
+backend shop_back
+    balance roundrobin
+    server a 127.0.0.1:8010 check
+    server b 127.0.0.1:8050 check</pre>
+        <p><code>frontend</code> 是門口（聽哪個埠），<code>backend</code> 是後端那一組，<code>balance roundrobin</code> 是輪詢，<code>check</code> 是定期檢查後端活著沒。檢查語法用 <code>haproxy -c -f /etc/haproxy/haproxy.cfg</code>（成功印 <code>Configuration file is valid</code>），套用用 <code>systemctl reload haproxy</code>。實測連續 4 次請求是 a、b、a、b 交替；停掉 a 之後約 3 秒，第一個請求還拿到 <code>503 Service Unavailable</code>，之後都只到 b；寫錯關鍵字（例如 <code>balanc</code>）時 <code>haproxy -c</code> 會指出行號並建議 <code>did you mean 'balance' maybe ?</code>。</p></div>
+
+        <h2 id="persist">5. 讓設定撐過重開機</h2>
+        <ul>
+          <li><strong>nginx 的設定</strong>：寫在 <code>/etc/nginx/conf.d/shop.conf</code>，是檔案，重開機後還在。預設站台的連結已經刪掉，重開機後不會復活。</li>
+          <li><strong>nginx 要開機自動啟動</strong>：用 apt 裝完預設就是 <code>enabled</code>（實測），但題目可能會被人關掉，保險起見自己確認 <code>systemctl is-enabled nginx</code>，不是的話 <code>systemctl enable nginx</code>。</li>
+          <li><strong>後端也要自動啟動</strong>：後端服務要是沒有 <code>enable</code>，重開機後 nginx 起來了但後端沒起來，會回 502。本篇的兩個後端都用了 <code>enable --now</code>。</li>
+          <li><code>reload</code> 只是「現在套用」，設定檔本身才是持久的；用 <code>nginx -s reload</code> 之類的臨時操作不會改變檔案內容，但設定檔對了，重開機就是對的。</li>
+          <li>做完先自己確認：<code>nginx -t</code>、<code>systemctl is-enabled nginx</code>、連續 <code>curl</code>。本篇的自動測試會在重開機後確認 nginx 仍是 <code>enabled</code>、兩個後端都輪得到、預設站台沒有復活。</li>
+        </ul>
+
+        <h2 id="trouble">6. 常見錯誤</h2>
+        <p>下面的訊息都是在 Ubuntu 24.04 測試機上實際弄出來的。</p>
+        <div class="table-wrap"><table>
+          <thead><tr><th>現象</th><th>原因與處理</th></tr></thead>
+          <tbody>
+            <tr><td>80 埠還是顯示 <code>Welcome to nginx!</code></td><td>預設站台還在，或設定檔沒放在 <code>conf.d/</code>（副檔名要是 <code>.conf</code>），或還沒 reload。reload 後等 1 秒再測，實測剛 reload 時前幾個請求仍是舊內容。</td></tr>
+            <tr><td><code>nginx -t</code>：<code>a duplicate default server for 0.0.0.0:80 …</code></td><td>兩個站台都宣告 <code>default_server</code>。刪掉 <code>sites-enabled/default</code>，或拿掉其中一個的 <code>default_server</code>。</td></tr>
+            <tr><td><code>nginx -t</code>：<code>directive "listen" is not terminated by ";"</code></td><td>某一行忘了結尾的分號。訊息會指出檔案與行號。</td></tr>
+            <tr><td><code>nginx -t</code>：<code>unknown directive "proxy_pas"</code></td><td>指令名稱拼錯。</td></tr>
+            <tr><td><code>nginx -t</code>：<code>host not found in upstream "nopool"</code></td><td><code>proxy_pass http://名稱</code> 的名稱不是已定義的 <code>upstream</code>，也不是能解析的主機名稱（拼錯了，或 upstream 區塊沒寫）。</td></tr>
+            <tr><td><code>502 Bad Gateway</code>，日誌 <code>connect() failed (111: Connection refused) while connecting to upstream</code></td><td>後端沒在跑，或埠號寫錯。用 <code>ss -ltn</code>、<code>curl</code> 直接連後端的埠確認。</td></tr>
+            <tr><td>所有請求都只到同一個後端</td><td><code>proxy_pass</code> 直接寫了某一個埠（實測 4 次全是 a），而不是 <code>upstream</code> 的名稱；或 upstream 只列了一台；或用了 <code>ip_hash</code>（同一個來源固定同一台，實測 6 次全是 a）。</td></tr>
+            <tr><td>後端的日誌裡客人位址都是 127.0.0.1</td><td>正常，反向代理的特性。要讓後端知道真正的客人，加 <code>proxy_set_header X-Real-IP $remote_addr;</code> 等（見 4-8）。</td></tr>
+            <tr><td>重開機後網站不通</td><td>後端服務沒設開機自動啟動；或 nginx 沒 <code>enable</code>。</td></tr>
+          </tbody>
+        </table></div>
+
+        <h2 id="docs">7. 考場上查哪裡</h2>
+        <ul>
+          <li><code>/etc/nginx/nginx.conf</code> 與 <code>/etc/nginx/sites-available/default</code>：後者是一份附註解的範本，裡面有 <code>listen</code>、<code>location</code> 的寫法，可以直接複製來改。</li>
+          <li><code>man nginx</code>：只講指令列選項；設定語法請看官方網站的文件（考試時能不能上網依考場規定）。</li>
+                    <li><code>nginx -t</code> 和 <code>nginx -T</code>：邊改邊檢查，錯誤訊息會指出檔案與行號。</li>
+          <li>HAProxy：<code>/etc/haproxy/haproxy.cfg</code> 本身有 <code>global</code>、<code>defaults</code> 的範例；<code>haproxy -c -f</code> 檢查。</li>
+        </ul>
+        <h3>延伸閱讀（考試時不能用，平常學習用）</h3>
+        <ul>
+          <li><a href="https://nginx.org/en/docs/http/load_balancing.html" target="_blank" rel="noopener">nginx 官方文件：HTTP 負載平衡</a></li>
+          <li><a href="https://nginx.org/en/docs/http/ngx_http_upstream_module.html" target="_blank" rel="noopener">nginx 官方文件：upstream 模組（weight、backup、ip_hash、least_conn）</a></li>
+          <li><a href="https://nginx.org/en/docs/http/ngx_http_proxy_module.html" target="_blank" rel="noopener">nginx 官方文件：proxy 模組（proxy_pass、proxy_set_header）</a></li>
+          <li><a href="https://documentation.ubuntu.com/server/how-to/web-services/configure-nginx/" target="_blank" rel="noopener">Ubuntu Server 文件：設定 nginx</a></li>
+          <li><a href="https://documentation.ubuntu.com/server/how-to/web-services/install-nginx/" target="_blank" rel="noopener">Ubuntu Server 文件：安裝 nginx</a></li>
+        </ul>
+
+        <h2 id="rhel">8. RHEL 系差異</h2>
+        <div class="box box--rhel"><span class="box__label">RHEL／Rocky／Alma 9 跟 Ubuntu 不一樣的地方</span>
+          <ul>
+            <li>nginx 的設定語法（<code>upstream</code>、<code>proxy_pass</code>、<code>nginx -t</code>）完全相同。套件用 <code>dnf install nginx</code>；RHEL 系的 nginx 套件沒有 <code>sites-enabled</code> 這個 Debian 習慣，站台直接寫在 <code>/etc/nginx/conf.d/*.conf</code>。Fedora 45 實測：<code>/etc/nginx/</code> 底下沒有 <code>sites-available</code>、<code>sites-enabled</code>，<code>nginx.conf</code> 用 <code>include /etc/nginx/conf.d/*.conf;</code> 讀站台設定，而且主設定檔裡本來就有一個聽 80 埠的預設站台。</li>
+            <li>安裝後不會自動啟動，要 <code>systemctl enable --now nginx</code>。Fedora 45 實測：裝完 <code>systemctl is-enabled nginx</code> 是 <code>disabled</code>。</li>
+            <li>SELinux 預設啟用時，nginx 要連到後端埠必須開啟允許（<code>setsebool -P httpd_can_network_connect 1</code>）；防火牆 <code>firewalld</code> 要放行 80 埠（<code>firewall-cmd --permanent --add-service=http</code> 再 <code>--reload</code>）。這兩項是 Ubuntu 沒有的步驟。Fedora 45 實測：預設值是 <code>off</code>，nginx 轉到 127.0.0.1:9123 回 502，<code>error.log</code> 寫 <code>connect() to 127.0.0.1:9123 failed (13: Permission denied)</code>；打開後立刻拿到後端內容。</li>
+            <li>HAProxy 的設定檔位置與語法相同（<code>/etc/haproxy/haproxy.cfg</code>）。Fedora 45 實測：<code>dnf install haproxy</code> 後這個檔就在，雲端映像預設沒裝 haproxy。</li>
+          </ul>
+        </div>
+
+        <h2 id="quiz">9. 自我檢查</h2>
+        <div class="quiz">
+          <details><summary>設定寫好了，<code>nginx -t</code> 報 <code>a duplicate default server for 0.0.0.0:80</code>，怎麼辦？</summary><p>預設站台 <code>/etc/nginx/sites-enabled/default</code> 和你的站台都宣告了 <code>default_server</code>。刪掉預設站台的連結（<code>rm /etc/nginx/sites-enabled/default</code>），或拿掉其中一個的 <code>default_server</code>，再 <code>nginx -t</code>，通過後 <code>systemctl reload nginx</code>。</p></details>
+          <details><summary>連續 <code>curl</code> 六次，結果全是同一個後端，可能是什麼原因？</summary><p>常見三種：<code>proxy_pass</code> 直接寫了某個後端的埠，沒有指向 <code>upstream</code> 的名稱；upstream 裡只列了一台；用了 <code>ip_hash</code> 之類固定分配的方式。看 <code>nginx -T</code> 輸出的實際設定。</p></details>
+          <details><summary>為什麼 reload 之後馬上連線，有時還拿到舊的結果？怎麼避免？</summary><p>reload 是溫和切換，舊的工作程序還會處理一小段時間。reload 後等 1 秒再測；或先 <code>nginx -t</code> 通過再 reload，並用 <code>curl</code> 多測幾次。</p></details>
+        </div>
+
+        <h2 id="practice">10. 去練習</h2>
+        <p>下面的題目是一台 Ubuntu（node01）：兩個後端已經在跑，nginx 已經裝好但只顯示預設頁，要把它設成反向代理並輪流分給兩個後端。驗收時會重開機，確認設定撐得過重開機。</p>
+
+        <div class="related" id="related"></div>
+        <div class="note__next" id="note-next"></div>
+      </article>
+    </div>
+  </main>
+
+  <footer class="footer">
+    <div class="footer__inner">
+      本筆記依 nginx 1.24.0（Ubuntu 24.04 套件）、HAProxy 2.8.30 的文件與實機操作撰寫，2026-12-10 在 Ubuntu 24.04 測試機執行過全部標示的指令並重開機確認。 本站為個人練習用途，與 Linux Foundation、Canonical、Red Hat 無關。
+    </div>
+  </footer>
+</body>
+</html>

@@ -1,0 +1,316 @@
+<!doctype html>
+<!-- 學習筆記 O3：排程工作。指令區塊標 data-run 的會由 scripts/run-note.js 抽出來在測試機上實際執行。 -->
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>O3 排程工作｜基礎學習｜opskata 維運修煉場</title>
+  <link rel="icon" href="../assets/img/terminal-window.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../assets/css/style.css">
+  <script src="../assets/js/theme.js"></script>
+  <script src="../assets/js/lfcs.js" defer></script>
+  <script src="../assets/js/progress.js" defer></script>
+  <script src="../assets/js/note.js" defer></script>
+</head>
+<body>
+  <header class="nav">
+    <div class="nav__inner">
+      <a class="nav__brand" href="../"><span class="nav__dot" aria-hidden="true"></span>opskata 維運修煉場</a>
+      <span class="pill">預覽版</span>
+      <nav class="nav__menu" aria-label="主選單">
+        <a class="nav__link" href="./" aria-current="page">基礎學習</a>
+        <a class="nav__link" href="../practice.html">題目練習</a>
+        <a class="nav__link" href="../exam.html">模擬考</a>
+      </nav>
+      <span class="nav__spacer"></span>
+    </div>
+  </header>
+
+  <main class="page">
+    <div class="note-layout">
+      <nav class="note-toc" id="note-toc" aria-label="本頁目錄"></nav>
+      <article class="note" data-comp="O3">
+        <p class="note__crumb"><a href="./">基礎學習</a> › 維運部署</p>
+        <h1 class="note__title">排程工作：cron、systemd timer 與 at</h1>
+        <p class="note__en">O3 · Manage or schedule jobs for executing commands</p>
+        <div class="note__meta"><span class="pill">維運部署・權重 25%</span><span class="pill">Ubuntu 24.04 實測</span><span class="pill">約 25 分鐘</span></div>
+
+
+        <h2 id="exam">1. 這項能力考什麼</h2>
+        <p>排程就是「叫電腦在指定的時間自動執行某個指令」，例如每天半夜備份、每 15 分鐘清一次暫存檔、明天下午發一次公告。Linux 有三套工具做這件事：<code>cron</code>（最老牌，按固定時間重複執行）、<code>systemd timer</code>（新的做法，由 systemd 管理）、<code>at</code>（只執行一次）。</p>
+        <p>實考題目是英文，通常長這樣：</p>
+        <ul>
+          <li>「Schedule a job for user alice to run /usr/local/bin/backup.sh every day at 02:30.」（讓使用者 alice 每天 02:30 執行備份腳本。）</li>
+          <li>「Create a systemd timer that runs cleanup.service every 15 minutes. It must be enabled at boot.」（做一個每 15 分鐘執行一次的 timer，要開機自動啟用。）</li>
+          <li>「Schedule a one-time job for tomorrow at 14:00 using at.」（用 at 排一次性的工作。）</li>
+        </ul>
+        <p>看到下列字眼就是這一項：<code>cron</code>、<code>crontab</code>、<code>at</code>、<code>systemd timer</code>、<code>OnCalendar</code>、<code>scheduled</code>、<code>one-time</code>、<code>every … minutes</code>。批改看結果：排程是否存在、時間對不對、是不是登記在指定的使用者名下，timer 要開機自動啟用。</p>
+
+        <h2 id="concept">2. 觀念</h2>
+                <figure class="fig">
+          <div class="fig__wrap">
+<svg viewBox="0 0 736 276" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="o3-pick-title o3-pick-desc">
+<title id="o3-pick-title">三種排程工具怎麼選</title>
+<desc id="o3-pick-desc">先看要不要重複執行：只跑一次用 at；要重複的話，題目指定 systemd timer 就用 timer，沒指定就用 cron。</desc>
+<defs><marker id="o3-pick-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head" points="0 0, 8 3, 0 6"/></marker><marker id="o3-pick-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head dg-head--accent" points="0 0, 8 3, 0 6"/></marker></defs>
+<line class="dg-line" x1="180" y1="100" x2="304" y2="100" marker-end="url(#o3-pick-arrow)"/>
+<line class="dg-line" x1="488" y1="100" x2="560" y2="100" marker-end="url(#o3-pick-arrow)"/>
+<line class="dg-line" x1="396" y1="136" x2="396" y2="184" marker-end="url(#o3-pick-arrow)"/>
+<line class="dg-line" x1="96" y1="136" x2="96" y2="184" marker-end="url(#o3-pick-arrow)"/>
+<rect class="dg-mask" x="232" y="80" width="20" height="16" rx="2"/><text class="dg-label" x="242" y="92" text-anchor="middle">要</text>
+<rect class="dg-mask" x="514" y="80" width="20" height="16" rx="2"/><text class="dg-label" x="524" y="92" text-anchor="middle">是</text>
+<rect class="dg-mask" x="418" y="156" width="20" height="16" rx="2"/><text class="dg-label" x="428" y="168" text-anchor="middle">否</text>
+<rect class="dg-mask" x="116" y="156" width="32" height="16" rx="2"/><text class="dg-label" x="132" y="168" text-anchor="middle">不要</text>
+<polygon class="dg-mask" points="12,100 96,64 180,100 96,136"/><polygon class="dg-box" points="12,100 96,64 180,100 96,136"/>
+<text class="dg-name" x="96" y="104" text-anchor="middle">要重複嗎？</text>
+<polygon class="dg-mask" points="304,100 396,64 488,100 396,136"/><polygon class="dg-box" points="304,100 396,64 488,100 396,136"/>
+<text class="dg-name" x="396" y="104" text-anchor="middle">指定 timer？</text>
+<rect class="dg-mask" x="560" y="72" width="176" height="56" rx="6"/><rect class="dg-box" x="560" y="72" width="176" height="56" rx="6"/>
+<text class="dg-name" x="648" y="96" text-anchor="middle">systemd timer</text><text class="dg-sub" x="648" y="114" text-anchor="middle">*.timer＋*.service</text>
+<rect class="dg-mask" x="308" y="184" width="176" height="56" rx="6"/><rect class="dg-box" x="308" y="184" width="176" height="56" rx="6"/>
+<text class="dg-name" x="396" y="208" text-anchor="middle">cron</text><text class="dg-sub" x="396" y="226" text-anchor="middle">crontab -e</text>
+<rect class="dg-mask" x="0" y="184" width="192" height="56" rx="6"/><rect class="dg-box" x="0" y="184" width="192" height="56" rx="6"/>
+<text class="dg-name" x="96" y="208" text-anchor="middle">at（只跑一次）</text><text class="dg-sub" x="96" y="226" text-anchor="middle">at／atq／atrm</text>
+<text class="dg-note" x="0" y="268">三種做完都要確認兩件事：重開機後還在，而且真的會跑。</text>
+</svg>
+          </div>
+          <figcaption>圖 1　三種排程工具的選擇。重點是先看「要不要重複」，再看題目有沒有指定 systemd timer。</figcaption>
+        </figure>
+        <p><strong>cron</strong> 有一個背景程式（守護程式，daemon）每分鐘看一次排程表，時間到了就執行。排程表放在幾個地方：</p>
+        <div class="table-wrap"><table>
+          <thead><tr><th>位置</th><th>怎麼用</th></tr></thead>
+          <tbody>
+            <tr><td>使用者自己的 crontab</td><td>用 <code>crontab -e</code> 編輯（或 <code>crontab -u 使用者</code> 代別人編輯）。這份排程用該使用者的身分執行，所以一行只有「五個時間欄位＋指令」。實際存在 <code>/var/spool/cron/crontabs/</code>，不要直接改那裡的檔案。</td></tr>
+            <tr><td><code>/etc/crontab</code>、<code>/etc/cron.d/</code> 裡的檔案</td><td>系統層級的排程，要多一個「使用者」欄：五個時間欄位、使用者、指令。檔名只能用英文字母、數字、底線與連字號，<strong>不能有點</strong>：實測 <code>with.dot</code> 這個檔不會被執行，<code>nodot</code>、<code>with-dash</code>、<code>with_us</code> 都會。</td></tr>
+            <tr><td><code>/etc/cron.hourly</code>、<code>cron.daily</code>、<code>cron.weekly</code>、<code>cron.monthly</code></td><td>不管幾點，只要把可執行的腳本丟進去，就會每小時、每天、每週、每月跑一次，不用寫時間。</td></tr>
+          </tbody>
+        </table></div>
+        <p><strong>systemd timer</strong> 是兩個檔案配成一對：<code>名稱.service</code> 寫「要做什麼」，<code>名稱.timer</code> 寫「什麼時候做」。時間到時，timer 去啟動同名的 service。它的好處是執行紀錄會進 <code>journalctl</code>，也有 <code>systemctl list-timers</code> 可以一眼看到下次什麼時候跑。</p>
+        <p><strong>at</strong> 只跑一次。你把要執行的指令交給它，指定時間，它的背景程式 <code>atd</code> 會在那一刻執行，執行完這個工作就消失。</p>
+
+        <h2 id="commands">3. 常用指令與設定檔</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th>要做的事</th><th>指令</th></tr></thead>
+          <tbody>
+            <tr><td>編輯／列出／刪除自己的 crontab</td><td><code>crontab -e</code>、<code>crontab -l</code>、<code>crontab -r</code>（<code>-r</code> 不會問，整份直接刪掉）</td></tr>
+            <tr><td>編輯／列出別人的 crontab（要 root）</td><td><code>crontab -u 使用者 -e</code>、<code>crontab -u 使用者 -l</code></td></tr>
+            <tr><td>檢查 timer 的時間寫法</td><td><code>systemd-analyze calendar '*:0/15' --iterations=3</code>（印出接下來三次的執行時間）</td></tr>
+            <tr><td>讓新的 timer 生效並開機啟用</td><td><code>systemctl daemon-reload</code>、<code>systemctl enable --now 名稱.timer</code></td></tr>
+            <tr><td>看所有 timer 與下次執行時間</td><td><code>systemctl list-timers</code></td></tr>
+            <tr><td>不等時間，立刻測試那個工作</td><td><code>systemctl start 名稱.service</code></td></tr>
+            <tr><td>排一次性工作</td><td><code>echo '指令' | at 14:00 tomorrow</code>、<code>at now + 5 minutes</code></td></tr>
+            <tr><td>看／刪 at 的工作</td><td><code>atq</code>（列出）、<code>at -c 工作編號</code>（看內容）、<code>atrm 工作編號</code></td></tr>
+          </tbody>
+        </table></div>
+        <p>crontab 的五個時間欄位照順序是：分、時、日、月、星期。星號代表「每一個」，<code>*/15</code> 或 <code>0,15,30,45</code> 代表每 15 分鐘，<code>1-5</code> 代表一到五。時間欄位也可以用簡寫取代整串：<code>@reboot</code>（cron 啟動時跑一次，也就是開機時）、<code>@daily</code>（每天一次，等於 <code>0 0 * * *</code>），另外還有 <code>@hourly</code>、<code>@weekly</code>、<code>@monthly</code>（實測：一般帳號的 crontab 加一行 <code>@reboot date &gt; /tmp/rb.txt</code>，重開機後不到一分鐘檔案就出現；其餘簡寫的時間依 man 5 crontab）。</p>
+        <p>systemd timer 的時間寫在 <code>[Timer]</code> 區段的 <code>OnCalendar=</code>。常用寫法：<code>*:0/15</code>（每小時的第 0、15、30、45 分）、<code>*-*-* 02:30:00</code>（每天 02:30）、<code>Mon *-*-* 09:00</code>（每週一 09:00）。不確定寫法對不對，就用 <code>systemd-analyze calendar</code> 看它排出來的時間。</p>
+
+        <h2 id="steps">4. 實作步驟</h2>
+        <p>下面全部以 root 執行，先打 <code>sudo -i</code> 切換成 root。情境照題目：使用者 <code>backupop</code> 每天 02:30 跑備份腳本；每 15 分鐘清一次暫存檔（用 systemd timer）；明天 14:00 發一次維護公告（用 at）。</p>
+        <h3>4-1 準備：安裝 at、建立使用者與三支腳本</h3>
+        <p>Ubuntu 的雲端映像沒有預先裝 <code>at</code>，要自己裝；裝好後 <code>atd</code> 會自動啟用並啟動（實測 <code>is-enabled</code> 是 enabled、<code>is-active</code> 是 active）。三支腳本放在 <code>/usr/local/bin</code>，記得給執行權限。</p>
+        <p>兩個地方要留意。第一，備份腳本的 <code>--exclude=./backups</code>（備份時跳過 backups 資料夾，不然舊備份會被再包進新備份）要放在最後面那個 <code>.</code> 之前。實測 Ubuntu 24.04 的 GNU tar 1.35 把它放在 <code>.</code> 後面時，會印警告 <code>--exclude './backups' has no effect</code>、結束碼是 2，而且 backups 資料夾連同舊備份照樣被打包進去，備份檔一天比一天大；腳本裡的 <code>2&gt;/dev/null</code> 會把這個警告藏起來，所以更不容易發現。第二，清暫存檔的腳本只清專用資料夾 <code>/var/tmp/lfcs-demo</code>，不去動整個 <code>/var/tmp</code>：真實主機上共用的暫存目錄裡常有別的程式正在用的檔案，不要亂清。</p>
+<pre data-run><code>apt-get update -qq
+apt-get install -y -qq at
+systemctl is-enabled atd
+systemctl is-active atd
+useradd -m -s /bin/bash backupop
+mkdir -p /var/tmp/lfcs-demo
+cat &gt; /usr/local/bin/backupop-backup.sh &lt;&lt;'EOF'
+#!/bin/bash
+# 把自己的家目錄設定檔備份到 ~/backups
+mkdir -p "$HOME/backups"
+tar czf "$HOME/backups/dotfiles-$(date +%F).tar.gz" --exclude=./backups -C "$HOME" . 2&gt;/dev/null
+EOF
+cat &gt; /usr/local/bin/tmpclean.sh &lt;&lt;'EOF'
+#!/bin/bash
+# 刪除一小時前的暫存檔並留下紀錄（只清這個專用資料夾）
+find /var/tmp/lfcs-demo -name '*.tmp' -mmin +60 -delete
+echo "$(date '+%F %T') tmpclean ran" &gt;&gt; /var/log/tmpclean.log
+EOF
+cat &gt; /usr/local/bin/notify-maint.sh &lt;&lt;'EOF'
+#!/bin/bash
+# 維護公告：寫進系統紀錄並通知所有登入者
+logger -t maint "scheduled maintenance tonight"
+wall "scheduled maintenance tonight" 2&gt;/dev/null
+EOF
+chmod 755 /usr/local/bin/backupop-backup.sh /usr/local/bin/tmpclean.sh /usr/local/bin/notify-maint.sh</code></pre>
+        <h3>4-2 cron：讓 backupop 每天 02:30 執行備份</h3>
+                <figure class="fig">
+          <div class="fig__wrap">
+<svg viewBox="0 0 736 168" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="o3-cron-title o3-cron-desc">
+<title id="o3-cron-title">crontab 一行的五個時間欄位</title>
+<desc id="o3-cron-desc">crontab 的一行由分鐘、小時、日、月、星期五個時間欄位加一個指令組成；範例 30 2 * * * 代表每天 02:30 執行。</desc>
+<defs><marker id="o3-cron-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head" points="0 0, 8 3, 0 6"/></marker><marker id="o3-cron-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head dg-head--accent" points="0 0, 8 3, 0 6"/></marker></defs>
+<rect class="dg-mask" x="0" y="24" width="96" height="56" rx="6"/><rect class="dg-box" x="0" y="24" width="96" height="56" rx="6"/>
+<text class="dg-name" x="48" y="48" text-anchor="middle">分鐘</text><text class="dg-sub" x="48" y="66" text-anchor="middle">0-59</text>
+<rect class="dg-mask" x="0" y="92" width="96" height="40" rx="6"/><rect class="dg-store" x="0" y="92" width="96" height="40" rx="6"/>
+<text class="dg-name" x="48" y="116" text-anchor="middle">30</text>
+<rect class="dg-mask" x="108" y="24" width="96" height="56" rx="6"/><rect class="dg-box" x="108" y="24" width="96" height="56" rx="6"/>
+<text class="dg-name" x="156" y="48" text-anchor="middle">小時</text><text class="dg-sub" x="156" y="66" text-anchor="middle">0-23</text>
+<rect class="dg-mask" x="108" y="92" width="96" height="40" rx="6"/><rect class="dg-store" x="108" y="92" width="96" height="40" rx="6"/>
+<text class="dg-name" x="156" y="116" text-anchor="middle">2</text>
+<rect class="dg-mask" x="216" y="24" width="96" height="56" rx="6"/><rect class="dg-box" x="216" y="24" width="96" height="56" rx="6"/>
+<text class="dg-name" x="264" y="48" text-anchor="middle">日</text><text class="dg-sub" x="264" y="66" text-anchor="middle">1-31</text>
+<rect class="dg-mask" x="216" y="92" width="96" height="40" rx="6"/><rect class="dg-store" x="216" y="92" width="96" height="40" rx="6"/>
+<text class="dg-name" x="264" y="116" text-anchor="middle">*</text>
+<rect class="dg-mask" x="324" y="24" width="96" height="56" rx="6"/><rect class="dg-box" x="324" y="24" width="96" height="56" rx="6"/>
+<text class="dg-name" x="372" y="48" text-anchor="middle">月</text><text class="dg-sub" x="372" y="66" text-anchor="middle">1-12</text>
+<rect class="dg-mask" x="324" y="92" width="96" height="40" rx="6"/><rect class="dg-store" x="324" y="92" width="96" height="40" rx="6"/>
+<text class="dg-name" x="372" y="116" text-anchor="middle">*</text>
+<rect class="dg-mask" x="432" y="24" width="96" height="56" rx="6"/><rect class="dg-box" x="432" y="24" width="96" height="56" rx="6"/>
+<text class="dg-name" x="480" y="48" text-anchor="middle">星期</text><text class="dg-sub" x="480" y="66" text-anchor="middle">0-7，日=0</text>
+<rect class="dg-mask" x="432" y="92" width="96" height="40" rx="6"/><rect class="dg-store" x="432" y="92" width="96" height="40" rx="6"/>
+<text class="dg-name" x="480" y="116" text-anchor="middle">*</text>
+<rect class="dg-mask" x="540" y="24" width="196" height="56" rx="6"/><rect class="dg-focal" x="540" y="24" width="196" height="56" rx="6"/>
+<text class="dg-name" x="638" y="48" text-anchor="middle">指令</text><text class="dg-sub" x="638" y="66" text-anchor="middle">要寫完整路徑</text>
+<rect class="dg-mask" x="540" y="92" width="196" height="40" rx="6"/><rect class="dg-store" x="540" y="92" width="196" height="40" rx="6"/>
+<text class="dg-name" x="638" y="116" text-anchor="middle">/usr/local/bin/x.sh</text>
+<text class="dg-note" x="0" y="160">星號（*）代表「每一個」。這一行的意思：每天 02:30 執行一次。</text>
+</svg>
+          </div>
+          <figcaption>圖 2　一行 crontab 的結構。上排是欄位名稱與範圍，下排是範例 30 2 * * *（每天 02:30）。</figcaption>
+        </figure>
+        <p>先用 <code>crontab -u backupop -l</code> 看這個人有沒有排程，第一次會說 <code>no crontab for backupop</code>（還沒有，是正常的，後面接 <code>||</code> 讓腳本繼續）。接著把舊的內容讀出來、加一行新的，再整份交回去：<code>{ crontab -u backupop -l; echo '新的一行'; } | crontab -u backupop -</code>。最後那個 <code>-</code> 的意思是「從標準輸入讀」。（如果你是用 <code>crontab -e</code> 手動編輯：第一次執行時，系統會先問要用哪個編輯器，實測畫面是 <code>Select an editor.  To change later, run 'select-editor'.</code>，下面列出 <code>1. /bin/nano &lt;---- easiest</code>、<code>2. /usr/bin/vim.basic</code> 等選項，最後問 <code>Choose 1-4 [1]:</code>。直接按 Enter 選 nano 最簡單。）這樣不會蓋掉原有的排程；單純 <code>echo '…' | crontab -</code> 會整份取代。</p>
+<pre data-run><code>crontab -u backupop -l || echo "（還沒有 crontab，是正常的）"
+{ crontab -u backupop -l 2&gt;/dev/null || true; echo '30 2 * * * /usr/local/bin/backupop-backup.sh'; } | crontab -u backupop -
+crontab -u backupop -l</code></pre>
+        <p>cron 的環境和你平常登入時不一樣。下面實際讓 cron 跑兩行來看（要等一分鐘左右）：<code>%</code> 在 crontab 裡有特別意思（代表換行），指令裡出現 <code>%</code> 會被截斷，要寫成 <code>\%</code>。下面 <code>bad</code> 那行的 <code>&gt;&gt;</code> 因為排在 <code>%</code> 後面，被當成輸入文字，所以那個檔案不會產生；<code>good</code> 那行加了反斜線，檔案就有了。cron 不確定的輸出預設會寄信給使用者，沒裝信件系統時會被丟掉（紀錄裡會看到 <code>No MTA installed, discarding output</code>）。所以排程腳本要自己把輸出導向檔案，才查得到。</p>
+<pre data-run><code>(crontab -u backupop -l
+ echo '* * * * * date &gt;&gt; /tmp/cron-demo.log'
+ echo '* * * * * echo bad%test &gt;&gt; /tmp/cron-pct-bad.log'
+ echo '* * * * * echo good\%test &gt;&gt; /tmp/cron-pct-good.log') | crontab -u backupop -
+for i in $(seq 120); do [ -s /tmp/cron-demo.log ] &amp;&amp; [ -s /tmp/cron-pct-good.log ] &amp;&amp; break; sleep 1; done
+cat /tmp/cron-demo.log /tmp/cron-pct-good.log
+[ -e /tmp/cron-pct-bad.log ] || echo "bad 那行沒有產生檔案：% 把指令截斷了"
+journalctl -u cron --no-pager -n 6
+echo '30 2 * * * /usr/local/bin/backupop-backup.sh' | crontab -u backupop -
+crontab -u backupop -l</code></pre>
+        <p>最後兩行把測試用的排程拿掉，只留真正要的那一行。</p>
+        <p>另外一個小地方：放進 <code>/etc/cron.daily</code> 這類資料夾的腳本，檔名<strong>不能有點</strong>（例如 <code>backup.sh</code> 不會執行，要取名 <code>backup</code>）。實測 <code>run-parts --test</code> 列出的清單裡有 <code>lfcs-demo</code>，沒有 <code>lfcs-demo.sh</code>：</p>
+<pre data-run><code>printf '#!/bin/sh\necho hi\n' &gt; /etc/cron.daily/lfcs-demo
+cp /etc/cron.daily/lfcs-demo /etc/cron.daily/lfcs-demo.sh
+chmod +x /etc/cron.daily/lfcs-demo /etc/cron.daily/lfcs-demo.sh
+run-parts --test /etc/cron.daily
+rm /etc/cron.daily/lfcs-demo /etc/cron.daily/lfcs-demo.sh</code></pre>
+        <h3>4-3 systemd timer：每 15 分鐘清暫存檔</h3>
+        <p>先寫 service：<code>Type=oneshot</code> 表示「這個工作做完就結束」，適合排程。再寫 timer：<code>OnCalendar=*:0/15</code> 是每 15 分鐘；<code>Persistent=true</code> 是萬一機器關機錯過了時間，開機後補跑一次；<code>WantedBy=timers.target</code> 讓它能開機啟用。檔名要成對（<code>tmpclean.service</code> 與 <code>tmpclean.timer</code>）。</p>
+        <p>接著先用 <code>systemd-analyze calendar</code> 檢查時間寫法，印出的 <code>Next elapse</code> 就是下一次執行時間。<code>enable --now</code> 設成開機啟用並立刻啟動；注意啟用的是 <code>.timer</code>，不是 <code>.service</code>。最後 <code>systemctl start tmpclean.service</code> 不等時間、直接跑一次工作，用紀錄檔確認它有作用。</p>
+<pre data-run><code>cat &gt; /etc/systemd/system/tmpclean.service &lt;&lt;'EOF'
+[Unit]
+Description=clean old tmp files
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/tmpclean.sh
+EOF
+cat &gt; /etc/systemd/system/tmpclean.timer &lt;&lt;'EOF'
+[Unit]
+Description=run tmpclean every 15 minutes
+
+[Timer]
+OnCalendar=*:0/15
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+EOF
+systemd-analyze calendar '*:0/15' --iterations=3
+systemctl daemon-reload
+systemctl enable --now tmpclean.timer
+systemctl list-timers tmpclean.timer --no-pager
+systemctl start tmpclean.service
+cat /var/log/tmpclean.log
+systemctl is-enabled tmpclean.timer
+systemctl is-active tmpclean.timer</code></pre>
+        <h3>4-4 at：明天 14:00 執行一次</h3>
+        <p>把指令用 <code>echo</code> 接給 <code>at</code>，後面接時間。它會印出 <code>job 1 at …</code>，1 是工作編號。<code>atq</code> 列出等待中的工作，<code>at -c 1</code> 看工作內容（輸出的最後面就是你的指令）。接著排一個多餘的工作再用 <code>atrm</code> 刪掉，練習取消。最後排一個「一分鐘後」的工作，實際等它跑完，看 <code>/tmp/at-demo.log</code> 有內容。</p>
+<pre data-run><code>echo /usr/local/bin/notify-maint.sh | at 14:00 tomorrow
+atq
+at -c 1 | tail -2
+echo 'echo oops' | at 23:00 tomorrow
+J=$(atq | awk '{print $1}' | sort -n | tail -1)
+atrm "$J"
+atq
+echo 'date &gt;&gt; /tmp/at-demo.log' | at now + 1 minute
+for i in $(seq 120); do [ -s /tmp/at-demo.log ] &amp;&amp; break; sleep 1; done
+cat /tmp/at-demo.log
+atq</code></pre>
+        <p>最後一行的 <code>atq</code> 只剩 14:00 那一個，一分鐘後的工作跑完就自動消失。<code>atq</code> 的欄位是：工作編號、預定時間、佇列代號、使用者。</p>
+
+        <h2 id="persist">5. 讓設定撐過重開機</h2>
+        <ul>
+          <li><strong>cron</strong>：<code>cron</code> 服務在 Ubuntu 預設就是開機啟動（實測 <code>is-enabled</code> 是 enabled）。crontab 存在磁碟上，重開機還在，不用另外處理。</li>
+          <li><strong>systemd timer</strong>：要 <code>enable</code>，而且是 <code>enable</code> 那個 <code>.timer</code>。只 <code>start</code> 的話，重開機後就不會再跑。<code>systemctl is-enabled 名稱.timer</code> 要印出 <code>enabled</code>。</li>
+          <li><strong>at</strong>：等待中的工作存在 <code>/var/spool/cron/atjobs/</code>，重開機還在；但 <code>atd</code> 服務也要在跑（Ubuntu 裝完 at 就會自動啟用）。</li>
+          <li>時間一律是這台機器的本地時區。排程的時間不如預期時，先用 <code>timedatectl</code> 看時區。</li>
+        </ul>
+        <p>本站實測重開機後，下面這些都對：</p>
+<pre><code>systemctl is-enabled tmpclean.timer      # enabled
+systemctl is-active tmpclean.timer       # active
+crontab -u backupop -l                   # 還有那一行 30 2 * * *
+atq                                      # 還有 14:00 那個工作
+systemctl is-active cron atd             # 兩個都是 active</code></pre>
+
+        <h2 id="trouble">6. 常見錯誤</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th>現象</th><th>原因與處理</th></tr></thead>
+          <tbody>
+            <tr><td>cron 排好了卻沒執行</td><td>常見原因：腳本沒有執行權限（<code>chmod +x</code>）；指令用了相對路徑（cron 的 PATH 只有 <code>/usr/bin:/bin</code>，一律寫完整路徑）；指令裡有沒加反斜線的 <code>%</code>。先看 <code>journalctl -u cron</code>，有 <code>CMD (…)</code> 代表 cron 有去執行。</td></tr>
+            <tr><td>在 <code>/etc/cron.d</code> 寫了一行卻沒用</td><td>這裡的格式要多一個使用者欄（五個時間欄位後面接使用者，再接指令）。漏了的話，使用者欄被當成指令的一部分。另外檔名不能有點（<code>backup.sh</code> 會被略過，改叫 <code>backup</code>），檔案權限也不要讓別人可寫（一般用 644）。</td></tr>
+            <tr><td>備份檔越來越大，裡面還有舊的備份</td><td><code>tar</code> 的 <code>--exclude</code> 放在最後的 <code>.</code> 後面不會生效（實測會警告 <code>has no effect</code>、結束碼 2）。要放在 <code>.</code> 之前。若腳本把錯誤導去 <code>/dev/null</code>，這個警告就看不到。</td></tr>
+            <tr><td>crontab 編輯到一半被整份刪掉</td><td><code>crontab -r</code> 不會問就刪，和 <code>-e</code> 只差一個字母。</td></tr>
+            <tr><td>timer 開機後沒跑</td><td>enable 了 <code>.service</code> 而不是 <code>.timer</code>，或根本沒 enable。用 <code>systemctl list-timers</code> 看有沒有它。</td></tr>
+            <tr><td><code>OnCalendar</code> 寫了不跑，或時間不對</td><td>用 <code>systemd-analyze calendar '寫法'</code> 檢查；它會說看不懂，或列出實際排出的時間。</td></tr>
+            <tr><td>改了 <code>.timer</code>／<code>.service</code> 沒有變化</td><td>忘了 <code>systemctl daemon-reload</code>，改完再 <code>restart 名稱.timer</code>。</td></tr>
+            <tr><td><code>at: command not found</code></td><td>沒裝。<code>apt install at</code>（Ubuntu 的雲端映像預設沒有）。</td></tr>
+            <tr><td><code>at</code> 排好了到時間沒跑</td><td><code>atd</code> 沒在跑：<code>systemctl enable --now atd</code>。<code>at</code> 的指令是用 <code>/bin/sh</code> 執行，不是 bash。</td></tr>
+          </tbody>
+        </table></div>
+
+        <h2 id="docs">7. 考場上查哪裡</h2>
+        <ul>
+          <li><code>man 5 crontab</code>（man 是指令的說明手冊，打 <code>man 名稱</code> 就能看；<code>5</code> 是章節，<code>man crontab</code> 預設會先給指令那一頁，檔案格式在第 5 章）：五個欄位的範圍與寫法、<code>%</code> 的說明。</li>
+          <li><code>man systemd.timer</code>、<code>man systemd.time</code>：<code>OnCalendar</code> 的寫法在後者的 CALENDAR EVENTS 一節。</li>
+          <li><code>man at</code>：時間寫法（<code>now + 5 minutes</code>、<code>tomorrow</code>、<code>teatime</code> 等）。</li>
+          <li><code>/etc/crontab</code> 檔頭的註解，有欄位順序的提示。</li>
+        </ul>
+        <h3>延伸閱讀（考試時不能用，平常學習用）</h3>
+        <ul>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man5/crontab.5.html" target="_blank" rel="noopener">Ubuntu man page：crontab(5) 檔案格式</a></li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man5/systemd.timer.5.html" target="_blank" rel="noopener">Ubuntu man page：systemd.timer(5)</a></li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man7/systemd.time.7.html" target="_blank" rel="noopener">Ubuntu man page：systemd.time(7) 時間與 OnCalendar 的寫法</a></li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man1/at.1.html" target="_blank" rel="noopener">Ubuntu man page：at(1) 一次性排程</a></li>
+        </ul>
+
+        <h2 id="rhel">8. RHEL 系差異</h2>
+        <div class="box box--rhel"><span class="box__label">RHEL／Rocky／Alma 9 跟 Ubuntu 不一樣的地方</span>
+          <ul>
+            <li>crontab 的格式、<code>crontab -e</code>、systemd timer、<code>at</code> 的用法都相同。</li>
+            <li>cron 的套件叫 <code>cronie</code>，服務名稱是 <code>crond</code>（Ubuntu 是 <code>cron</code>）。</li>
+            <li>at 要自己裝（<code>dnf install at</code>）並啟用 atd。Fedora 45 實測：雲端映像 cronie 和 at 都沒有預裝；at 裝完 <code>atd</code> 已設成開機啟動但還沒在跑，要 <code>systemctl enable --now atd</code>。cronie 與 <code>crond</code> 的名稱依官方文件。</li>
+          </ul>
+        </div>
+
+        <h2 id="quiz">9. 自我檢查</h2>
+        <div class="quiz">
+          <details><summary>「每天 02:30 執行」寫成 crontab 是哪一行？</summary><p><code>30 2 * * * 指令</code>。順序是分、時、日、月、星期，所以分鐘在前面。</p></details>
+          <details><summary>寫好 <code>x.timer</code> 與 <code>x.service</code>，只做 <code>systemctl start x.timer</code>，重開機後會怎樣？</summary><p>不會再跑。<code>start</code> 只管現在，要 <code>systemctl enable --now x.timer</code> 才會開機啟用。</p></details>
+          <details><summary>cron 的指令裡有 <code>date +%F</code>，為什麼會失敗？怎麼改？</summary><p>crontab 裡的 <code>%</code> 代表換行，指令會被截斷。寫成 <code>date +\%F</code>，或把指令寫進腳本，crontab 只呼叫腳本。</p></details>
+        </div>
+
+        <h2 id="practice">10. 去練習</h2>
+        <p>下面的題目會開一台 Ubuntu，要你排三件工作：cron、systemd timer、at。驗收會重開機再檢查 timer 是否還在。</p>
+        <div class="related" id="related"></div>
+        <div class="note__next" id="note-next"></div>
+      </article>
+    </div>
+  </main>
+
+  <footer class="footer">
+    <div class="footer__inner">
+      本筆記依 cron 3.0pl1、at 3.2.5、systemd 255（Ubuntu 24.04）的 man page 與實機操作撰寫，2026-12-10 在 Ubuntu 24.04 測試機執行過全部標示的指令，並重開機檢查 timer、crontab 與 at 工作仍在。 本站為個人練習用途，與 Linux Foundation、Canonical、Red Hat 無關。
+    </div>
+  </footer>
+</body>
+</html>

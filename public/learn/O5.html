@@ -1,0 +1,312 @@
+<!doctype html>
+<!-- 學習筆記 O5：故障復原。指令區塊標 data-run 的會由 scripts/run-note.js 抽出來在測試機上實際執行。 -->
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>O5 故障復原｜基礎學習｜opskata 維運修煉場</title>
+  <link rel="icon" href="../assets/img/terminal-window.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../assets/css/style.css">
+  <script src="../assets/js/theme.js"></script>
+  <script src="../assets/js/lfcs.js" defer></script>
+  <script src="../assets/js/progress.js" defer></script>
+  <script src="../assets/js/note.js" defer></script>
+</head>
+<body>
+  <header class="nav">
+    <div class="nav__inner">
+      <a class="nav__brand" href="../"><span class="nav__dot" aria-hidden="true"></span>opskata 維運修煉場</a>
+      <span class="pill">預覽版</span>
+      <nav class="nav__menu" aria-label="主選單">
+        <a class="nav__link" href="./" aria-current="page">基礎學習</a>
+        <a class="nav__link" href="../practice.html">題目練習</a>
+        <a class="nav__link" href="../exam.html">模擬考</a>
+      </nav>
+      <span class="nav__spacer"></span>
+    </div>
+  </header>
+
+  <main class="page">
+    <div class="note-layout">
+      <nav class="note-toc" id="note-toc" aria-label="本頁目錄"></nav>
+      <article class="note" data-comp="O5">
+        <p class="note__crumb"><a href="./">基礎學習</a> › 維運部署</p>
+        <h1 class="note__title">故障復原：修檔案系統、修 fstab、重設 root 密碼</h1>
+        <p class="note__en">O5 · Recover from hardware, operating system, or filesystem failures</p>
+        <div class="note__meta"><span class="pill">維運部署・權重 25%</span><span class="pill">Ubuntu 24.04 實測</span><span class="pill">約 30 分鐘</span></div>
+
+
+        <h2 id="exam">1. 這項能力考什麼</h2>
+        <p>「復原」考的是機器出事之後的搶救：磁碟上的檔案系統（磁碟上存放檔案的格式，例如 ext4）壞了掛不上去、掛上去卻不能寫、<code>/etc/fstab</code>（記錄開機時要掛哪些磁碟的檔案）寫錯導致開不了機，或是忘了 root 密碼進不去系統。這些題目的共同點是：資料不能丟，修好之後重開機還要正常。</p>
+        <p>實考題目是英文，通常長這樣：</p>
+        <ul>
+          <li>「The filesystem on /dev/vdb cannot be mounted. Repair it without reformatting.」（那個檔案系統掛不上去，不重新格式化，把它修好。）</li>
+          <li>「The volume mounted at /srv/logs is read-only. Make it writable.」（那個目錄是唯讀，讓它可以寫入。）</li>
+          <li>「Fix /etc/fstab so the system boots normally.」（修正 fstab，讓系統能正常開機。）</li>
+          <li>「The root password is lost. Reset it to … using the boot menu.」（忘了 root 密碼，用開機選單把它重設。）</li>
+        </ul>
+        <p>看到下列字眼就是這一項：<code>fsck</code>／<code>e2fsck</code>、<code>superblock</code>、<code>remount</code>、<code>read-only</code>、<code>emergency mode</code>、<code>rescue</code>、<code>GRUB</code>、<code>init=/bin/bash</code>、<code>reset the root password</code>。批改看結果：檔案還在、磁碟有掛上（而且是可讀寫）、重開機後仍然正常、新的 root 密碼可以登入。</p>
+
+        <h2 id="concept">2. 觀念</h2>
+        <p>出問題的地方，大致可以由底往上分三層：硬體（磁碟壞軌、斷電）、檔案系統（資料的目錄結構亂了）、作業系統（開機設定錯了、密碼忘了）。題目多半考後兩層。</p>
+        <p><strong>superblock</strong> 是檔案系統開頭的一塊「說明書」，記載整個檔案系統的大小、分成幾個區塊、空間怎麼分配。這一塊壞了，系統就不認得這個檔案系統，掛載時會說 <code>bad superblock</code>。好在 ext4 會把備份分散放在磁碟上幾個固定的位置。主要那份壞了，可以叫檢查工具改用備份來修，檔案本身不會丟。</p>
+        <p><strong>fsck</strong>（file system check）是檢查並修復檔案系統的工具，ext4 實際用的是 <code>e2fsck</code>。一定要在<strong>沒有掛載</strong>的狀態下跑，否則可能越修越壞。</p>
+        <p>開機的順序是：韌體 → GRUB（開機選單程式）→ 核心 → systemd（管理開機與服務的系統）→ 依 <code>/etc/fstab</code> 掛載磁碟。fstab 寫錯會卡在 emergency mode（緊急模式，只開出最簡單的修復畫面）；<strong>Ubuntu 預設沒有設定 root 密碼</strong>（實測 <code>passwd -S root</code> 的狀態是 <code>L</code>，鎖住的意思），照一般想法，鎖住的 root 沒有密碼可輸入，緊急模式應該進不去；但本站實測 Ubuntu 24.04 並不是這樣，開機停在 <code>Press Enter for maintenance</code> 時按 Enter 就直接進到 root 的命令列，不用密碼（4-8 有逐字紀錄）。無論如何，開不了機、進不了系統時，要從開機選單（GRUB）下手。</p>
+                <figure class="fig">
+          <div class="fig__wrap">
+<svg viewBox="0 0 736 324" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="o5-triage-title o5-triage-desc">
+<title id="o5-triage-title">故障復原：依症狀選處理方式</title>
+<desc id="o5-triage-desc">先看是什麼症狀：掛不上去且說 superblock 壞了就用備份 superblock 修；mount -a 報錯就修 fstab；能掛但寫不進去就 remount 成可寫；開不了機或忘了 root 密碼就從 GRUB 進救援。</desc>
+<defs><marker id="o5-triage-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head" points="0 0, 8 3, 0 6"/></marker><marker id="o5-triage-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head dg-head--accent" points="0 0, 8 3, 0 6"/></marker></defs>
+<path class="dg-line" d="M296 80 L296 96 Q296 104 288 104 L88 104 Q80 104 80 112 L80 136" marker-end="url(#o5-triage-arrow)"/>
+<path class="dg-line" d="M344 80 L344 108 Q344 116 336 116 L280 116 Q272 116 272 124 L272 136" marker-end="url(#o5-triage-arrow)"/>
+<path class="dg-line" d="M392 80 L392 108 Q392 116 400 116 L456 116 Q464 116 464 124 L464 136" marker-end="url(#o5-triage-arrow)"/>
+<path class="dg-line" d="M440 80 L440 96 Q440 104 448 104 L648 104 Q656 104 656 112 L656 136" marker-end="url(#o5-triage-arrow)"/>
+<line class="dg-line" x1="80" y1="192" x2="80" y2="224" marker-end="url(#o5-triage-arrow)"/>
+<line class="dg-line" x1="272" y1="192" x2="272" y2="224" marker-end="url(#o5-triage-arrow)"/>
+<line class="dg-line" x1="464" y1="192" x2="464" y2="224" marker-end="url(#o5-triage-arrow)"/>
+<line class="dg-line" x1="656" y1="192" x2="656" y2="224" marker-end="url(#o5-triage-arrow)"/>
+<rect class="dg-mask" x="248" y="24" width="240" height="56" rx="6"/><rect class="dg-box" x="248" y="24" width="240" height="56" rx="6"/>
+<text class="dg-name" x="368" y="56" text-anchor="middle">出了什麼狀況？</text>
+<rect class="dg-mask" x="0" y="136" width="160" height="56" rx="6"/><rect class="dg-box" x="0" y="136" width="160" height="56" rx="6"/>
+<text class="dg-name" x="80" y="160" text-anchor="middle">掛不上去</text><text class="dg-sub" x="80" y="178" text-anchor="middle">bad superblock</text>
+<rect class="dg-mask" x="192" y="136" width="160" height="56" rx="6"/><rect class="dg-box" x="192" y="136" width="160" height="56" rx="6"/>
+<text class="dg-name" x="272" y="160" text-anchor="middle">mount -a 報錯</text><text class="dg-sub" x="272" y="178" text-anchor="middle">fstab 有寫錯</text>
+<rect class="dg-mask" x="384" y="136" width="160" height="56" rx="6"/><rect class="dg-box" x="384" y="136" width="160" height="56" rx="6"/>
+<text class="dg-name" x="464" y="160" text-anchor="middle">寫不進去</text><text class="dg-sub" x="464" y="178" text-anchor="middle">Read-only file system</text>
+<rect class="dg-mask" x="576" y="136" width="160" height="56" rx="6"/><rect class="dg-box" x="576" y="136" width="160" height="56" rx="6"/>
+<text class="dg-name" x="656" y="160" text-anchor="middle">開不了機</text><text class="dg-sub" x="656" y="178" text-anchor="middle">忘了 root 密碼</text>
+<rect class="dg-mask" x="0" y="224" width="160" height="56" rx="6"/><rect class="dg-focal" x="0" y="224" width="160" height="56" rx="6"/>
+<text class="dg-name" x="80" y="248" text-anchor="middle">用備份修復</text><text class="dg-sub" x="80" y="266" text-anchor="middle">e2fsck -b 32768</text>
+<rect class="dg-mask" x="192" y="224" width="160" height="56" rx="6"/><rect class="dg-box" x="192" y="224" width="160" height="56" rx="6"/>
+<text class="dg-name" x="272" y="248" text-anchor="middle">修好 fstab</text><text class="dg-sub" x="272" y="266" text-anchor="middle">mount -a 驗證</text>
+<rect class="dg-mask" x="384" y="224" width="160" height="56" rx="6"/><rect class="dg-box" x="384" y="224" width="160" height="56" rx="6"/>
+<text class="dg-name" x="464" y="248" text-anchor="middle">改回可寫</text><text class="dg-sub" x="464" y="266" text-anchor="middle">remount,rw</text>
+<rect class="dg-mask" x="576" y="224" width="160" height="56" rx="6"/><rect class="dg-focal" x="576" y="224" width="160" height="56" rx="6"/>
+<text class="dg-name" x="656" y="248" text-anchor="middle">GRUB 救援</text><text class="dg-sub" x="656" y="266" text-anchor="middle">rw init=/bin/bash</text>
+<text class="dg-note" x="0" y="316">症狀對上了再動手；每一種修完都要重新掛載或重開機確認。</text>
+</svg>
+          </div>
+          <figcaption>圖 1　故障復原的分診。先對上症狀，再選處理方式；兩個重點色是「用備份 superblock 修」與「從 GRUB 救援」，是最常考的兩種。</figcaption>
+        </figure>
+
+        <h2 id="commands">3. 常用指令與設定檔</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th>要做的事</th><th>指令</th></tr></thead>
+          <tbody>
+            <tr><td>看磁碟與檔案系統類型</td><td><code>lsblk -f</code>、<code>blkid /dev/磁碟</code>（認不出時 blkid 什麼都不印）</td></tr>
+            <tr><td>列出備份 superblock 的位置（不會寫入）</td><td><code>mke2fs -n -b 4096 /dev/磁碟</code>；<code>-n</code> 是「假裝格式化」，只印資訊</td></tr>
+            <tr><td>用備份 superblock 修復 ext4</td><td><code>e2fsck -fy -b 32768 -B 4096 /dev/磁碟</code>（<code>-f</code> 強制檢查、<code>-y</code> 問題一律回答 yes、<code>-b</code> 備份位置、<code>-B</code> 區塊大小）</td></tr>
+            <tr><td>只檢查、不修（先看看狀況）</td><td><code>e2fsck -n /dev/磁碟</code></td></tr>
+            <tr><td>修復 xfs（不是 ext4 時）</td><td><code>xfs_repair /dev/磁碟</code>；只看不修 <code>xfs_repair -n</code></td></tr>
+            <tr><td>不卸載就改成可寫（或唯讀）</td><td><code>mount -o remount,rw /掛載點</code>（<code>remount,ro</code> 則是改回唯讀）</td></tr>
+            <tr><td>看掛載選項</td><td><code>findmnt -no OPTIONS /掛載點</code>，第一個是 <code>ro</code> 或 <code>rw</code></td></tr>
+            <tr><td>檢查 fstab 有沒有寫錯</td><td><code>mount -a</code>（沒有輸出才算對）、<code>findmnt --verify</code></td></tr>
+            <tr><td>改 GRUB 設定後套用</td><td>改 <code>/etc/default/grub</code> 或 <code>/etc/default/grub.d/*.cfg</code>，再 <code>update-grub</code></td></tr>
+            <tr><td>看這次開機的錯誤紀錄</td><td><code>journalctl -xb</code>、<code>dmesg | grep -i error</code></td></tr>
+          </tbody>
+        </table></div>
+        <p><code>e2fsck</code> 的結束碼有意義：0 是沒有問題，1 是已修正錯誤，2 是已修正但建議重開機，4 以上是還有錯誤沒修好或執行出錯。所以修完看到結束碼 1 是正常的，不是失敗。</p>
+
+        <h2 id="steps">4. 實作步驟</h2>
+        <p><strong>警告：這一段的 <code>mkfs</code>（格式化）和 <code>dd</code>（直接寫入磁碟）會毀掉裝置上的所有資料，而且救不回來。</strong>只在練習機做。真實的 Ubuntu 主機上，<code>/dev/loop</code> 的編號可能已經被 snap（Ubuntu 的軟體包裝格式）占用，隨便挑一個來格式化，會弄壞正在用的軟體。動手前先用 <code>lsblk</code>、<code>losetup -a</code> 確認那個裝置沒有在用。</p>
+        <p>下面全部以 root 執行，先打 <code>sudo -i</code> 切換成 root。本站練習機有兩顆練習磁碟 <code>/dev/loop10</code>、<code>/dev/loop11</code>（各 512 MB；loop 裝置是「把一個檔案當成磁碟來用」的虛擬磁碟，練習機用它假裝有兩顆實體硬碟。實考通常是 <code>/dev/vdb</code> 之類的名稱，做法相同）。前半段（4-1 到 4-6）用它們做出故障再修，後半段（4-7、4-8）講開機層。</p>
+        <h3>4-1 做出一個「superblock 壞掉」的磁碟</h3>
+        <p>先把 <code>/dev/loop10</code> 格式化成 ext4、掛上去、放兩個檔案，並用 <code>sha256sum</code>（算檔案指紋的工具）記下指紋，修好之後要拿來證明資料沒變。最後卸載，再用 <code>dd</code> 把磁碟開頭 1 KiB 的位置寫成零，那裡正是 ext4 的主要 superblock。</p>
+<pre data-run><code>mkfs.ext4 -q -F -b 4096 /dev/loop10
+mkdir -p /srv/data /srv/logs
+mount /dev/loop10 /srv/data
+seq 1 2000 &gt; /srv/data/customers.csv
+head -c 4M /dev/urandom &gt; /srv/data/archive.bin
+(cd /srv/data &amp;&amp; sha256sum customers.csv archive.bin) &gt; /root/data.sha256
+umount /srv/data
+dd if=/dev/zero of=/dev/loop10 bs=1024 seek=1 count=1 conv=notrunc status=none</code></pre>
+        <h3>4-2 看症狀</h3>
+        <p>三個指令都會失敗，這正是要看的。<code>mount</code> 說 <code>wrong fs type, bad option, bad superblock</code>；<code>blkid</code> 認不出類型，什麼都不印；<code>dumpe2fs -h</code>（列出檔案系統基本資訊）說 <code>Bad magic number in super-block</code>。用 <code>||</code> 讓腳本在失敗後繼續。</p>
+<pre data-run><code>mount /dev/loop10 /srv/data || echo "（掛載失敗：這是預期的症狀）"
+blkid /dev/loop10 || echo "（blkid 認不出檔案系統）"
+dumpe2fs -h /dev/loop10 || echo "（dumpe2fs 也讀不到 superblock）"</code></pre>
+        <h3>4-3 用備份 superblock 修復</h3>
+        <p>第一行 <code>mke2fs -n -b 4096</code> 只列出備份在哪裡，不會寫入磁碟。實測會看到 <code>Superblock backups stored on blocks: 32768, 98304</code>，意思是備份放在第 32768、98304 個區塊。<code>-b 4096</code> 要和原本格式化時的區塊大小一致，否則位置會算錯。</p>
+        <p>接著用其中一個備份修：<code>e2fsck -fy -b 32768 -B 4096</code>。它回報 <code>FILE SYSTEM WAS MODIFIED</code>，結束碼是 1，所以腳本裡用 <code>|| rc=$?</code> 把結束碼存起來，再確認不超過 2。（實測新版 e2fsck 即使不指定 <code>-b</code>，看到 superblock 壞掉也會自己試備份；考試時照上面明確寫，最保險。）</p>
+<pre data-run><code>mke2fs -n -b 4096 /dev/loop10
+rc=0
+e2fsck -fy -b 32768 -B 4096 /dev/loop10 || rc=$?
+echo "e2fsck 結束碼：$rc（1 代表已修正錯誤）"
+[ "$rc" -le 2 ]</code></pre>
+        <p>修好之後掛上去，用 <code>sha256sum -c</code> 對照 4-1 記下的指紋，兩個檔案都顯示 <code>OK</code> 就代表資料完整。</p>
+<pre data-run><code>mount /dev/loop10 /srv/data
+ls /srv/data
+(cd /srv/data &amp;&amp; sha256sum -c /root/data.sha256)</code></pre>
+        <p>題目通常還要求「重開機後也要掛著」，所以寫進 <code>/etc/fstab</code>，再卸載、用 <code>mount -a</code> 試一次。<code>systemctl daemon-reload</code> 是讓 systemd 重讀 fstab。</p>
+        <p><strong>注意：把 loop 裝置直接寫進 fstab，只限這台練習機。</strong>真實主機上，<code>/dev/loopN</code>、<code>/dev/sdb</code> 這類名稱開機後可能換編號，應該用 UUID（磁碟的唯一識別碼，用 <code>blkid</code> 查），寫成 <code>UUID=… /srv/data ext4 defaults,nofail 0 2</code>。資料碟建議視情況加 <code>nofail</code>：不加的話，開機時找不到那顆磁碟，系統會卡在 emergency mode，而 Ubuntu 的 root 預設鎖住，進不去（見第 2 段與 4-8）。</p>
+<pre data-run><code>echo '/dev/loop10 /srv/data ext4 defaults 0 2' &gt;&gt; /etc/fstab
+systemctl daemon-reload
+umount /srv/data
+mount -a
+findmnt /srv/data</code></pre>
+        <h3>4-4 唯讀掛載：用 remount 改回可寫</h3>
+        <p>磁碟出錯時，核心有時會自動把它改成唯讀來保護資料；值班的人緊急處理也可能手動掛成唯讀。症狀是寫檔案時出現 <code>Read-only file system</code>。<code>findmnt</code> 的選項欄第一個值是 <code>ro</code>（唯讀）或 <code>rw</code>（可讀寫）。不用卸載，直接 <code>remount</code> 改選項即可。最後一行看這個檔案系統「遇到錯誤時怎麼辦」的設定，實測預設是 <code>Continue</code>（繼續），只有 fstab 寫了 <code>errors=remount-ro</code> 才會在出錯時自動轉唯讀。</p>
+<pre data-run><code>mkfs.ext4 -q -F /dev/loop11
+mount /dev/loop11 /srv/logs
+mount -o remount,ro /srv/logs
+findmnt -no OPTIONS /srv/logs
+touch /srv/logs/app.log || echo "（寫不進去：Read-only file system）"
+mount -o remount,rw /srv/logs
+touch /srv/logs/app.log
+findmnt -no OPTIONS /srv/logs
+tune2fs -l /dev/loop11 | grep -i 'errors behavior'</code></pre>
+        <h3>4-5 fstab 寫錯</h3>
+        <p>故意寫一行把 <code>/dev/loop11</code> 的類型寫成 <code>xfs</code>（實際上是 ext4）。<code>mount -a</code> 會報同樣的 <code>wrong fs type</code>。<code>findmnt --verify</code> 更直接，它會寫出 <code>xfs does not match with on-disk ext4</code>（寫的類型和磁碟上實際的不一樣）。<code>blkid</code> 查出真正的類型後，用 <code>sed</code> 改掉，再 <code>daemon-reload</code>、<code>mount -a</code>，沒有錯誤訊息才算改好。</p>
+<pre data-run><code>echo '/dev/loop11 /srv/logs xfs defaults 0 2' &gt;&gt; /etc/fstab
+umount /srv/logs
+mount -a || echo "（mount -a 報錯：fstab 有問題）"
+findmnt --verify || true
+blkid -s TYPE -o value /dev/loop11
+sed -i 's#^/dev/loop11 /srv/logs xfs#/dev/loop11 /srv/logs ext4#' /etc/fstab
+systemctl daemon-reload
+mount -a
+findmnt /srv/logs
+grep -v '^#' /etc/fstab</code></pre>
+        <h3>4-6 xfs 的修復（對照）</h3>
+        <p>xfs 沒有「備份 superblock」這種挑法，直接用 <code>xfs_repair</code>。下面用一個 320 MB 的檔案當磁碟示範，<code>-n</code> 只檢查不修改。（xfs 在 Ubuntu 24.04 小於 300 MB 無法建立。）</p>
+<pre data-run><code>truncate -s 320M /root/xfs.img
+mkfs.xfs -q /root/xfs.img
+xfs_repair -n /root/xfs.img 2&gt;&amp;1 | tail -2
+rm /root/xfs.img</code></pre>
+        <h3>4-7 GRUB 設定：選單只閃一下，進不去怎麼辦</h3>
+        <p>要進 GRUB 選單救援，選單得「看得到」。Ubuntu 雲端映像預設把選單隱藏（<code>GRUB_TIMEOUT_STYLE=hidden</code>、<code>GRUB_TIMEOUT=0</code>），開機時要按住 Shift（舊式 BIOS）或 Esc（UEFI）才會出現。想讓選單固定顯示幾秒，要改 GRUB 設定並執行 <code>update-grub</code>（重新產生 <code>/boot/grub/grub.cfg</code>）。永遠不要直接改 <code>grub.cfg</code>，下次 <code>update-grub</code> 會被蓋掉。</p>
+        <p>下面先照一般做法改 <code>/etc/default/grub</code>，<code>update-grub</code> 後看 <code>grub.cfg</code> 裡的 <code>set timeout=</code>：實測<strong>還是 0</strong>。原因是雲端映像在 <code>/etc/default/grub.d/50-cloudimg-settings.cfg</code> 又把它設成 0，而 <code>grub.d</code> 資料夾裡的檔案比 <code>/etc/default/grub</code> 後讀、會蓋過去。所以要在 <code>grub.d</code> 再放一個檔案（檔名排後面，這裡用 <code>99-lfcs.cfg</code>），重新 <code>update-grub</code> 才會變成 5。最後三行看開機時 GRUB 載入的核心那一行（<code>linux</code> 開頭，就是救援時要編輯的那一行），以及 root 帳號的狀態。</p>
+<pre data-run><code>sed -i 's/^GRUB_TIMEOUT_STYLE=.*/GRUB_TIMEOUT_STYLE=menu/; s/^GRUB_TIMEOUT=.*/GRUB_TIMEOUT=5/' /etc/default/grub
+update-grub &gt;/dev/null 2&gt;&amp;1
+grep -m1 -E '^\s*set timeout=' /boot/grub/grub.cfg
+cat &gt; /etc/default/grub.d/99-lfcs.cfg &lt;&lt;'EOF'
+GRUB_TIMEOUT_STYLE=menu
+GRUB_TIMEOUT=5
+GRUB_RECORDFAIL_TIMEOUT=5
+EOF
+update-grub &gt;/dev/null 2&gt;&amp;1
+grep -m1 -E '^\s*set timeout=' /boot/grub/grub.cfg
+grep -m1 -E '^\s+linux\s' /boot/grub/grub.cfg
+passwd -S root</code></pre>
+        <h3>4-8 忘了 root 密碼：從 GRUB 進救援 shell</h3>
+        <p>這一段要在開機選單畫面操作，沒辦法用腳本自動跑，所以下面是一般的指令區塊，不會被自動執行。做法依本站練習題（故障復原：開機救援）的標準解答與自動測試驗證，該題的解答已在練習主機自動測試 5 輪通過。</p>
+                <figure class="fig">
+          <div class="fig__wrap">
+<svg viewBox="0 0 736 228" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="o5-grub-title o5-grub-desc">
+<title id="o5-grub-title">從 GRUB 進救援 shell 重設 root 密碼</title>
+<desc id="o5-grub-desc">重開機後在 GRUB 選單按 e，在 linux 開頭那一行結尾加上 rw init=/bin/bash，按 Ctrl+x 開機，進到命令提示字元後用 chpasswd 改密碼，再用 exec /sbin/init 回到正常開機，最後用新密碼登入。</desc>
+<defs><marker id="o5-grub-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head" points="0 0, 8 3, 0 6"/></marker><marker id="o5-grub-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head dg-head--accent" points="0 0, 8 3, 0 6"/></marker></defs>
+<line class="dg-line" x1="200" y1="52" x2="268" y2="52" marker-end="url(#o5-grub-arrow)"/>
+<line class="dg-line" x1="468" y1="52" x2="536" y2="52" marker-end="url(#o5-grub-arrow)"/>
+<line class="dg-line" x1="636" y1="80" x2="636" y2="144" marker-end="url(#o5-grub-arrow)"/>
+<line class="dg-line" x1="536" y1="172" x2="468" y2="172" marker-end="url(#o5-grub-arrow)"/>
+<line class="dg-line" x1="268" y1="172" x2="200" y2="172" marker-end="url(#o5-grub-arrow)"/>
+<rect class="dg-mask" x="0" y="24" width="200" height="56" rx="6"/><rect class="dg-box" x="0" y="24" width="200" height="56" rx="6"/>
+<text class="dg-name" x="100" y="48" text-anchor="middle">1 重開機，按 e</text><text class="dg-sub" x="100" y="66" text-anchor="middle">GRUB 選單倒數時</text>
+<rect class="dg-mask" x="268" y="24" width="200" height="56" rx="6"/><rect class="dg-focal" x="268" y="24" width="200" height="56" rx="6"/>
+<text class="dg-name" x="368" y="48" text-anchor="middle">2 行尾加參數</text><text class="dg-sub" x="368" y="66" text-anchor="middle">rw init=/bin/bash</text>
+<rect class="dg-mask" x="536" y="24" width="200" height="56" rx="6"/><rect class="dg-box" x="536" y="24" width="200" height="56" rx="6"/>
+<text class="dg-name" x="636" y="48" text-anchor="middle">3 Ctrl+x 開機</text><text class="dg-sub" x="636" y="66" text-anchor="middle">進到 # 提示字元</text>
+<rect class="dg-mask" x="536" y="144" width="200" height="56" rx="6"/><rect class="dg-box" x="536" y="144" width="200" height="56" rx="6"/>
+<text class="dg-name" x="636" y="168" text-anchor="middle">4 改密碼</text><text class="dg-sub" x="636" y="186" text-anchor="middle">chpasswd；sync</text>
+<rect class="dg-mask" x="268" y="144" width="200" height="56" rx="6"/><rect class="dg-box" x="268" y="144" width="200" height="56" rx="6"/>
+<text class="dg-name" x="368" y="168" text-anchor="middle">5 回正常開機</text><text class="dg-sub" x="368" y="186" text-anchor="middle">exec /sbin/init</text>
+<rect class="dg-mask" x="0" y="144" width="200" height="56" rx="6"/><rect class="dg-box" x="0" y="144" width="200" height="56" rx="6"/>
+<text class="dg-name" x="100" y="168" text-anchor="middle">6 用新密碼登入</text><text class="dg-sub" x="100" y="186" text-anchor="middle">確認改成功</text>
+<text class="dg-note" x="0" y="224">這一段在選單畫面互動，不能用腳本自動跑。做法依本站練習題的自動測試驗證。</text>
+</svg>
+          </div>
+          <figcaption>圖 2　從 GRUB 進救援 shell 重設 root 密碼的六個步驟。整個做法就靠第 2 步加的那個參數。</figcaption>
+        </figure>
+        <p>原理：核心開機後，第一個要執行的程式預設是 <code>systemd</code>，由它走登入流程。我們用核心參數 <code>init=/bin/bash</code> 換掉它，開機後第一個程式就是一個 shell（命令列），不需要密碼，而且身分是 root。<code>rw</code> 讓根目錄一開始就是可寫的，這樣才能改密碼。</p>
+        <p>另有一條路：在 GRUB 的 <code>linux</code> 行加 <code>systemd.unit=rescue.target</code>，讓系統開到救援模式。你可能以為 root 鎖住就進不去，本站實測（Ubuntu 24.04 雲端映像，<code>passwd -S root</code> 狀態為 <code>L</code>）結果是進得去：開機訊息最後停在 <code>You are in rescue mode.</code> 那段說明，下面一行是 <code>Press Enter for maintenance</code>，再下一行 <code>(or press Control-D to continue):</code>。按 Enter 後出現 <code>root@ubuntu:~#</code>，<code>id</code> 顯示 <code>uid=0(root)</code>，根目錄是可寫（<code>rw</code>），全程沒有問密碼。所以救援模式同樣能拿到 root 的命令列；本篇主要示範 <code>init=/bin/bash</code>，是因為它連 systemd 都不啟動，最直接。若你的環境停在這個畫面後卻要求輸入 root 密碼，就改用 <code>init=/bin/bash</code>。</p>
+<pre><code>1. 重開機，在 GRUB 選單倒數時按 e（編輯）
+2. 用方向鍵移到「linux」開頭的那一行，按 End 到行尾（沒反應就按 Ctrl+e；
+   若是透過序列主控台操作，End 會讓 GRUB 直接跳回選單，要改按 Ctrl+e），
+   在最後面空一格，加上：  rw init=/bin/bash
+3. 按 Ctrl+x 開機（有些版本是 F10）
+4. 進到 # 提示字元後：
+     echo 'root:新密碼' | chpasswd      # 或直接打 passwd
+     sync                                # 確保寫入磁碟
+   如果寫入失敗，先執行 mount -o remount,rw /
+5. 回到正常開機：
+     exec /sbin/init
+   （exec 的意思是「讓 /sbin/init 取代目前的 shell」，系統就會繼續正常開機）
+6. 看到 login: 之後，用 root 和新密碼登入確認</code></pre>
+        <p>提醒：救援 shell 就是系統的第一個程式，打 <code>exit</code> 會讓整台機器當掉（kernel panic）。要回正常開機用上面第 5 步，或 <code>sync</code> 之後 <code>reboot -f</code>（強制重開；這裡沒有 systemd，單打 <code>reboot</code> 沒有作用）。另外，這個改法改的是磁碟上的密碼檔，重開機之後新密碼仍然有效；選單上加的 <code>rw init=/bin/bash</code> 只對這一次開機有效，不用還原。</p>
+
+        <h2 id="persist">5. 讓設定撐過重開機</h2>
+        <ul>
+          <li><code>e2fsck</code> 修好的是磁碟上的資料，重開機還在。但「掛載」不會自己記住：要寫進 <code>/etc/fstab</code>，寫完先 <code>mount -a</code> 驗證，沒有錯誤才算。</li>
+          <li><code>mount -o remount,rw</code> 只改這一次掛載。想讓重開機後也是可寫，檢查 fstab 那一行的選項沒有 <code>ro</code>，並找出為什麼會變唯讀（<code>dmesg</code>、<code>journalctl -k</code> 查磁碟錯誤）。</li>
+          <li>GRUB 設定要 <code>update-grub</code> 才會寫進 <code>grub.cfg</code>；改完設定檔沒有執行，重開機後什麼都沒變。</li>
+          <li>不是開機必要的資料碟，fstab 選項可以加 <code>nofail</code>，磁碟掛不上時開機也不會卡在緊急模式。</li>
+        </ul>
+        <p>本站實測重開機後：<code>/srv/data</code>、<code>/srv/logs</code> 都自動掛上，<code>/srv/logs</code> 是可寫（<code>rw</code>），資料指紋仍然相符，GRUB 的 timeout 仍是 5。</p>
+
+        <h2 id="trouble">6. 常見錯誤</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th>現象</th><th>原因與處理</th></tr></thead>
+          <tbody>
+            <tr><td><code>wrong fs type, bad option, bad superblock</code></td><td>三種原因都可能：fstab 的類型寫錯（用 <code>blkid</code> 對照）、superblock 壞了（<code>e2fsck -b</code>）、磁碟其實是別種檔案系統。先 <code>blkid</code> 看有沒有認得出類型。</td></tr>
+            <tr><td>fsck 說 <code>is mounted</code> 或拒絕執行</td><td>檔案系統還掛著。先 <code>umount</code>。根目錄這種卸不掉的，要從救援模式或開機選單處理。</td></tr>
+            <tr><td><code>e2fsck</code> 結束碼是 1，擔心是不是失敗</td><td>1 代表「發現並修正了錯誤」，是成功。看到 4 以上才是還有問題。</td></tr>
+            <tr><td><code>-b</code> 的位置用了但還是失敗</td><td>區塊大小不對。用 <code>mke2fs -n -b 4096</code> 列位置時，<code>-b</code> 要和原本格式化的一樣；也可以換第二個備份（例如 98304）再試。</td></tr>
+            <tr><td><code>Read-only file system</code></td><td><code>mount -o remount,rw 掛載點</code>。remount 失敗或馬上又變回唯讀，代表磁碟真的有錯誤，先卸載再 <code>e2fsck</code>。</td></tr>
+            <tr><td>改了 <code>/etc/default/grub</code> 的 timeout，結果沒變</td><td>雲端映像的 <code>/etc/default/grub.d/*.cfg</code> 把它蓋回去了（4-7）；另外改完要 <code>update-grub</code>。</td></tr>
+            <tr><td>開機卡在 emergency mode，說 <code>root account is locked</code></td><td>fstab 有錯，而且 root 沒有密碼。本站實測 24.04 會停在 <code>Press Enter for maintenance</code>，按 Enter 就進得去；若你的環境真的出現這句而進不去，從 GRUB 用 4-8 的做法進去改 fstab。以後改 fstab 一律先 <code>mount -a</code>。</td></tr>
+            <tr><td>在救援 shell 裡改密碼，出現寫入失敗的錯誤</td><td>根目錄還是唯讀。先 <code>mount -o remount,rw /</code> 再改。</td></tr>
+          </tbody>
+        </table></div>
+
+        <h2 id="docs">7. 考場上查哪裡</h2>
+        <ul>
+          <li><code>man e2fsck</code>（man 是指令的說明手冊，打 <code>man 名稱</code> 就能看）：<code>-b</code>、<code>-B</code> 的說明與結束碼的完整列表（EXIT CODE 一節）。</li>
+          <li><code>man mke2fs</code>：搜尋 <code>-n</code>，說明只列資訊不寫入。</li>
+          <li><code>man mount</code>：<code>remount</code> 與各個選項；<code>man fstab</code>：六個欄位的意思。</li>
+          <li><code>info grub</code>（或 <code>/usr/share/doc/grub-common/</code>）：GRUB 的完整說明。考場不一定有網路，這是離線能查的。</li>
+          <li><code>/etc/default/grub</code> 檔案本身的註解，以及 <code>man update-grub</code>。</li>
+        </ul>
+        <h3>延伸閱讀（考試時不能用，平常學習用）</h3>
+        <ul>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man8/e2fsck.8.html" target="_blank" rel="noopener">Ubuntu man page：e2fsck(8)</a></li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man8/mke2fs.8.html" target="_blank" rel="noopener">Ubuntu man page：mke2fs(8)（-n 與備份 superblock）</a></li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man8/mount.8.html" target="_blank" rel="noopener">Ubuntu man page：mount(8)（remount 與掛載選項）</a></li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man5/fstab.5.html" target="_blank" rel="noopener">Ubuntu man page：fstab(5)</a></li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man8/update-grub.8.html" target="_blank" rel="noopener">Ubuntu man page：update-grub(8)</a></li>
+        </ul>
+
+        <h2 id="rhel">8. RHEL 系差異</h2>
+        <div class="box box--rhel"><span class="box__label">RHEL／Rocky／Alma 9 跟 Ubuntu 不一樣的地方</span>
+          <ul>
+            <li>預設檔案系統是 xfs，修復用 <code>xfs_repair</code>（要先卸載）；ext4 的做法和上面一樣。Fedora 45 實測：掛載中執行 <code>xfs_repair</code> 會直接拒絕（<code>contains a mounted and writable filesystem</code>），卸載後才開始檢查。</li>
+            <li>RHEL 的 root 帳號不一定有設密碼（安裝時可以設，也可以不設或鎖住）。Fedora 45 實測緊急模式（<code>systemd.unit=emergency.target</code>）：root 有密碼時出現 <code>Enter root password for system maintenance</code>，輸入密碼才進得去；root 鎖住時出現 <code>Cannot open access to console, the root account is locked</code>，按 Enter 只會回到同一句，完全進不去。這點和 Ubuntu 不同：本站實測 24.04 的 root 也是鎖住的，但停在 <code>Press Enter for maintenance</code> 時按 Enter 就能進去（見 4-8）。</li>
+            <li>重設 root 密碼的標準做法不同：在 GRUB 編輯的是 <code>linux</code> 行，加 <code>rd.break</code>，開機後停在 initramfs（開機初期的小系統）的提示字元；接著 <code>mount -o remount,rw /sysroot</code>、<code>chroot /sysroot</code>、<code>passwd</code>，最後 <code>touch /.autorelabel</code>（SELinux 要重新標記檔案）再重開機。Fedora 45 實測（root 鎖住也照樣可用）：畫面先停在 <code>Press Enter for maintenance</code>，按 Enter 後出現 <code>switch_root:/root#</code>；這時 <code>/sysroot</code> 是唯讀（<code>ro</code>），不先 remount 就改不了密碼；chroot 後 <code>ls -Z /etc/shadow</code> 顯示 <code>?</code>（initramfs 裡 SELinux 還沒載入，新寫的檔案沒有標籤），所以一定要 <code>touch /.autorelabel</code>；兩次 <code>exit</code> 後開機繼續，系統自動重新標記（測試機約 12 秒）並自動再重開一次，之後用新密碼登入 root 成功，<code>/etc/shadow</code> 恢復 <code>shadow_t</code>，SELinux 仍是 Enforcing。</li>
+            <li>GRUB 設定檔用 <code>grub2-mkconfig -o /boot/grub2/grub.cfg</code>，UEFI 開機的機器也一樣。Fedora 45（UEFI 開機）實測：<code>/boot/efi/EFI/fedora/grub.cfg</code> 只有三行，作用是轉去讀 <code>/boot/grub2/grub.cfg</code>，所以不要把輸出寫到 EFI 那個檔案。Ubuntu 是 <code>update-grub</code>。</li>
+            <li>上面緊急模式與 <code>rd.break</code> 兩點的實測方式：在 Ubuntu 測試機裡用 libvirt 開 Fedora 45 雲端映像（root 預設鎖住，<code>passwd -S root</code> 顯示 <code>L</code>），從序列主控台操作；開機參數用一次性的開機項目加上（<code>grub2-reboot</code>），沒有在 GRUB 畫面手動按 <code>e</code>。GRUB 編輯畫面的按法已在 Ubuntu 實測（見上文），兩邊相同。</li>
+          </ul>
+        </div>
+
+        <h2 id="quiz">9. 自我檢查</h2>
+        <div class="quiz">
+          <details><summary><code>mount</code> 說 <code>bad superblock</code>，題目又要求不能重新格式化，怎麼做？</summary><p>先 <code>mke2fs -n -b 4096 裝置</code> 列出備份 superblock 的位置，再 <code>e2fsck -fy -b 備份位置 -B 4096 裝置</code>，修完掛上去確認檔案還在。<code>-n</code> 一定要加，沒有 <code>-n</code> 的 <code>mke2fs</code> 會真的格式化。</p></details>
+          <details><summary>一個目錄是唯讀，不想卸載，怎麼改回可寫？重開機後也要可寫還要檢查什麼？</summary><p><code>mount -o remount,rw 目錄</code>。重開機後也要可寫，要檢查 <code>/etc/fstab</code> 那一行的選項有沒有 <code>ro</code>，以及為什麼會變唯讀（磁碟錯誤的話要先 fsck）。</p></details>
+          <details><summary>忘了 root 密碼，GRUB 編輯畫面要在 <code>linux</code> 那一行加什麼？進去之後做什麼？</summary><p>在行尾加 <code>rw init=/bin/bash</code>，按 Ctrl+x 開機。到 <code>#</code> 提示字元後用 <code>chpasswd</code> 或 <code>passwd</code> 改密碼，<code>sync</code>，再 <code>exec /sbin/init</code> 回正常開機。不要打 <code>exit</code>。</p></details>
+        </div>
+
+        <h2 id="practice">10. 去練習</h2>
+        <p>下面有兩題。一題給你兩顆有問題的磁碟（superblock 壞掉、唯讀掛載、fstab 寫錯）；一題要你從開機選單進救援，重設虛擬機的 root 密碼。</p>
+        <div class="related" id="related"></div>
+        <div class="note__next" id="note-next"></div>
+      </article>
+    </div>
+  </main>
+
+  <footer class="footer">
+    <div class="footer__inner">
+      本筆記依 e2fsprogs 1.47、util-linux、GRUB 2（Ubuntu 24.04）的 man page 與實機操作撰寫，2026-12-10 在 Ubuntu 24.04 測試機執行過除 4-8（GRUB 選單互動）以外全部標示的指令，並重開機檢查掛載與 GRUB 設定仍在。4-8 的 GRUB 編輯操作（按 e、用方向鍵移到 linux 行、End 或 Ctrl+e 到行尾、Ctrl+x 開機）與 rescue.target 的結果，2026-12-11 在測試機裡再開一台 Ubuntu 24.04 雲端映像虛擬機實測；4-8 的 init=/bin/bash 做法依本站練習題「故障復原（開機救援）」的標準解答與自動測試驗證。 本站為個人練習用途，與 Linux Foundation、Canonical、Red Hat 無關。
+    </div>
+  </footer>
+</body>
+</html>

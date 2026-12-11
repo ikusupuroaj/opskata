@@ -1,0 +1,296 @@
+<!doctype html>
+<!-- 學習筆記 U4：ACL。指令區塊標 data-run 的會由 scripts/run-note.js 抽出來在 Ubuntu 24.04 測試機上實際執行。 -->
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>U4 ACL｜基礎學習｜opskata 維運修煉場</title>
+  <link rel="icon" href="../assets/img/terminal-window.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../assets/css/style.css">
+  <script src="../assets/js/theme.js"></script>
+  <script src="../assets/js/lfcs.js" defer></script>
+  <script src="../assets/js/progress.js" defer></script>
+  <script src="../assets/js/note.js" defer></script>
+</head>
+<body>
+  <header class="nav">
+    <div class="nav__inner">
+      <a class="nav__brand" href="../"><span class="nav__dot" aria-hidden="true"></span>opskata 維運修煉場</a>
+      <span class="pill">預覽版</span>
+      <nav class="nav__menu" aria-label="主選單">
+        <a class="nav__link" href="./" aria-current="page">基礎學習</a>
+        <a class="nav__link" href="../practice.html">題目練習</a>
+        <a class="nav__link" href="../exam.html">模擬考</a>
+      </nav>
+      <span class="nav__spacer"></span>
+    </div>
+  </header>
+
+  <main class="page">
+    <div class="note-layout">
+      <nav class="note-toc" id="note-toc" aria-label="本頁目錄"></nav>
+      <article class="note" data-comp="U4">
+        <p class="note__crumb"><a href="./">基礎學習</a> › 使用者與群組</p>
+        <h1 class="note__title">ACL：替單一帳號或群組額外開一道門</h1>
+        <p class="note__en">U4 · Configure and manage ACLs</p>
+        <div class="note__meta"><span class="pill">使用者與群組・權重 10%</span><span class="pill">Ubuntu 24.04 實測</span><span class="pill">約 25 分鐘</span></div>
+
+        <h2 id="exam">1. 這項能力考什麼</h2>
+        <p>Linux 檔案原本的權限只有三組：擁有者、一個群組、其他人（見 <a href="B3.html">B3 權限與擁有者</a>第 2 段）。要是你想讓「擁有者、群組、其他人以外的某一個人」也能讀某個資料夾，又不能改資料夾原本的擁有者與權限，就辦不到了。ACL（Access Control List，存取控制清單）就是用來補這個缺口的：它在原本的權限旁邊再放一份名單，可以寫「jack 可以讀寫、auditors 這個群組可以讀」。</p>
+        <p>實考題目是英文，通常長這樣：</p>
+        <ul>
+          <li>「在不改變 /srv/reports 擁有者、群組與權限的前提下，用 ACL 讓使用者 jack 有 rwx 權限」。</li>
+          <li>「讓群組 auditors 對這個目錄有 r-x」。</li>
+          <li>「之後在目錄裡新建的檔案，jack 也要自動有權限」（要用預設 ACL）。</li>
+          <li>「把某個檔案的 ACL mask 設成 r--，讓 jack 的有效權限只剩讀取」。</li>
+        </ul>
+        <p>看到下列字眼就是這一項：</p>
+        <ul>
+          <li><code>ACL</code>、<code>setfacl</code>、<code>getfacl</code></li>
+          <li><code>default ACL</code>（預設 ACL，新建的檔案自動套用）</li>
+          <li><code>mask</code>（遮罩）、<code>effective permissions</code>（有效權限，實際生效的權限）</li>
+          <li><code>do not change the owner, group or mode</code>（不能動基本權限）</li>
+        </ul>
+        <p>批改只看 <code>getfacl</code> 的結果：指定的項目有沒有出現、基本權限有沒有被改到、預設 ACL 有沒有設、遮罩的值對不對。</p>
+
+        <h2 id="concept">2. 觀念</h2>
+        <p>一個設了 ACL 的檔案或目錄，權限清單由這幾種「項目」組成（用 <code>getfacl</code> 看得到）：</p>
+        <div class="table-wrap"><table>
+          <thead><tr><th>項目</th><th>意思</th></tr></thead>
+          <tbody>
+            <tr><td><code>user::rwx</code></td><td>擁有者本人的權限（就是原本的第一組 rwx）</td></tr>
+            <tr><td><code>user:jack:rwx</code></td><td>指名給 jack 的權限（名字寫在中間）</td></tr>
+            <tr><td><code>group::r-x</code></td><td>擁有群組的權限（原本的第二組）</td></tr>
+            <tr><td><code>group:auditors:r-x</code></td><td>指名給 auditors 群組的權限</td></tr>
+            <tr><td><code>mask::rwx</code></td><td><strong>遮罩</strong>：所有「指名項目」與「擁有群組」能拿到的權限上限，也就是實際生效的天花板</td></tr>
+            <tr><td><code>other::---</code></td><td>其他所有人（原本的第三組）</td></tr>
+          </tbody>
+        </table></div>
+        <p>遮罩是最容易搞混的地方。想像每個人手上有一張入場券，寫著他可以進哪些區域，但門口有一位警衛拿著一張「今天最多開放這些區域」的總表（遮罩）：入場券寫 rwx，總表只寫 r--，那他今天就只能 r--。<code>getfacl</code> 會把這種被削減的項目標上 <code>#effective:</code>，後面的才是實際權限。</p>
+        <p>ACL 分兩種：</p>
+        <ul>
+          <li><strong>存取 ACL（access ACL）</strong>：決定現在誰能用這個檔案或目錄。</li>
+          <li><strong>預設 ACL（default ACL）</strong>：只能設在目錄上，本身不管誰能進，而是當範本：之後在這個目錄裡新建的檔案和子目錄，會照著這份範本拿到 ACL。已經存在的檔案不受影響。</li>
+        </ul>
+        <figure class="fig">
+          <div class="fig__wrap">
+<svg viewBox="0 0 736 256" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="u4-acl-title u4-acl-desc">
+<title id="u4-acl-title">目錄的存取 ACL、預設 ACL 與新建檔案的關係</title>
+<desc id="u4-acl-desc">目錄有兩份 ACL：存取 ACL 管現在誰能用，預設 ACL 是新檔案的範本；新檔案複製預設 ACL，但因為新檔案沒有執行位，遮罩只剩 rw-，jack 的有效權限是 rw-。</desc>
+<defs><marker id="u4-acl-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head" points="0 0, 8 3, 0 6"/></marker></defs>
+<line class="dg-line" x1="476" y1="112" x2="518" y2="112" marker-end="url(#u4-acl-arrow)"/>
+<rect class="dg-mask" x="480" y="84" width="34" height="16" rx="2"/><text class="dg-label" x="497" y="97" text-anchor="middle">複製</text>
+<rect class="dg-mask" x="0" y="24" width="216" height="176" rx="6"/><rect class="dg-box" x="0" y="24" width="216" height="176" rx="6"/>
+<text class="dg-name" x="108" y="48" text-anchor="middle">目錄本身的 ACL</text>
+<text class="dg-sub" x="16" y="76">user::rwx</text><text class="dg-sub" x="16" y="96">user:jack:rwx</text><text class="dg-sub" x="16" y="116">group::r-x</text><text class="dg-sub" x="16" y="136">group:auditors:r-x</text><text class="dg-sub" x="16" y="156">mask::rwx</text><text class="dg-sub" x="16" y="176">other::---</text>
+<rect class="dg-mask" x="260" y="24" width="216" height="176" rx="6"/><rect class="dg-focal" x="260" y="24" width="216" height="176" rx="6"/>
+<text class="dg-name" x="368" y="48" text-anchor="middle">預設 ACL（新檔案的範本）</text>
+<text class="dg-sub" x="276" y="76">default:user::rwx</text><text class="dg-sub" x="276" y="96">default:user:jack:rwx</text><text class="dg-sub" x="276" y="116">default:group::r-x</text><text class="dg-sub" x="276" y="136">default:mask::rwx</text><text class="dg-sub" x="276" y="156">default:other::---</text>
+<rect class="dg-mask" x="520" y="24" width="216" height="176" rx="6"/><rect class="dg-box" x="520" y="24" width="216" height="176" rx="6"/>
+<text class="dg-name" x="628" y="48" text-anchor="middle">新建的檔案</text>
+<text class="dg-sub" x="534" y="76">user::rw-</text><text class="dg-sub" x="534" y="96">user:jack:rwx #effective:rw-</text><text class="dg-sub" x="534" y="116">group::r-x #effective:r--</text><text class="dg-sub" x="534" y="136">mask::rw-</text><text class="dg-sub" x="534" y="156">other::---</text>
+<text class="dg-note" x="0" y="232">新建的檔案一般沒有執行位，遮罩只剩 rw-，所以 jack 的有效權限是 rw-。</text>
+</svg>
+          </div>
+          <figcaption>圖 1　左邊是目錄現在的 ACL，中間是預設 ACL，右邊是之後新建檔案拿到的結果。三份清單的格式都一樣，差別是中間那份每一行前面多了 <code>default:</code>。</figcaption>
+        </figure>
+        <p>還有一個實測得到的現象：設了 ACL 之後，<code>ls -l</code> 的最後會多一個 <code>+</code>，而且「群組」那三格顯示的其實是遮罩，不是擁有群組的權限。例如目錄原本是 750，給 jack 加了 rwx 之後 <code>ls -ld</code> 會顯示 <code>drwxrwx---+</code>，但 <code>getfacl</code> 顯示 <code>group::r-x</code> 沒有變。所以題目說「基本權限不能變」時，要看的是 <code>getfacl</code>，不是 <code>ls -l</code>。</p>
+        <p>Ubuntu 24.04 的檔案系統（ext4、xfs）預設就支援 ACL（實測 ext4 的預設掛載選項含 <code>acl</code>），但 <strong>ACL 工具沒有預先裝</strong>，要用 <code>apt install acl</code>。</p>
+
+        <h2 id="commands">3. 常用指令與設定檔</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th>要做的事</th><th>指令</th></tr></thead>
+          <tbody>
+            <tr><td>安裝工具</td><td><code>apt install acl</code>（Ubuntu 預設沒有 setfacl／getfacl）</td></tr>
+            <tr><td>看 ACL</td><td><code>getfacl 路徑</code>；加 <code>-p</code> 保留完整路徑（不加會多一行 Removing leading '/' 的提示，可以忽略）</td></tr>
+            <tr><td>給使用者權限</td><td><code>setfacl -m u:jack:rwx 路徑</code>（<code>-m</code> 是修改，<code>u:</code> 是使用者）</td></tr>
+            <tr><td>給群組權限</td><td><code>setfacl -m g:auditors:r-x 路徑</code></td></tr>
+            <tr><td>一次設多項</td><td><code>setfacl -m u:jack:rwx,g:auditors:r-x 路徑</code>（用逗號隔開，不要有空格）</td></tr>
+            <tr><td>預設 ACL（新檔案範本）</td><td><code>setfacl -d -m u:jack:rwx 目錄</code>，也可以寫成 <code>setfacl -m d:u:jack:rwx 目錄</code></td></tr>
+            <tr><td>設遮罩</td><td><code>setfacl -m m::r-- 路徑</code>（<code>m::</code> 後面直接接權限，沒有名字）</td></tr>
+            <tr><td>連同底下已有的檔案一起設</td><td><code>setfacl -R -m u:jack:rwx 目錄</code>（<code>-R</code> 遞迴，也就是包含所有子目錄與檔案）。檔案不需要執行權限時改用大寫 <code>rwX</code>：<code>setfacl -R -m u:jack:rwX 目錄</code>，大寫 <code>X</code> 只對目錄與「本來就有 x 的檔案」加上 x</td></tr>
+            <tr><td>這次不要重算遮罩</td><td><code>setfacl -n -m u:jack:r-- 路徑</code>（<code>-n</code> 是 no-mask）</td></tr>
+            <tr><td>拿掉某一項</td><td><code>setfacl -x u:jack 路徑</code></td></tr>
+            <tr><td>拿掉預設 ACL</td><td><code>setfacl -k 目錄</code></td></tr>
+            <tr><td>拿掉全部 ACL</td><td><code>setfacl -b 路徑</code>（回到只有基本權限）</td></tr>
+            <tr><td>備份與還原</td><td><code>getfacl -pR 目錄 &gt; 備份檔</code>；<code>setfacl --restore=備份檔</code></td></tr>
+          </tbody>
+        </table></div>
+        <p>權限的寫法和 chmod 的符號一樣：<code>r</code> 讀、<code>w</code> 寫、<code>x</code> 執行或進入目錄，沒有的位置寫 <code>-</code>；也可以寫數字，例如 <code>u:jack:7</code> 等於 rwx。</p>
+
+        <h2 id="steps">4. 實作步驟</h2>
+        <p>下面照題目情境做：<code>/srv/reports</code> 是 root 的資料夾，權限 750（一般人進不去），不能改它的擁有者、群組與基本權限。要讓 jack 能讀寫、auditors 群組能讀，新檔案也自動讓 jack 能用，最後讓 jack 對 salary.csv 只能讀。全部以 root 執行，先打 <code>sudo -i</code>。</p>
+        <h3>4-1 安裝工具並準備情境</h3>
+        <p>實考時資料夾和帳號通常已經準備好，這裡先建出來。<code>amy</code> 是對照組，她不會得到任何額外權限。成功的樣子：最後一行印出提示，代表 jack 一開始確實進不去。</p>
+<pre data-run><code>apt-get install -y -q acl
+groupadd auditors
+useradd -m -s /bin/bash jack
+useradd -m -s /bin/bash audrey -G auditors
+useradd -m -s /bin/bash amy
+mkdir -p /srv/reports
+chown root:root /srv/reports
+chmod 750 /srv/reports
+echo 'name,amount' &gt; /srv/reports/salary.csv
+chmod 640 /srv/reports/salary.csv
+sudo -u jack ls /srv/reports || echo "jack 進不去，符合題目起始狀態"</code></pre>
+        <h3>4-2 給使用者 jack：rwx</h3>
+        <p>一行 <code>setfacl -m u:jack:rwx</code> 就夠了。接著用 <code>getfacl</code> 看 ACL，用 <code>ls -ld</code> 看那個 <code>+</code>，最後用 jack 的身分實際建一個檔案。成功的樣子：getfacl 出現 <code>user:jack:rwx</code>，<code>group::r-x</code> 與 <code>other::---</code> 沒變，jack 建檔沒有錯誤。</p>
+<pre data-run><code>setfacl -m u:jack:rwx /srv/reports
+getfacl -p /srv/reports
+ls -ld /srv/reports
+sudo -u jack touch /srv/reports/jack-was-here</code></pre>
+        <h3>4-3 給群組 auditors：r-x</h3>
+        <p>auditors 群組的成員 audrey 應該能列出內容、進入資料夾，但不能新增檔案；沒被指名的 amy 完全進不去。</p>
+<pre data-run><code>setfacl -m g:auditors:r-x /srv/reports
+sudo -u audrey ls /srv/reports
+sudo -u audrey touch /srv/reports/a.txt || echo "audrey 只能讀，寫入被擋下來是正確的"
+sudo -u amy ls /srv/reports || echo "amy 沒被指名，進不去"</code></pre>
+        <h3>4-4 預設 ACL：新檔案自動給 jack</h3>
+        <p>加 <code>-d</code> 就是設預設 ACL。接著在資料夾裡建一個新檔案，看它的 ACL。成功的樣子：新檔案自動出現 <code>user:jack:rwx</code>，旁邊標著 <code>#effective:rw-</code>：因為新檔案本來就沒有 x，遮罩只剩 rw-，所以實際是 rw-。這是正常的，目錄與已經存在的檔案不受影響。</p>
+<pre data-run><code>setfacl -d -m u:jack:rwx /srv/reports
+getfacl -p /srv/reports
+touch /srv/reports/new1.txt
+getfacl -p /srv/reports/new1.txt</code></pre>
+        <p>這份預設 ACL 只對「之後」新建的有效。舊的 jack-was-here 與 salary.csv 不會自動補。要補就用 <code>setfacl -R -m u:jack:rwX 目錄</code>。實測用大寫 X：子目錄拿到 rwx，一般檔案是 rw-，本來就有執行權限的檔案是 rwx；如果寫小寫 <code>rwx</code>，一般檔案也會被加上執行權限，通常不是你要的。</p>
+        <h3>4-5 用遮罩把單一檔案削成唯讀</h3>
+        <p>先搞清楚 ACL 怎麼判斷：系統依類別找，符合哪一類就只看那一類，不再往下。群組這一類比較特別：他所屬的每個群組項目（含擁有群組）都會看，<strong>只要有一個給了需要的權限就通過</strong>（實測：擁有群組是 <code>---</code>、另一個指名群組是 <code>r--</code>，同時屬於兩個群組的人讀得到檔案）。</p>
+        <figure class="fig">
+          <div class="fig__wrap">
+<svg viewBox="0 0 736 276" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="u4-order-title u4-order-desc">
+<title id="u4-order-title">系統判斷一個人能不能存取的順序</title>
+<desc id="u4-order-desc">依類別檢查：是擁有者就用 user 那一行；否則有指名他就用指名項目再受遮罩限制；否則看他所屬群組的項目，任何一個群組項目夠用就通過（同樣受遮罩限制）；都沒有就用 other 那一行。</desc>
+<defs><marker id="u4-order-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head" points="0 0, 8 3, 0 6"/></marker></defs>
+<line class="dg-line" x1="128" y1="64" x2="198" y2="64" marker-end="url(#u4-order-arrow)"/>
+<line class="dg-line" x1="328" y1="64" x2="398" y2="64" marker-end="url(#u4-order-arrow)"/>
+<line class="dg-line" x1="528" y1="64" x2="598" y2="64" marker-end="url(#u4-order-arrow)"/>
+<line class="dg-line" x1="64" y1="104" x2="64" y2="166" marker-end="url(#u4-order-arrow)"/>
+<line class="dg-line" x1="264" y1="104" x2="264" y2="166" marker-end="url(#u4-order-arrow)"/>
+<line class="dg-line" x1="464" y1="104" x2="464" y2="166" marker-end="url(#u4-order-arrow)"/>
+<rect class="dg-mask" x="144" y="42" width="40" height="16" rx="2"/><text class="dg-label" x="164" y="55" text-anchor="middle">不是</text>
+<rect class="dg-mask" x="344" y="42" width="40" height="16" rx="2"/><text class="dg-label" x="364" y="55" text-anchor="middle">沒有</text>
+<rect class="dg-mask" x="544" y="42" width="40" height="16" rx="2"/><text class="dg-label" x="564" y="55" text-anchor="middle">沒有</text>
+<rect class="dg-mask" x="74" y="128" width="20" height="16" rx="2"/><text class="dg-label" x="84" y="141" text-anchor="middle">是</text>
+<rect class="dg-mask" x="274" y="128" width="20" height="16" rx="2"/><text class="dg-label" x="284" y="141" text-anchor="middle">有</text>
+<rect class="dg-mask" x="474" y="128" width="20" height="16" rx="2"/><text class="dg-label" x="484" y="141" text-anchor="middle">有</text>
+<polygon class="dg-mask" points="0,64 64,24 128,64 64,104"/><polygon class="dg-box" points="0,64 64,24 128,64 64,104"/>
+<text class="dg-name" x="64" y="68" text-anchor="middle">他是擁有者？</text>
+<polygon class="dg-mask" points="200,64 264,24 328,64 264,104"/><polygon class="dg-box" points="200,64 264,24 328,64 264,104"/>
+<text class="dg-name" x="264" y="68" text-anchor="middle">有指名他？</text>
+<polygon class="dg-mask" points="400,64 464,24 528,64 464,104"/><polygon class="dg-box" points="400,64 464,24 528,64 464,104"/>
+<text class="dg-name" x="464" y="68" text-anchor="middle">他的群組有？</text>
+<rect class="dg-mask" x="0" y="168" width="128" height="64" rx="6"/><rect class="dg-box" x="0" y="168" width="128" height="64" rx="6"/>
+<text class="dg-name" x="64" y="192" text-anchor="middle">擁有者那一行</text><text class="dg-sub" x="64" y="212" text-anchor="middle">user::</text>
+<rect class="dg-mask" x="200" y="168" width="128" height="64" rx="6"/><rect class="dg-focal" x="200" y="168" width="128" height="64" rx="6"/>
+<text class="dg-name" x="264" y="192" text-anchor="middle">指名項目</text><text class="dg-label" x="264" y="212" text-anchor="middle">再受遮罩限制</text>
+<rect class="dg-mask" x="400" y="168" width="128" height="64" rx="6"/><rect class="dg-focal" x="400" y="168" width="128" height="64" rx="6"/>
+<text class="dg-name" x="464" y="192" text-anchor="middle">群組項目</text><text class="dg-label" x="464" y="212" text-anchor="middle">任一項夠就過</text>
+<rect class="dg-mask" x="600" y="32" width="136" height="64" rx="6"/><rect class="dg-box" x="600" y="32" width="136" height="64" rx="6"/>
+<text class="dg-name" x="668" y="60" text-anchor="middle">其他人那一行</text><text class="dg-sub" x="668" y="78" text-anchor="middle">other::</text>
+<text class="dg-note" x="0" y="264">符合哪一類就只看那一類；群組類別裡，所屬的每個群組項目只要有一個夠就通過。</text>
+</svg>
+          </div>
+          <figcaption>圖 2　存取判斷的順序。綠色兩格是會被遮罩（mask）削減的項目（群組那格是「任何一個群組項目夠用就通過」，通過的權限一樣要受遮罩限制）；擁有者與其他人不受遮罩影響。</figcaption>
+        </figure>
+        <p>所以只要把 mask 設成 <code>r--</code>，所有指名項目和群組項目最多就只剩讀取。題目的做法是（<code>sh -c '指令'</code> 是開一個 sh 去執行那串指令，因為要寫入檔案的 <code>&gt;&gt;</code> 必須由 jack 自己的 shell 來做，直接寫 <code>sudo -u jack echo x &gt;&gt; 檔案</code> 的 <code>&gt;&gt;</code> 會被你自己的 shell 處理；<code>&gt;&gt;</code> 是「接在檔案最後面」）：先給 jack 對 salary.csv 設 <code>rw-</code>，再把這個檔案的 mask 設成 <code>r--</code>。成功的樣子：getfacl 顯示 <code>user:jack:rw-</code> 旁邊多了 <code>#effective:r--</code>；jack 讀得到內容，寫入會被拒絕。</p>
+<pre data-run><code>setfacl -m u:jack:rw- /srv/reports/salary.csv
+setfacl -m m::r-- /srv/reports/salary.csv
+getfacl -p /srv/reports/salary.csv
+sudo -u jack cat /srv/reports/salary.csv
+sudo -u jack sh -c 'echo x &gt;&gt; /srv/reports/salary.csv' || echo "jack 寫不進去：遮罩把 rw- 削成 r--"</code></pre>
+        <h3>4-6 兩個會讓遮罩失效的陷阱</h3>
+        <p>實測發現，遮罩設好之後還有兩件事會把它改掉：</p>
+        <ul>
+          <li>之後再用 <code>setfacl -m</code> 加別的項目，遮罩會被自動重算成「現有項目的最大值」。下面加了 amy 之後，遮罩從 r-- 又變回 rw-，jack 又能寫了。</li>
+          <li>用 <code>chmod</code> 改檔案的權限，群組那一格其實就是改遮罩。<code>chmod 600</code> 會把遮罩變成 <code>---</code>，jack 與其他指名項目的實際權限全部歸零。</li>
+        </ul>
+        <p>所以順序是：先把所有項目加完，最後才設遮罩，之後不要再 chmod。下面把這兩件事看一次，然後把遮罩設回 r--：</p>
+<pre data-run><code>setfacl -m u:amy:r-- /srv/reports/salary.csv
+getfacl -p /srv/reports/salary.csv | grep -E 'jack|mask'
+chmod 600 /srv/reports/salary.csv
+getfacl -p /srv/reports/salary.csv | grep -E 'jack|mask'
+setfacl -x u:amy /srv/reports/salary.csv
+setfacl -m u:jack:rw-,m::r-- /srv/reports/salary.csv
+getfacl -p /srv/reports/salary.csv</code></pre>
+        <p>最後這行把兩件事寫在同一個 <code>setfacl</code> 裡，因為 <code>m::r--</code> 是明確指定的遮罩，不會被重算。另一個辦法是加 <code>-n</code>（no-mask，這次不要重算遮罩）：實測遮罩原本是 <code>r--</code>，加 <code>-n</code> 新增項目後遮罩維持 <code>r--</code>；不加 <code>-n</code> 而給新項目 <code>rw-</code> 時，遮罩就被拉高成 <code>rw-</code>。</p>
+        <h3>4-7 備份、清除與還原；複製檔案要小心</h3>
+        <p>改壞了想重來，可以先把 ACL 備份成文字檔，清掉，再還原：</p>
+<pre data-run><code>getfacl -pR /srv/reports &gt; /root/reports.acl
+setfacl -bR /srv/reports
+getfacl -p /srv/reports/salary.csv
+setfacl --restore=/root/reports.acl
+getfacl -p /srv/reports/salary.csv</code></pre>
+        <p>複製檔案時，一般的 <code>cp</code> 不會帶走 ACL；要保留得用 <code>cp -a</code>。下面計算兩份複製品各有幾行 jack 的項目（<code>|| true</code> 是因為 grep 找不到時會回傳失敗，這裡不用管）：</p>
+<pre data-run><code>cp /srv/reports/salary.csv /tmp/plain.csv
+cp -a /srv/reports/salary.csv /tmp/archive.csv
+getfacl -p /tmp/plain.csv | grep -c 'user:jack' || true
+getfacl -p /tmp/archive.csv | grep -c 'user:jack' || true</code></pre>
+
+        <h2 id="persist">5. 讓設定撐過重開機</h2>
+        <ul>
+          <li>ACL 存在檔案系統裡（擴充屬性 extended attributes，檔案系統替每個檔案另外存放的標籤資料），不是另外的設定檔，所以重開機後還在，不需要寫進 <code>/etc/fstab</code> 之類的地方。</li>
+          <li>檔案系統要支援 ACL：ext4、xfs 預設支援（實測 ext4 預設掛載選項含 <code>acl</code>）。</li>
+          <li>檔案被「複製」到別處，ACL 可能不見（見 4-7）；被「移動」在同一個檔案系統內則會保留。備份用 <code>tar --acls</code> 或 <code>getfacl -pR</code>。</li>
+          <li>預設 ACL 是目錄自己的屬性，也是永久的。它只影響日後新建的內容。</li>
+        </ul>
+
+        <h2 id="trouble">6. 常見錯誤</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th>現象</th><th>原因與處理</th></tr></thead>
+          <tbody>
+            <tr><td><code>setfacl: command not found</code></td><td>Ubuntu 預設沒裝 acl 套件。<code>apt install acl</code>。</td></tr>
+            <tr><td><code>setfacl: ... Operation not supported</code></td><td>這個檔案系統不支援 ACL（例如沒有開 acl 選項的掛載、或部分網路檔案系統）。</td></tr>
+            <tr><td><code>setfacl: Option -m: Invalid argument near character 3</code></td><td>項目格式有問題，最常見是使用者或群組名稱不存在（實測：對不存在的帳號會出現這行）。先用 <code>id 帳號</code> 或 <code>getent group 群組</code> 確認。</td></tr>
+            <tr><td>jack 明明有 <code>rwx</code>，還是寫不進去</td><td>看 <code>#effective</code>：遮罩可能把權限削掉了。另外 jack 要能進入上層每一層目錄（x 權限）才到得了。</td></tr>
+            <tr><td><code>ls -l</code> 的群組那一格是 rwx，<code>getfacl</code> 的 <code>group::</code> 卻是 r-x</td><td>設了 ACL 之後，<code>ls -l</code> 的群組位顯示的是遮罩，不是擁有群組。這是正常的；基本權限看 <code>getfacl</code>。</td></tr>
+            <tr><td>設好預設 ACL，舊檔案卻沒有</td><td>預設 ACL 只管之後新建的。舊的要 <code>setfacl -R -m u:帳號:rwX 目錄</code> 補。</td></tr>
+            <tr><td>新檔案的 ACL 項目旁邊寫 <code>#effective:rw-</code>，我明明設 rwx</td><td>新檔案預設沒有執行位，所以遮罩最高 rw-。正常，不用處理。</td></tr>
+            <tr><td>設好遮罩 r--，過一下又變回可寫</td><td>後來又用 <code>setfacl -m</code> 加了別的項目，遮罩被重算；或 <code>chmod</code> 改了遮罩。最後才設遮罩，之後不要 chmod。</td></tr>
+            <tr><td>檔案複製到別處，ACL 消失</td><td>一般 <code>cp</code> 不帶 ACL，要用 <code>cp -a</code>（實測）。</td></tr>
+          </tbody>
+        </table></div>
+
+        <h2 id="docs">7. 考場上查哪裡</h2>
+        <ul>
+          <li><code>man setfacl</code>：選項（-m、-x、-b、-d、-k、-R）與項目寫法；最後有範例。</li>
+          <li><code>man getfacl</code>：輸出每一行的意思，<code>-p</code>、<code>-R</code> 等。</li>
+          <li><code>man acl</code>：整個 ACL 的觀念與「怎麼判斷存取」的順序；<code>man 5 acl</code> 同一份。</li>
+          <li><code>setfacl --help</code>：只需要快速看選項時比 man 快。</li>
+        </ul>
+        <h3>延伸閱讀（考試時不能用，平常學習用）</h3>
+        <ul>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man1/setfacl.1.html" target="_blank" rel="noopener">Ubuntu man page：setfacl(1)</a></li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man1/getfacl.1.html" target="_blank" rel="noopener">Ubuntu man page：getfacl(1)</a></li>
+          <li><a href="https://man7.org/linux/man-pages/man5/acl.5.html" target="_blank" rel="noopener">man7.org：acl(5)，ACL 的種類、遮罩與判斷順序</a></li>
+        </ul>
+
+        <h2 id="rhel">8. RHEL 系差異</h2>
+        <div class="box box--rhel"><span class="box__label">RHEL／Rocky／Alma 9 跟 Ubuntu 不一樣的地方（本站沒有在 RHEL 上實測，以下依官方說明與慣例）</span>
+          <ul>
+            <li><code>setfacl</code>／<code>getfacl</code> 的用法與輸出相同，都屬於 acl 套件；RHEL 系通常已經裝好，Ubuntu 需要自己 <code>apt install acl</code>。</li>
+            <li>預設的檔案系統 xfs 與 ext4 都支援 ACL，不需要另外加掛載選項。</li>
+            <li>啟用 SELinux 的系統上，<code>ls -l</code> 的權限字串後面可能是 <code>.</code>（SELinux 標籤）而不是 <code>+</code>；有 ACL 時顯示 <code>+</code>。這屬於顯示上的差異，用 <code>getfacl</code> 看最準。</li>
+          </ul>
+        </div>
+
+        <h2 id="quiz">9. 自我檢查</h2>
+        <div class="quiz">
+          <details><summary>題目說「不能改 /srv/data 的擁有者、群組與權限，讓 tina 能讀寫」。用哪個指令？做完怎麼確認基本權限沒變？</summary><p><code>setfacl -m u:tina:rw /srv/data</code>（目錄要進入的話要 <code>rwx</code>）。確認用 <code>getfacl /srv/data</code>，看 <code>user::</code>、<code>group::</code>、<code>other::</code> 三行沒變；不要看 <code>ls -l</code>，群組那格會變成遮罩。</p></details>
+          <details><summary>設了 <code>user:jack:rwx</code> 和 <code>mask::r--</code>，jack 對這個檔案實際能做什麼？</summary><p>只能讀。有效權限是項目與遮罩取交集：rwx 與 r-- 的交集是 r--。<code>getfacl</code> 會標 <code>#effective:r--</code>。</p></details>
+          <details><summary>給目錄設了 <code>setfacl -m u:jack:rwx</code>，之後別人在裡面新建的檔案，jack 卻沒有權限。少了什麼？</summary><p>少了預設 ACL：<code>setfacl -d -m u:jack:rwx 目錄</code>。沒有 <code>-d</code> 的 ACL 只管這個目錄本身，不會傳給新檔案。</p></details>
+        </div>
+
+        <h2 id="practice">10. 去練習</h2>
+        <p>下面的題目會開一台已經準備好資料夾、帳號與檔案的 Ubuntu，照實考的方式驗收：用 <code>getfacl</code> 檢查四個項目，並確認基本權限沒有被改到。</p>
+        <div class="related" id="related"></div>
+        <div class="note__next" id="note-next"></div>
+      </article>
+    </div>
+  </main>
+
+  <footer class="footer">
+    <div class="footer__inner">
+      本筆記依 acl 2.3.2（Ubuntu 24.04）的 man page 與實機操作撰寫，2026-12-10 在 Ubuntu 24.04 測試機執行過全部標示的指令。本站為個人練習用途，與 Linux Foundation、Canonical、Red Hat 無關。
+    </div>
+  </footer>
+</body>
+</html>

@@ -1,0 +1,309 @@
+<!doctype html>
+<!-- 學習筆記 E4：應用程式與服務的資源限制。指令區塊標 data-run 的會由 scripts/run-note.js 抽出來在 Ubuntu 24.04 測試機上實際執行。 -->
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>E4 應用程式與服務的資源限制｜基礎學習｜opskata 維運修煉場</title>
+  <link rel="icon" href="../assets/img/terminal-window.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../assets/css/style.css">
+  <script src="../assets/js/theme.js"></script>
+  <script src="../assets/js/lfcs.js" defer></script>
+  <script src="../assets/js/progress.js" defer></script>
+  <script src="../assets/js/note.js" defer></script>
+</head>
+<body>
+  <header class="nav">
+    <div class="nav__inner">
+      <a class="nav__brand" href="../"><span class="nav__dot" aria-hidden="true"></span>opskata 維運修煉場</a>
+      <span class="pill">預覽版</span>
+      <nav class="nav__menu" aria-label="主選單">
+        <a class="nav__link" href="./" aria-current="page">基礎學習</a>
+        <a class="nav__link" href="../practice.html">題目練習</a>
+        <a class="nav__link" href="../exam.html">模擬考</a>
+      </nav>
+      <span class="nav__spacer"></span>
+    </div>
+  </header>
+
+  <main class="page">
+    <div class="note-layout">
+      <nav class="note-toc" id="note-toc" aria-label="本頁目錄"></nav>
+      <article class="note" data-comp="E4">
+        <p class="note__crumb"><a href="./">基礎學習</a> › 基本指令</p>
+        <h1 class="note__title">服務的資源限制：查出誰在跑、聽哪個埠，再限制記憶體與 CPU</h1>
+        <p class="note__en">E4 · Determine application and service specific constraints</p>
+        <div class="note__meta"><span class="pill">基本指令・權重 20%</span><span class="pill">Ubuntu 24.04 實測</span><span class="pill">約 25 分鐘</span></div>
+
+        <h2 id="exam">1. 這項能力考什麼</h2>
+        <p>一台伺服器上常同時跑好幾個服務，其中一個要是失控地吃記憶體或 CPU，整台機器都會被拖垮。這項能力有兩件事：第一，接手一個沒有文件的服務時，能自己查出它用哪個帳號跑、聽哪個網路埠（port，一台機器對外提供網路服務的編號，像大樓的分機號碼）；第二，替服務設一個上限，讓它再怎麼失控也只能用到那麼多。</p>
+        <p>實考題目是英文，通常長這樣：</p>
+        <ul>
+          <li>「Find which user account the service catalog-web runs as and which TCP port it listens on. Write them to /opt/answers/svc-user.txt and /opt/answers/svc-port.txt.」（查出服務用哪個帳號、聽哪個埠，寫進答案檔。）</li>
+          <li>「Limit catalog-web to a maximum of 128M of memory and 30% of one CPU. The limits must persist across reboots.」（限制最多 128M 記憶體與一顆 CPU 的 30%，重開機後仍有效。）</li>
+        </ul>
+        <p>看到下列字眼就是這一項：<code>MemoryMax</code>、<code>CPUQuota</code>、<code>cgroup</code>、<code>listens on</code>／<code>listening port</code>、<code>runs as user</code>、<code>persist across reboots</code>、<code>systemctl set-property</code>。</p>
+        <p>批改看結果：答案檔裡的帳號與埠對不對；<code>systemctl show</code> 查到的 <code>MemoryMax</code>、<code>CPUQuota</code> 是不是指定的值；驗證時會重開機，限制要還在。</p>
+
+        <h2 id="concept">2. 觀念</h2>
+        <p>Linux 用一個叫 <strong>cgroup</strong>（control group，控制群組）的機制替一群程序設資源上限。systemd 替每個服務各開一個 cgroup，所以你在單元檔寫 <code>MemoryMax=128M</code>，systemd 就幫你把數字寫進那個 cgroup 的設定檔，剩下的交給核心執行。</p>
+        <figure class="fig">
+          <div class="fig__wrap">
+<svg viewBox="0 0 736 232" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="e4-cg-title e4-cg-desc">
+<title id="e4-cg-title">資源限制怎麼生效</title>
+<desc id="e4-cg-desc">你在單元檔或 systemctl set-property 設定 MemoryMax 與 CPUQuota，systemd 把數字寫進服務專屬 cgroup 的 memory.max 與 cpu.max，核心執行：記憶體超過上限就殺掉程序（OOM kill），CPU 超過上限就讓程序慢下來。</desc>
+<defs><marker id="e4-cg-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head" points="0 0, 8 3, 0 6"/></marker></defs>
+<line class="dg-line" x1="208" y1="108" x2="256" y2="108" marker-end="url(#e4-cg-arrow)"/>
+<path class="dg-line" d="M464 96 H492 V64 H520" marker-end="url(#e4-cg-arrow)"/>
+<path class="dg-line" d="M464 124 H492 V152 H520" marker-end="url(#e4-cg-arrow)"/>
+<rect class="dg-mask" x="0" y="64" width="208" height="88" rx="6"/><rect class="dg-box" x="0" y="64" width="208" height="88" rx="6"/>
+<text class="dg-name" x="104" y="92" text-anchor="middle">你設定</text><text class="dg-sub" x="104" y="112" text-anchor="middle">MemoryMax=128M</text><text class="dg-sub" x="104" y="130" text-anchor="middle">CPUQuota=30%</text>
+<rect class="dg-mask" x="256" y="64" width="208" height="88" rx="6"/><rect class="dg-focal" x="256" y="64" width="208" height="88" rx="6"/>
+<text class="dg-name" x="360" y="92" text-anchor="middle">服務專屬的 cgroup</text><text class="dg-sub" x="360" y="112" text-anchor="middle">memory.max</text><text class="dg-sub" x="360" y="130" text-anchor="middle">cpu.max</text>
+<rect class="dg-mask" x="520" y="32" width="216" height="64" rx="6"/><rect class="dg-box" x="520" y="32" width="216" height="64" rx="6"/>
+<text class="dg-name" x="628" y="58" text-anchor="middle">記憶體超過上限</text><text class="dg-sub" x="628" y="78" text-anchor="middle">核心殺掉程序（OOM kill）</text>
+<rect class="dg-mask" x="520" y="120" width="216" height="64" rx="6"/><rect class="dg-box" x="520" y="120" width="216" height="64" rx="6"/>
+<text class="dg-name" x="628" y="146" text-anchor="middle">CPU 超過上限</text><text class="dg-sub" x="628" y="166" text-anchor="middle">程序被限流，變慢但不死</text>
+<text class="dg-note" x="0" y="216">記憶體是硬上限，超過就死；CPU 只是限速，不會殺程序。</text>
+</svg>
+          </div>
+          <figcaption>圖 1　限制的來龍去脈。<code>MemoryMax</code> 與 <code>CPUQuota</code> 是 systemd 的設定項目，真正執行的是核心；<code>systemctl show</code> 看 systemd 記著的值，<code>/sys/fs/cgroup/…</code> 底下的檔案看核心實際執行的值。</figcaption>
+        </figure>
+        <p>本篇會用到的限制：</p>
+        <div class="table-wrap"><table>
+          <thead><tr><th>設定</th><th>意思</th></tr></thead>
+          <tbody>
+            <tr><td><code>MemoryMax=128M</code></td><td>記憶體硬上限。超過時核心會殺掉服務裡的程序（OOM killer）；但機器有開 swap 時，超量的部分可能先被換到 swap，程序不一定被殺（見 4-5）。單位 <code>K</code>、<code>M</code>、<code>G</code> 是 1024 為基底，<code>128M</code> 就是 134217728 位元組。<strong>沒寫單位就是位元組</strong>。</td></tr>
+            <tr><td><code>MemoryHigh=</code></td><td>記憶體「軟上限」：超過會被拖慢、被要求還記憶體，但不會立刻被殺。</td></tr>
+            <tr><td><code>CPUQuota=30%</code></td><td>最多用 30% 的一顆 CPU。<code>100%</code> 是一整顆，<code>200%</code> 是兩顆。<code>systemctl show</code> 會把它換算成 <code>CPUQuotaPerSecUSec=300ms</code>（每秒最多 300 毫秒的 CPU 時間）。</td></tr>
+            <tr><td><code>TasksMax=</code></td><td>最多同時有幾個程序／執行緒，防止服務一直開子程序。</td></tr>
+            <tr><td><code>LimitNOFILE=</code></td><td>最多同時開幾個檔案（含網路連線）。</td></tr>
+          </tbody>
+        </table></div>
+        <p>設定可以存在三個地方，差別在於重開機後還在不在，見 4-6 的圖。最簡單的做法是 <code>systemctl set-property</code>：它會立刻生效，而且預設就存成永久設定。</p>
+
+        <h2 id="commands">3. 常用指令與設定檔</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th>要做的事</th><th>指令</th></tr></thead>
+          <tbody>
+            <tr><td>查服務用哪個帳號</td><td><code>systemctl show -p User --value 名稱</code>（空白代表沒指定，也就是 root）。答案以這個為準；<code>ps -o user= -p PID</code> 只拿來確認服務真的用那個帳號在跑，因為帳號名稱超過 8 個字元時，<code>ps</code> 會截斷成 <code>verylon+</code></td></tr>
+            <tr><td>查服務的主程序 PID（process ID，程序編號）</td><td><code>systemctl show -p MainPID --value 名稱</code></td></tr>
+            <tr><td>列出所有在等連線的 TCP 埠與是誰在聽（TCP 是最常見的網路連線方式，網站、SSH 都用它）</td><td><code>ss -ltnp</code>（<code>-l</code> 只列在等連線的、<code>-t</code> TCP、<code>-n</code> 用數字不用名稱、<code>-p</code> 顯示程序；要看到別人的程序要用 root）</td></tr>
+            <tr><td>只看某個埠</td><td><code>ss -ltnp sport = :8300</code>；或用 <code>lsof -nP -iTCP:8300 -sTCP:LISTEN</code></td></tr>
+            <tr><td>設定限制（立刻生效、重開機仍在）</td><td><code>systemctl set-property 名稱 MemoryMax=128M CPUQuota=30%</code></td></tr>
+            <tr><td>設定限制，但只管到下次重開機</td><td><code>systemctl set-property --runtime 名稱 MemoryHigh=100M</code></td></tr>
+            <tr><td>取消某項限制</td><td><code>systemctl set-property 名稱 MemoryMax=</code>（等號後面留空）；全部還原用 <code>systemctl revert 名稱</code></td></tr>
+            <tr><td>用 drop-in 設定</td><td><code>systemctl edit 名稱</code>，寫 <code>[Service]</code> 與設定項目（<code>systemctl edit</code> 的用法見 <a href="E2.html">E2</a>）；手寫檔案的話要 <code>daemon-reload</code>。哪些設定改完還要 <code>restart</code>，見 4-6</td></tr>
+            <tr><td>查設定值</td><td><code>systemctl show -p MemoryMax,CPUQuotaPerSecUSec 名稱</code>（<code>infinity</code> 代表沒有限制）</td></tr>
+            <tr><td>查核心實際執行的值</td><td><code>cat /sys/fs/cgroup/system.slice/名稱.service/memory.max</code>、<code>…/cpu.max</code></td></tr>
+            <tr><td>看各服務正在用多少資源</td><td><code>systemd-cgtop</code>（互動，按 <code>q</code> 離開）；批次用 <code>systemd-cgtop -b -n 2 -d 2</code></td></tr>
+            <tr><td>看服務 <code>status</code> 裡的限制</td><td><code>systemctl status 名稱</code> 的 <code>Memory:</code> 一行會寫出 <code>max:</code> 與 <code>available:</code></td></tr>
+          </tbody>
+        </table></div>
+        <p>設定檔位置：<code>set-property</code> 寫在 <code>/etc/systemd/system.control/名稱.service.d/</code>（永久）或 <code>/run/systemd/system.control/…</code>（<code>--runtime</code>，重開機消失）；自己寫的 drop-in 在 <code>/etc/systemd/system/名稱.service.d/</code>。這幾個檔案都是純文字，可以直接 <code>cat</code> 看。</p>
+
+        <h2 id="steps">4. 實作步驟</h2>
+        <p>下面全部以 root 執行，先打 <code>sudo -i</code> 切換成 root。先造一個「別人裝的、沒有文件」的服務，名稱與練習題一致：<code>catalog-web</code>，是一個簡單的網頁服務。這些步驟會建立帳號與服務並限制它，只在練習機做；真實主機上限制不要設得比服務實際需要的小，不然服務會被殺。</p>
+        <h3>4-1 造出情境</h3>
+        <p>練習題裡這一步已經準備好；下面是讓你能在自己的機器上重現同樣的畫面。做完這一步，就把它當成「接手別人的服務」，從 4-2 開始用指令去查，不要回頭看這段設定檔。</p>
+<pre data-run><code>useradd -r -s /usr/sbin/nologin webapp
+mkdir -p /srv/catalog-web
+echo "catalog-web OK" &gt; /srv/catalog-web/index.html
+cat &gt; /etc/systemd/system/catalog-web.service &lt;&lt;'EOF'
+[Unit]
+Description=catalog-web
+After=network.target
+
+[Service]
+User=webapp
+ExecStart=/usr/bin/python3 -m http.server 8300 --bind 0.0.0.0 --directory /srv/catalog-web
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+EOF
+systemctl daemon-reload
+systemctl enable --now catalog-web
+sleep 1</code></pre>
+        <h3>4-2 查出服務用哪個帳號</h3>
+        <p>三個互相印證的做法：<code>systemctl show -p User</code> 印出單元檔設定的帳號，要寫進答案的就以它為準；<code>MainPID</code> 是主程序編號；<code>ps -o user=</code> 看「真的跑起來的程序」屬於誰，只用來確認，因為帳號名稱太長時它會截斷（見 4-7）。<code>systemctl cat</code> 把單元檔印出來，<code>grep</code> 只留 <code>User</code> 與 <code>ExecStart</code> 兩行。三個答案一致才可靠。</p>
+<pre data-run><code>systemctl show -p User,MainPID catalog-web
+pid=$(systemctl show -p MainPID --value catalog-web)
+ps -o user=,pid=,args= -p "$pid"
+systemctl cat catalog-web | grep -E 'User|ExecStart'</code></pre>
+        <h3>4-3 查出服務聽哪個埠</h3>
+        <p><code>ss -ltnp</code> 會列出本機所有在等連線的 TCP 埠。<code>Local Address:Port</code> 欄的冒號後面就是埠號，最右邊 <code>users:((…,pid=1730,…))</code> 是是誰在聽。系統自己的服務（SSH 的 22、DNS 的 53）也會列出來，所以用服務的 PID 篩出自己要的那一行：<code>0.0.0.0:8300</code> 的意思是「這台機器所有網路介面都聽 8300」。最後一行把埠號單獨取出來（<code>awk</code> 取第 4 欄、<code>sed</code> 把冒號前面刪掉），可以直接寫進答案檔。</p>
+<p>管線尾端的 <code>sort -u | head -1</code> 是去掉重複、只留一行：服務如果同時聽 IPv4 與 IPv6（<code>0.0.0.0:22</code> 與 <code>[::]:22</code>），<code>ss</code> 會列出兩行，取出來是同一個埠號出現兩次。實測 sshd 的 22 埠、nginx 的 80 埠都是這樣；本篇的 <code>catalog-web</code> 只聽 IPv4，本來就只有一行，加了也沒差。如果服務聽的是好幾個不同的埠，<code>head -1</code> 會漏掉其他的，那就拿掉 <code>head -1</code>、只留 <code>sort -u</code>。</p>
+<pre data-run><code>pid=$(systemctl show -p MainPID --value catalog-web)
+ss -ltnp
+ss -ltnp | grep "pid=$pid,"
+ss -ltnpH | grep "pid=$pid," | awk '{print $4}' | sed 's/.*://' | sort -u | head -1
+curl -s http://127.0.0.1:8300/
+systemd-cgls -u catalog-web.service --no-pager</code></pre>
+        <p>最後兩行是用網址實際連一次確認服務有回應，以及 <code>systemd-cgls -u</code> 列出這個服務底下的所有程序（服務有好幾個程序時，真正在聽的未必是主程序）。</p>
+        <p>寫進答案檔時，帳號建議用 <code>systemctl show -p User --value</code> 取得（見 6 的陷阱），埠用上面最後那條管線。實考的檔案路徑是題目指定的（例如 <code>/opt/answers/svc-user.txt</code>），這裡改寫到 <code>/tmp</code> 示範：</p>
+<pre data-run><code>systemctl show -p User --value catalog-web | tee /tmp/svc-user.txt
+ss -ltnpH | grep "pid=$(systemctl show -p MainPID --value catalog-web)," | awk '{print $4}' | sed 's/.*://' | sort -u | head -1 | tee /tmp/svc-port.txt
+rm /tmp/svc-user.txt /tmp/svc-port.txt</code></pre>
+        <h3>4-4 限制記憶體與 CPU</h3>
+        <p><code>systemctl set-property</code> 一次可以設好幾項。它會馬上套用到正在跑的服務，不必重啟。設定存成 <code>/etc/systemd/system.control/catalog-web.service.d/</code> 底下的檔案，所以重開機後還在。實測 <code>set-property</code> 之後直接看 <code>status</code>，有時會多一行警告：<code>The unit file … changed on disk. Run 'systemctl daemon-reload'</code>。設定其實已經生效（下面的 cgroup 檔案已是新值），做一次 <code>daemon-reload</code> 警告就消失。</p>
+<pre data-run><code>systemctl set-property catalog-web MemoryMax=128M CPUQuota=30%
+systemctl daemon-reload
+systemctl show -p MemoryMax,CPUQuotaPerSecUSec catalog-web
+ls /etc/systemd/system.control/catalog-web.service.d/
+cat /etc/systemd/system.control/catalog-web.service.d/50-MemoryMax.conf</code></pre>
+        <p>驗收要看三個地方：<code>systemctl show</code> 的 <code>MemoryMax=134217728</code>（128 乘以 1024 乘以 1024）與 <code>CPUQuotaPerSecUSec=300ms</code>；核心實際執行的 <code>memory.max</code> 是 <code>134217728</code>、<code>cpu.max</code> 是 <code>30000 100000</code>（每 100000 微秒的週期內最多用 30000 微秒，也就是 30%）；<code>status</code> 的 <code>Memory:</code> 行出現 <code>max: 128.0M</code>。</p>
+<pre data-run><code>cat /sys/fs/cgroup/system.slice/catalog-web.service/memory.max
+cat /sys/fs/cgroup/system.slice/catalog-web.service/cpu.max
+systemctl status catalog-web --no-pager | sed -n 1,10p</code></pre>
+        <h3>4-5 看限制真的有用</h3>
+        <p>用臨時工作看限制被觸發的樣子，不會影響上面的服務。第一個：限制最多 50 MiB，卻要 200 MiB。<code>--wait</code> 會等它跑完並印出 <code>Finished with result: oom-kill</code>，核心紀錄有 <code>Memory cgroup out of memory: Killed process …</code>。這個示範假設機器沒開 swap（練習機預設沒有）；機器有 swap 時，超量的部分可能先被換到 swap，程式不一定被殺（實測細節見 <a href="E3.html">E3</a> 4-7，要在有 swap 的機器上仍然殺掉，加 <code>-p MemorySwapMax=0</code>）。第二個：<code>CPUQuota=30%</code> 的程式一直繞圈。<code>top</code> 看到它的 <code>%CPU</code> 停在約 30，其餘 CPU 還是閒著（<code>id</code> 約 69%）。<code>systemd-cgtop</code> 第二次的輸出也會顯示約 30 的 CPU。<code>top</code> 那一行照抄即可，作用是只取第二個畫面（第一個畫面只量了極短的一瞬間，數字會跳，理由見 <a href="E3.html">E3</a> 4-5）。</p>
+<pre data-run><code>systemd-run --wait --collect -p MemoryMax=50M python3 -c 'b=bytearray(200*1024*1024)' || echo "結束碼 $?（失敗是預期的）"
+journalctl -k --no-pager | grep -i "memory cgroup out of memory" | tail -1 | cut -c1-120
+systemd-run --quiet --unit=cpuhog -p CPUQuota=30% /usr/bin/python3 -c 'while True: pass'
+sleep 4
+top -b -n 2 -d 3 -o %CPU | awk '/^top -/{n++} n==2' | sed -n 3,8p
+systemd-cgtop -b -n 2 -d 2 | grep -E "cpuhog|catalog-web" | cut -c1-100
+systemctl stop cpuhog</code></pre>
+        <h3>4-6 設定放哪裡：永久、暫時、drop-in</h3>
+        <p>同樣的限制可以用三種方式寫，存放的地方不同，重開機後的結果也不同：</p>
+        <figure class="fig">
+          <div class="fig__wrap">
+<svg viewBox="0 0 736 232" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="e4-where-title e4-where-desc">
+<title id="e4-where-title">三種設定方式存放的位置</title>
+<desc id="e4-where-desc">systemctl set-property 存到 /etc/systemd/system.control，重開機仍在；加 --runtime 存到 /run/systemd/system.control，重開機消失；手寫 drop-in 存到 /etc/systemd/system 名稱.service.d，重開機仍在，但要 daemon-reload 再 restart。</desc>
+<defs><marker id="e4-where-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head" points="0 0, 8 3, 0 6"/></marker></defs>
+<line class="dg-line" x1="248" y1="52" x2="298" y2="52" marker-end="url(#e4-where-arrow)"/>
+<line class="dg-line" x1="248" y1="116" x2="298" y2="116" marker-end="url(#e4-where-arrow)"/>
+<line class="dg-line" x1="248" y1="180" x2="298" y2="180" marker-end="url(#e4-where-arrow)"/>
+<rect class="dg-mask" x="0" y="24" width="248" height="56" rx="6"/><rect class="dg-box" x="0" y="24" width="248" height="56" rx="6"/>
+<text class="dg-name" x="124" y="48" text-anchor="middle">systemctl set-property</text><text class="dg-sub" x="124" y="66" text-anchor="middle">立刻生效，預設永久</text>
+<rect class="dg-mask" x="0" y="88" width="248" height="56" rx="6"/><rect class="dg-box" x="0" y="88" width="248" height="56" rx="6"/>
+<text class="dg-name" x="124" y="112" text-anchor="middle">set-property --runtime</text><text class="dg-sub" x="124" y="130" text-anchor="middle">立刻生效，只到重開機</text>
+<rect class="dg-mask" x="0" y="152" width="248" height="56" rx="6"/><rect class="dg-box" x="0" y="152" width="248" height="56" rx="6"/>
+<text class="dg-name" x="124" y="176" text-anchor="middle">手寫 drop-in</text><text class="dg-sub" x="124" y="194" text-anchor="middle">要 daemon-reload 與 restart</text>
+<rect class="dg-mask" x="300" y="24" width="436" height="56" rx="6"/><rect class="dg-focal" x="300" y="24" width="436" height="56" rx="6"/>
+<text class="dg-name" x="518" y="48" text-anchor="middle">/etc/systemd/system.control/</text><text class="dg-sub" x="518" y="66" text-anchor="middle">名稱.service.d/50-MemoryMax.conf　重開機仍在</text>
+<rect class="dg-mask" x="300" y="88" width="436" height="56" rx="6"/><rect class="dg-opt" x="300" y="88" width="436" height="56" rx="6"/>
+<text class="dg-name" x="518" y="112" text-anchor="middle">/run/systemd/system.control/</text><text class="dg-sub" x="518" y="130" text-anchor="middle">名稱.service.d/50-MemoryHigh.conf　重開機消失</text>
+<rect class="dg-mask" x="300" y="152" width="436" height="56" rx="6"/><rect class="dg-box" x="300" y="152" width="436" height="56" rx="6"/>
+<text class="dg-name" x="518" y="176" text-anchor="middle">/etc/systemd/system/名稱.service.d/</text><text class="dg-sub" x="518" y="194" text-anchor="middle">自訂.conf　重開機仍在</text>
+</svg>
+          </div>
+          <figcaption>圖 2　限制設定的三個去處。題目說「重開機後仍有效」時，用第一種（最省事）或第三種；虛線框的那種只管到下次開機，是題目的陷阱。</figcaption>
+        </figure>
+        <p>下面兩段分別示範。第一段用 <code>--runtime</code> 設一個 <code>MemoryHigh</code>，檔案會出現在 <code>/run</code> 底下，重開機後就不在了（後面的重開機檢查會確認）。第二段手寫一個 drop-in，限制可以開的檔案數 <code>LimitNOFILE</code> 與可以有的程序數 <code>TasksMax</code>：改完 <code>daemon-reload</code> 再 <code>restart</code>，用 <code>/proc/PID/limits</code> 確認核心真的套用了。</p>
+<pre data-run><code>systemctl set-property --runtime catalog-web MemoryHigh=100M
+ls /run/systemd/system.control/catalog-web.service.d/
+systemctl show -p MemoryHigh catalog-web</code></pre>
+<pre data-run><code>mkdir -p /etc/systemd/system/catalog-web.service.d
+printf '[Service]\nLimitNOFILE=2048\nTasksMax=20\n' &gt; /etc/systemd/system/catalog-web.service.d/limits.conf
+systemctl daemon-reload
+systemctl restart catalog-web
+sleep 1
+pid=$(systemctl show -p MainPID --value catalog-web)
+grep "open files" /proc/$pid/limits
+cat /sys/fs/cgroup/system.slice/catalog-web.service/pids.max
+systemctl show -p MemoryMax,CPUQuotaPerSecUSec,LimitNOFILE,TasksMax catalog-web</code></pre>
+        <p>上面的 <code>restart</code> 其實不是每一項都需要。實測另一個服務只寫 drop-in、<code>daemon-reload</code> 之後<strong>不</strong> restart：<code>memory.max</code>、<code>cpu.max</code>、<code>pids.max</code> 立刻變成新值（<code>cpu.max</code> 在沒設過 CPU 限制時甚至連檔案都不存在，設了才出現）；<code>systemctl show -p LimitNOFILE</code> 也已經顯示新值 2048，但 <code>/proc/PID/limits</code> 裡正在跑的程序仍是舊的 1024，要 <code>restart</code> 之後才變成 2048。所以驗收 <code>LimitNOFILE</code> 不能只看 <code>systemctl show</code>，要看 <code>/proc/PID/limits</code>。考題沒要求不能重啟時，改完 drop-in 一律 <code>daemon-reload</code> 加 <code>restart</code> 最保險。</p>
+        <h3>4-7 三個容易踩的小陷阱</h3>
+        <p>用一次性的臨時工作示範：</p>
+        <ul>
+          <li><strong>帳號名稱太長，<code>ps</code> 會截斷</strong>：<code>ps -o user=</code> 把名稱截成 8 個字元並加 <code>+</code>（<code>verylon+</code>）。要抄完整名稱，用 <code>systemctl show -p User --value</code>，或 <code>ps -o user:20=</code>。</li>
+          <li><strong>不是 root 看不到「是誰在聽」</strong>：一般帳號跑 <code>ss -ltnp</code> 仍列得出埠，但最右邊的程序欄是空的。要用 root（<code>sudo ss -ltnp</code>）。</li>
+          <li><strong><code>MemoryMax=128</code> 沒寫單位就是 128 位元組</strong>：服務一啟動就被殺，<code>Failed with result 'oom-kill'</code>。<code>CPUQuota=200%</code> 則是合法的（兩顆 CPU），<code>systemctl show</code> 會顯示 <code>2s</code>。</li>
+        </ul>
+<pre data-run><code>useradd -r -s /usr/sbin/nologin verylongserviceuser
+systemd-run --quiet --unit=longuser -p User=verylongserviceuser /usr/bin/sleep 300
+sleep 1
+ps -o user=,pid=,comm= -p $(systemctl show -p MainPID --value longuser)
+ps -o user:20=,pid=,comm= -p $(systemctl show -p MainPID --value longuser)
+systemctl show -p User --value longuser
+sudo -u ubuntu ss -ltnp | cut -c1-90
+systemctl set-property --runtime longuser MemoryMax=128
+systemctl show -p MemoryMax longuser
+sleep 1
+systemctl is-active longuser || true
+journalctl -u longuser --no-pager | grep "oom-kill" | cut -c1-120
+systemd-run --quiet --unit=quota-demo -p CPUQuota=200% sleep 100
+systemctl show -p CPUQuotaPerSecUSec quota-demo
+systemctl stop quota-demo
+systemctl reset-failed longuser 2&gt;/dev/null || true
+userdel verylongserviceuser</code></pre>
+        <p>最後做一次驗收（也是重開機前的最後確認）。重開機後會再檢查一遍，應該得到完全一樣的數字，只有 <code>MemoryHigh</code>（<code>--runtime</code> 設的）會回到 <code>infinity</code>：</p>
+<pre data-run><code>systemctl show -p User,MemoryMax,CPUQuotaPerSecUSec,MemoryHigh,LimitNOFILE,TasksMax catalog-web
+curl -s http://127.0.0.1:8300/</code></pre>
+
+        <h2 id="persist">5. 讓設定撐過重開機</h2>
+        <ul>
+          <li><code>systemctl set-property</code>（不加 <code>--runtime</code>）存成 <code>/etc/systemd/system.control/</code> 底下的檔案，重開機後仍在。這是最省事的「永久」做法。</li>
+          <li><code>--runtime</code> 存在 <code>/run</code>，那裡是記憶體裡的暫存空間，重開機就清空。題目要求「重開機後仍有效」時，千萬別加。</li>
+          <li>手寫的 drop-in 放 <code>/etc/systemd/system/名稱.service.d/</code>，同樣會留下。改完要 <code>daemon-reload</code>；<code>MemoryMax</code>、<code>CPUQuota</code>、<code>TasksMax</code> 這類 cgroup 限制，<code>daemon-reload</code> 之後就套用到正在跑的服務，不必重啟；<code>LimitNOFILE</code> 這類程序自己的限制，要 <code>restart</code> 才會用上（實測，見 4-6）。</li>
+          <li>驗收別只信 <code>set-property</code> 沒報錯。重開機後用 <code>systemctl show -p MemoryMax,CPUQuotaPerSecUSec 名稱</code> 與 <code>/sys/fs/cgroup/…/memory.max</code> 再看一次。</li>
+          <li>答案檔是普通檔案，寫了就會留下；但答案要是「查出來」的，不要憑印象填。</li>
+        </ul>
+        <p>本站實測：重開機後 <code>MemoryMax=134217728</code>、<code>CPUQuotaPerSecUSec=300ms</code>、<code>LimitNOFILE=2048</code>、<code>TasksMax=20</code> 都還在，<code>cgroup</code> 的 <code>memory.max</code> 與 <code>cpu.max</code> 也是新值；<code>--runtime</code> 設的 <code>MemoryHigh</code> 已回到 <code>infinity</code>，<code>/run</code> 底下的檔案沒了。</p>
+
+        <h2 id="trouble">6. 常見錯誤</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th>現象</th><th>原因與處理</th></tr></thead>
+          <tbody>
+            <tr><td>設了 <code>MemoryMax=128</code>，服務一啟動就被殺、<code>Result: oom-kill</code></td><td>沒寫單位，這是 128 位元組。要寫 <code>128M</code>。</td></tr>
+            <tr><td>重開機後限制不見了</td><td>用了 <code>--runtime</code>。拿掉 <code>--runtime</code> 重設；或改成手寫 drop-in。</td></tr>
+            <tr><td><code>systemctl show</code> 顯示 <code>MemoryMax=infinity</code></td><td>沒有限制。設定沒套到這個服務（名稱打錯、或設到別的單元）：用 <code>systemctl cat 名稱</code> 看有沒有那個 drop-in。</td></tr>
+            <tr><td>找不到 <code>CPUQuota</code> 的值，只看到 <code>CPUQuotaPerSecUSec=300ms</code></td><td>systemd 把 <code>30%</code> 換算成「每秒 300 毫秒」，兩者是同一件事（<code>CPUQuota</code> 不是 <code>show</code> 的欄位名稱）。</td></tr>
+            <tr><td><code>ss -ltnp</code> 看得到埠，但看不到是誰</td><td>要用 root（<code>sudo ss -ltnp</code>）。</td></tr>
+            <tr><td><code>ps</code> 顯示的帳號名稱結尾有 <code>+</code></td><td>名稱太長被截斷。用 <code>systemctl show -p User --value 服務名</code>。</td></tr>
+            <tr><td><code>systemctl show -p User</code> 印出空白（<code>User=</code>）</td><td>單元檔沒寫 <code>User=</code>，服務以 root 執行。答案寫 <code>root</code>；再用 <code>ps -o user= -p PID</code> 確認。</td></tr>
+            <tr><td>服務有好幾個程序，<code>ss</code> 找不到它的埠</td><td>拿主程序的 PID 去比對，但真正在聽的可能是它的子程序。用 <code>systemd-cgls -u 名稱.service</code> 列出服務底下所有程序，再和 <code>ss -ltnp</code> 的 <code>pid=</code> 逐一對。</td></tr>
+          </tbody>
+        </table></div>
+
+        <h2 id="docs">7. 考場上查哪裡</h2>
+        <ul>
+          <li><code>man systemd.resource-control</code>（man 是指令的說明手冊，打 <code>man 名稱</code> 就能看）：<code>MemoryMax</code>、<code>MemoryHigh</code>、<code>CPUQuota</code>、<code>TasksMax</code> 的完整說明與單位寫法，最重要的一頁。</li>
+          <li><code>man systemd.exec</code>：<code>LimitNOFILE</code> 等 <code>Limit…</code> 設定、<code>User=</code>。</li>
+          <li><code>man systemctl</code>：搜尋 <code>set-property</code>（含 <code>--runtime</code> 的說明）與 <code>show</code>。</li>
+          <li><code>man ss</code>：<code>-l -t -n -p</code> 各代表什麼。</li>
+          <li><code>systemctl set-property --help</code> 與 <code>ss --help</code>：只要快速看選項時比 man 快。</li>
+        </ul>
+        <h3>延伸閱讀（考試時不能用，平常學習用）</h3>
+        <ul>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man5/systemd.resource-control.5.html" target="_blank" rel="noopener">Ubuntu man page：systemd.resource-control(5) 資源控制設定</a></li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man1/systemctl.1.html" target="_blank" rel="noopener">Ubuntu man page：systemctl(1)，含 set-property 說明</a></li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man8/ss.8.html" target="_blank" rel="noopener">Ubuntu man page：ss(8) 查看網路連線與監聽埠</a></li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man1/systemd-cgtop.1.html" target="_blank" rel="noopener">Ubuntu man page：systemd-cgtop(1) 看各 cgroup 的資源用量</a></li>
+          <li><a href="https://man7.org/linux/man-pages/man7/cgroups.7.html" target="_blank" rel="noopener">man7.org：cgroups(7) 核心的控制群組機制</a></li>
+        </ul>
+
+        <h2 id="rhel">8. RHEL 系差異</h2>
+        <div class="box box--rhel"><span class="box__label">RHEL／Rocky／Alma 9 跟 Ubuntu 不一樣的地方</span>
+          <ul>
+            <li>RHEL 9 與 Ubuntu 24.04 一樣用 cgroup v2，<code>systemctl set-property</code>、<code>MemoryMax</code>、<code>CPUQuota</code> 與 drop-in 位置完全相同。</li>
+            <li><code>ss</code> 在兩邊用法相同，RHEL 系也自帶。舊教材常用的 <code>netstat -tlnp</code> 屬於 net-tools，Ubuntu 24.04 預設沒裝。Fedora 45 實測：雲端映像也沒有 <code>netstat</code>，<code>ss</code> 有；RHEL 9 依官方文件。</li>
+            <li>RHEL 有 SELinux：只有 httpd、nginx 這類 SELinux 有專屬規則管著的服務，聽非標準的埠（例如 8300）才需要先用 <code>semanage port</code> 登記，見 <a href="O8.html">O8</a>；自己寫的自訂服務不受這種限制。Fedora 45 實測：自己寫的 systemd 服務（<code>python3 -m http.server 8300</code>）正常聽 8300，<code>ps -o label=</code> 顯示它跑在 <code>unconfined_service_t</code>；同樣的 8300 給 nginx 聽，啟動失敗，<code>error.log</code> 寫 <code>bind() to 0.0.0.0:8300 failed (13: Permission denied)</code>。Ubuntu 預設用 AppArmor，不會因此擋住。</li>
+          </ul>
+        </div>
+
+        <h2 id="quiz">9. 自我檢查</h2>
+        <div class="quiz">
+          <details><summary>一個沒有文件的服務 <code>foo</code>，怎麼查出它用哪個帳號？怎麼查它聽哪個埠？</summary><p>帳號：<code>systemctl show -p User --value foo</code>（空白就是 root），也可以用 <code>ps -o user= -p $(systemctl show -p MainPID --value foo)</code> 確認。埠：用 root 執行 <code>ss -ltnp</code>，找 <code>users:</code> 欄位含這個服務 PID 的那一行，取 <code>Local Address:Port</code> 冒號後面的數字。</p></details>
+          <details><summary>題目要「記憶體上限 128M、CPU 最多 30%，重開機仍有效」，一行指令怎麼做？怎麼驗收？</summary><p><code>systemctl set-property foo MemoryMax=128M CPUQuota=30%</code>（不加 <code>--runtime</code>）。驗收：<code>systemctl show -p MemoryMax,CPUQuotaPerSecUSec foo</code> 應該是 <code>134217728</code> 與 <code>300ms</code>；重開機後再查一次。</p></details>
+          <details><summary>為什麼用 <code>--runtime</code> 設的限制「看起來」有效，驗證時卻失敗？</summary><p><code>--runtime</code> 把設定存在 <code>/run</code>，重開機就清掉。驗證會先重開機再檢查，限制已經不在，<code>systemctl show</code> 會是 <code>infinity</code>。</p></details>
+        </div>
+
+        <h2 id="practice">10. 去練習</h2>
+        <p>下面的題目會開一台 Ubuntu，裡面有一個沒有文件的網頁服務。你要查出它的帳號與埠、再限制它的記憶體與 CPU，驗證時會重開機後再檢查一次。</p>
+        <div class="related" id="related"></div>
+        <div class="note__next" id="note-next"></div>
+      </article>
+    </div>
+  </main>
+
+  <footer class="footer">
+    <div class="footer__inner">
+      本筆記依 systemd 255 與 iproute2（Ubuntu 24.04）的 man page 與實機操作撰寫，2026-12-10 在 Ubuntu 24.04 測試機執行過全部標示的指令，並重開機檢查限制仍然有效、<code>--runtime</code> 的設定已經消失。本站為個人練習用途，與 Linux Foundation、Canonical、Red Hat 無關。
+    </div>
+  </footer>
+</body>
+</html>

@@ -1,0 +1,259 @@
+<!doctype html>
+<!-- 學習筆記 U2：個人與系統環境設定檔。指令區塊標 data-run 的會由 scripts/run-note.js 抽出來在 Ubuntu 24.04 測試機上實際執行。 -->
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>U2 個人與系統環境設定檔｜基礎學習｜opskata 維運修煉場</title>
+  <link rel="icon" href="../assets/img/terminal-window.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../assets/css/style.css">
+  <script src="../assets/js/theme.js"></script>
+  <script src="../assets/js/lfcs.js" defer></script>
+  <script src="../assets/js/progress.js" defer></script>
+  <script src="../assets/js/note.js" defer></script>
+</head>
+<body>
+  <header class="nav">
+    <div class="nav__inner">
+      <a class="nav__brand" href="../"><span class="nav__dot" aria-hidden="true"></span>opskata 維運修煉場</a>
+      <span class="pill">預覽版</span>
+      <nav class="nav__menu" aria-label="主選單">
+        <a class="nav__link" href="./" aria-current="page">基礎學習</a>
+        <a class="nav__link" href="../practice.html">題目練習</a>
+        <a class="nav__link" href="../exam.html">模擬考</a>
+      </nav>
+      <span class="nav__spacer"></span>
+    </div>
+  </header>
+
+  <main class="page">
+    <div class="note-layout">
+      <nav class="note-toc" id="note-toc" aria-label="本頁目錄"></nav>
+      <article class="note" data-comp="U2">
+        <p class="note__crumb"><a href="./">基礎學習</a> › 使用者與群組</p>
+        <h1 class="note__title">環境設定檔：讓每個人登入後都拿到該有的設定</h1>
+        <p class="note__en">U2 · Manage personal and system-wide environment profiles</p>
+        <div class="note__meta"><span class="pill">使用者與群組・權重 10%</span><span class="pill">Ubuntu 24.04 實測</span><span class="pill">約 20 分鐘</span></div>
+
+        <h2 id="exam">1. 這項能力考什麼</h2>
+        <p>你登入 Linux 之後看到的提示符號、能用哪些指令、有哪些「環境變數」，都是登入時由一串設定檔決定的。環境變數就是一張貼在每個程式身上的小便條，例如 <code>EDITOR=vim</code> 告訴程式「要編輯檔案時請開 vim」。這一項考的是：知道這些設定放在哪裡、改哪一個檔案會影響誰（只有自己，還是所有人，還是之後新開的帳號）。</p>
+        <p>實考題目是英文，通常長這樣：</p>
+        <ul>
+          <li>「讓所有使用者登入後，環境變數 APP_ENV 都等於 production」。</li>
+          <li>「在系統層級設定 SUPPORT_EMAIL」。</li>
+          <li>「之後新建的每個帳號，家目錄裡都要自動有一份 POLICY.txt」。</li>
+        </ul>
+        <p>看到下列字眼就是這一項：</p>
+        <ul>
+          <li><code>environment variable</code>（環境變數）、<code>export</code>（匯出變數，讓它傳給之後開的程式）</li>
+          <li><code>system-wide</code>（整台機器的人都適用）、<code>per-user</code>／<code>personal</code>（只有某個人）</li>
+          <li><code>login shell</code>（登入式殼層）、<code>profile</code>、<code>bashrc</code></li>
+          <li><code>skeleton</code>／<code>/etc/skel</code>（新帳號的範本資料夾）、<code>new users</code>（之後新建的帳號）</li>
+        </ul>
+        <p>批改的方式通常是：用一個現有帳號、或題目要你新建的帳號，開一個新的登入工作階段，看變數有沒有出現、檔案有沒有在家目錄。所以「登入式」這個條件是關鍵，下一段會解釋。</p>
+
+        <h2 id="concept">2. 觀念</h2>
+        <p>shell（殼層）就是你打指令的那個程式，Ubuntu 預設是 bash。bash 啟動時會自動讀一些設定檔，把裡面的指令執行一遍，變數和別名（alias，指令的簡稱）就是這樣設好的。讀哪些檔案，取決於 bash 是怎麼被打開的：</p>
+        <ul>
+          <li><strong>登入式 shell（login shell）</strong>：你「登入」得到的那一個，例如 ssh 登入、<code>su - 帳號</code>、<code>sudo -i</code>、<code>bash -l</code>。</li>
+          <li><strong>非登入式 shell</strong>：在已經登入的畫面裡再開一個，例如直接打 <code>bash</code>、<code>su 帳號</code>（沒有那個減號）。</li>
+        </ul>
+        <p>在 Ubuntu 24.04 用追蹤訊息實測的讀取順序，畫成下圖：</p>
+        <figure class="fig">
+          <div class="fig__wrap">
+<svg viewBox="0 0 736 300" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="u2-order-title u2-order-desc">
+<title id="u2-order-title">bash 啟動時讀取設定檔的順序</title>
+<desc id="u2-order-desc">登入式 shell 依序讀 /etc/profile、/etc/profile.d 底下的 .sh 檔、家目錄的 .profile，再由 .profile 載入 .bashrc；非登入式的互動 shell 讀 /etc/bash.bashrc，接著讀 .bashrc。</desc>
+<defs><marker id="u2-order-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head" points="0 0, 8 3, 0 6"/></marker></defs>
+<line class="dg-line" x1="272" y1="52" x2="306" y2="52" marker-end="url(#u2-order-arrow)"/>
+<line class="dg-line" x1="460" y1="52" x2="494" y2="52" marker-end="url(#u2-order-arrow)"/>
+<path class="dg-line" d="M612 52 H685 Q693 52 693 60 V106" marker-end="url(#u2-order-arrow)"/>
+<path class="dg-line" d="M312 240 H685 Q693 240 693 232 V166" marker-end="url(#u2-order-arrow)"/>
+<rect class="dg-mask" x="480" y="216" width="48" height="16" rx="2"/><text class="dg-label" x="504" y="229" text-anchor="middle">接著讀</text>
+<text class="dg-name" x="0" y="48">登入式 shell</text><text class="dg-sub" x="0" y="66">su -, sudo -i</text>
+<text class="dg-name" x="0" y="236">非登入式 shell</text><text class="dg-sub" x="0" y="254">su, bash</text>
+<rect class="dg-mask" x="148" y="24" width="124" height="56" rx="6"/><rect class="dg-box" x="148" y="24" width="124" height="56" rx="6"/>
+<text class="dg-name" x="210" y="48" text-anchor="middle">全系統</text><text class="dg-sub" x="210" y="66" text-anchor="middle">/etc/profile</text>
+<rect class="dg-mask" x="308" y="24" width="152" height="56" rx="6"/><rect class="dg-focal" x="308" y="24" width="152" height="56" rx="6"/>
+<text class="dg-name" x="384" y="48" text-anchor="middle">全系統腳本</text><text class="dg-sub" x="384" y="66" text-anchor="middle">/etc/profile.d/*.sh</text>
+<rect class="dg-mask" x="496" y="24" width="116" height="56" rx="6"/><rect class="dg-box" x="496" y="24" width="116" height="56" rx="6"/>
+<text class="dg-name" x="554" y="48" text-anchor="middle">個人登入設定</text><text class="dg-sub" x="554" y="66" text-anchor="middle">~/.profile</text>
+<rect class="dg-mask" x="650" y="108" width="86" height="56" rx="6"/><rect class="dg-box" x="650" y="108" width="86" height="56" rx="6"/>
+<text class="dg-name" x="693" y="132" text-anchor="middle">個人</text><text class="dg-sub" x="693" y="150" text-anchor="middle">~/.bashrc</text>
+<rect class="dg-mask" x="148" y="212" width="164" height="56" rx="6"/><rect class="dg-box" x="148" y="212" width="164" height="56" rx="6"/>
+<text class="dg-name" x="230" y="236" text-anchor="middle">全系統互動設定</text><text class="dg-sub" x="230" y="254" text-anchor="middle">/etc/bash.bashrc</text>
+<text class="dg-note" x="0" y="292">登入式 shell 在互動時，也會由 /etc/profile 順便載入 /etc/bash.bashrc。</text>
+</svg>
+          </div>
+          <figcaption>圖 1　bash 讀設定檔的順序。上排是登入式，下排是非登入式（互動）。這一題的重點是綠色那格：放在 /etc/profile.d 的 .sh 檔，所有人「登入式」時都會讀到；非登入式不會讀。</figcaption>
+        </figure>
+        <p>實測還有幾個細節：</p>
+        <ul>
+          <li><code>~/.bash_profile</code>、<code>~/.bash_login</code>、<code>~/.profile</code> 這三個，bash 只讀「第一個存在的」。Ubuntu 預設只有 <code>~/.profile</code>。如果有人另外建了 <code>~/.bash_profile</code>，<code>~/.profile</code> 就不會被讀（實測）。</li>
+          <li>Ubuntu 的 <code>~/.profile</code> 裡有一段，會把 <code>~/.bashrc</code> 也載入。所以登入式 shell 最後也讀得到 .bashrc。</li>
+          <li><code>~/.bashrc</code> 開頭有一段「不是互動式就直接結束」的判斷（實測看到 <code>case $- in *i*) ;; *) return;; esac</code>）。所以在 .bashrc 裡 <code>export</code> 的變數，只有「有人在鍵盤前面打指令」的 shell 才拿得到；用 <code>su - 帳號 -c '指令'</code> 這類一次性執行就拿不到（實測）。想讓腳本也拿得到，放 <code>~/.profile</code>。</li>
+          <li><code>/etc/environment</code> 不是 shell 的設定檔，是 PAM（Pluggable Authentication Modules，負責登入驗證的那一層元件）在登入時讀的，格式只有一行一個「名稱=值」。所以不管用什麼殼層、<code>su</code>、<code>sudo</code> 都會讀到（實測：連 <code>su 帳號 -c</code> 這種非登入式也看得到，<code>sudo printenv</code> 也看得到）。但 <code>/etc/profile.d</code> 裡 export 的變數，<code>sudo printenv</code> 看不到，要 <code>sudo -i</code> 才有（實測）；反過來，root 直接開 <code>bash -l</code> 沒有經過 PAM，就看不到。</li>
+        </ul>
+        <p>整理成表格，看「在哪裡設、誰看得到」：</p>
+        <div class="table-wrap"><table>
+          <thead><tr><th>設定位置</th><th>影響誰</th><th>什麼時候讀</th></tr></thead>
+          <tbody>
+            <tr><td><code>~/.bashrc</code></td><td>只有這個帳號</td><td>互動式 shell 開啟時（別名、提示符號放這裡）</td></tr>
+            <tr><td><code>~/.profile</code></td><td>只有這個帳號</td><td>登入式 shell</td></tr>
+            <tr><td><code>/etc/profile.d/名稱.sh</code></td><td>所有帳號</td><td>登入式 shell；檔名一定要以 <code>.sh</code> 結尾</td></tr>
+            <tr><td><code>/etc/environment</code></td><td>所有帳號</td><td>登入時由 PAM 讀，和用哪種 shell 無關</td></tr>
+            <tr><td><code>/etc/skel/</code></td><td>之後新建的帳號</td><td>建帳號時（<code>useradd -m</code>）複製一份到家目錄，已存在的帳號不受影響</td></tr>
+          </tbody>
+        </table></div>
+        <p>最後一個名詞：變數要加 <code>export</code> 才會「傳給」之後開的程式。沒加的話，只有這個 shell 自己看得到。下面「4-1」會實際看到差別。</p>
+
+        <h2 id="commands">3. 常用指令與設定檔</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th>要做的事</th><th>指令或設定</th></tr></thead>
+          <tbody>
+            <tr><td>設定並匯出變數</td><td><code>export APP_ENV=production</code>（寫在設定檔裡，或在 shell 直接打，只對當下這個 shell 有效）</td></tr>
+            <tr><td>查看變數</td><td><code>echo $APP_ENV</code>、<code>printenv APP_ENV</code>、<code>env</code>（列出全部）</td></tr>
+            <tr><td>取消變數</td><td><code>unset APP_ENV</code></td></tr>
+            <tr><td>改完設定檔立刻套用到目前這個 shell</td><td><code>source ~/.profile</code>（或 <code>. ~/.profile</code>）。否則要重新登入</td></tr>
+            <tr><td>以「登入式」身分測試某帳號</td><td><code>su - 帳號</code>、<code>sudo -iu 帳號</code>、<code>runuser -l 帳號 -c '指令'</code>。差別在這個減號與 <code>-i</code>、<code>-l</code>，少了就變成非登入式</td></tr>
+            <tr><td>全系統登入設定</td><td>新增 <code>/etc/profile.d/名稱.sh</code>，內容寫 <code>export 變數=值</code></td></tr>
+            <tr><td>系統層級的「名稱=值」</td><td><code>/etc/environment</code> 加一行 <code>名稱=值</code></td></tr>
+            <tr><td>新帳號的預設檔案</td><td>放進 <code>/etc/skel/</code>；預設有 <code>.bashrc</code>、<code>.profile</code>、<code>.bash_logout</code> 三個（實測）</td></tr>
+          </tbody>
+        </table></div>
+        <p>另有 <code>~/.bash_logout</code>：登出時才會執行，例如清螢幕。考試很少碰。</p>
+
+        <h2 id="steps">4. 實作步驟</h2>
+        <p>下面照題目情境做：公司要求所有人登入後都有 <code>APP_ENV=production</code>，系統層級要有 <code>SUPPORT_EMAIL</code>，新帳號要自動拿到一份使用規範。全部以 root 執行，先打 <code>sudo -i</code>。測試時用 Ubuntu 內建的 <code>ubuntu</code> 帳號代表「已存在的使用者」。</p>
+        <p>先選對放的位置。這張圖把上一段的表格變成判斷順序：</p>
+        <figure class="fig">
+          <div class="fig__wrap">
+<svg viewBox="0 0 736 260" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="u2-where-title u2-where-desc">
+<title id="u2-where-title">環境變數該放在哪個檔案</title>
+<desc id="u2-where-desc">只有自己用就放 ~/.profile；要給所有人時，如果連 bash 以外的程式也要看到就放 /etc/environment，否則放 /etc/profile.d 的 .sh 檔；要讓新帳號都拿到某個檔案則放 /etc/skel。</desc>
+<defs><marker id="u2-where-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head" points="0 0, 8 3, 0 6"/></marker></defs>
+<line class="dg-line" x1="128" y1="64" x2="198" y2="64" marker-end="url(#u2-where-arrow)"/>
+<line class="dg-line" x1="328" y1="64" x2="398" y2="64" marker-end="url(#u2-where-arrow)"/>
+<line class="dg-line" x1="64" y1="104" x2="64" y2="166" marker-end="url(#u2-where-arrow)"/>
+<line class="dg-line" x1="264" y1="104" x2="264" y2="166" marker-end="url(#u2-where-arrow)"/>
+<rect class="dg-mask" x="144" y="42" width="40" height="16" rx="2"/><text class="dg-label" x="164" y="55" text-anchor="middle">不是</text>
+<rect class="dg-mask" x="344" y="42" width="40" height="16" rx="2"/><text class="dg-label" x="364" y="55" text-anchor="middle">不是</text>
+<rect class="dg-mask" x="74" y="128" width="20" height="16" rx="2"/><text class="dg-label" x="84" y="141" text-anchor="middle">是</text>
+<rect class="dg-mask" x="274" y="128" width="20" height="16" rx="2"/><text class="dg-label" x="284" y="141" text-anchor="middle">是</text>
+<polygon class="dg-mask" points="0,64 64,24 128,64 64,104"/><polygon class="dg-box" points="0,64 64,24 128,64 64,104"/>
+<text class="dg-name" x="64" y="68" text-anchor="middle">只有我自己？</text>
+<polygon class="dg-mask" points="200,64 264,24 328,64 264,104"/><polygon class="dg-box" points="200,64 264,24 328,64 264,104"/>
+<text class="dg-name" x="264" y="68" text-anchor="middle">非 shell 也要？</text>
+<rect class="dg-mask" x="0" y="168" width="128" height="64" rx="6"/><rect class="dg-box" x="0" y="168" width="128" height="64" rx="6"/>
+<text class="dg-name" x="64" y="192" text-anchor="middle">個人設定檔</text><text class="dg-sub" x="64" y="212" text-anchor="middle">~/.profile</text>
+<rect class="dg-mask" x="200" y="168" width="128" height="64" rx="6"/><rect class="dg-box" x="200" y="168" width="128" height="64" rx="6"/>
+<text class="dg-name" x="264" y="192" text-anchor="middle">系統環境檔</text><text class="dg-sub" x="264" y="212" text-anchor="middle">/etc/environment</text>
+<rect class="dg-mask" x="400" y="32" width="152" height="64" rx="6"/><rect class="dg-focal" x="400" y="32" width="152" height="64" rx="6"/>
+<text class="dg-name" x="476" y="56" text-anchor="middle">全系統登入腳本</text><text class="dg-sub" x="476" y="76" text-anchor="middle">/etc/profile.d/</text>
+<text class="dg-note" x="400" y="148">要讓之後新建的帳號都拿到某個檔案，</text><text class="dg-note" x="400" y="166">放進 /etc/skel/（建帳號時複製）。</text>
+</svg>
+          </div>
+          <figcaption>圖 2　環境變數放哪裡。「非 shell 也要」是指 bash 以外的程式、或不是用 bash 開的登入工作階段也要看到。這一題的第一小題放在綠色那格。</figcaption>
+        </figure>
+        <h3>4-1 先看懂 export 的差別</h3>
+        <p><code>$FOO</code> 的意思是「換成 FOO 這個變數目前的值」。下面第一個指令設了變數，但沒有 export；第二個指令是另外開一個新的 bash 去看它。成功的樣子：沒 export 時，新開的 bash 看到方括號裡是空的；export 之後就看得到。</p>
+<pre data-run><code>FOO=local
+bash -c 'echo "沒 export：[$FOO]"'
+export FOO
+bash -c 'echo "有 export：[$FOO]"'</code></pre>
+        <h3>4-2 全系統：/etc/profile.d 加一個腳本</h3>
+        <p>建立 <code>/etc/profile.d/company.sh</code>（檔名可以自己取，但副檔名一定是 <code>.sh</code>），內容是一行 export。接著分別用「登入式」與「非登入式」的方式替 ubuntu 帳號讀一次：<code>su - ubuntu -c</code> 是登入式，<code>su ubuntu -c</code> 是非登入式；<code>-c '指令'</code> 的意思是「切換身分後只執行這一個指令，做完就離開」。成功的樣子：第一行看到 production，第二行方括號裡是空的。</p>
+<pre data-run><code>echo 'export APP_ENV=production' &gt; /etc/profile.d/company.sh
+su - ubuntu -c 'echo "登入式：$APP_ENV"'
+su ubuntu -c 'echo "非登入式：[$APP_ENV]"'</code></pre>
+        <p>這代表只要使用者是正常登入（ssh、<code>su -</code>、<code>sudo -i</code>），就拿得到變數；至於已經登入的畫面裡再開的 <code>bash</code>，不會重讀這些檔，只是繼承原本登入時匯出的變數。</p>
+        <h3>4-3 系統層級：/etc/environment</h3>
+        <p>這個檔案不是 shell 腳本，不要寫成 shell 語法，只加一行「名稱=值」，不寫 <code>export</code>，也不要刪掉原本的 <code>PATH</code> 那行。附加用 <code>&gt;&gt;</code>（兩個大於符號，意思是接在檔案最後面；用一個 <code>&gt;</code> 會把整個檔案蓋掉）。因為是 PAM 讀的，連非登入式也看得到：</p>
+<pre data-run><code>echo 'SUPPORT_EMAIL=ops@example.com' &gt;&gt; /etc/environment
+cat /etc/environment
+su ubuntu -c 'printenv SUPPORT_EMAIL'</code></pre>
+        <h3>4-4 新帳號自動拿到檔案：/etc/skel</h3>
+        <p>建帳號時 <code>useradd -m</code> 會把 <code>/etc/skel</code> 裡的東西整份複製到新家目錄（<code>.bashrc</code> 就是這樣來的）。先在範本資料夾放好檔案，再建帳號，才拿得到。已經存在的帳號（例如 ubuntu）不會補發。最後一行再用新帳號登入，確認 4-2 的變數也在。</p>
+<pre data-run><code>echo 'Read the IT policy before using this server.' &gt; /etc/skel/POLICY.txt
+useradd -m -s /bin/bash nina
+ls -l /home/nina
+cat /home/nina/POLICY.txt
+ls /home/ubuntu/POLICY.txt || echo "已存在的帳號不會補發：ubuntu 沒有 POLICY.txt"
+su - nina -c 'echo "nina 登入後：$APP_ENV"'</code></pre>
+        <h3>4-5 只給單一帳號的個人設定</h3>
+        <p>只想改某個人，就改他家目錄裡的檔案。要被腳本與登入式 shell 看到的變數放 <code>~/.profile</code>；提示符號、別名這類只有人在鍵盤前才用得到的放 <code>~/.bashrc</code>。下面用 <code>&gt;&gt;</code> 在 nina 的 <code>.profile</code> 最後加一行（以 root 附加，檔案擁有者不會變），再用登入式讀一次：</p>
+<pre data-run><code>echo 'export EDITOR=vim' &gt;&gt; /home/nina/.profile
+su - nina -c 'echo "EDITOR=$EDITOR"'
+ls -l /home/nina/.profile</code></pre>
+        <p>改完自己的設定檔，不想登出再登入的話，在那個 shell 裡打 <code>source ~/.profile</code> 就會立刻套用。<code>source 檔案</code> 的意思是「讓目前這個 shell 把那個檔案裡的指令重新執行一遍」。上面的 <code>echo "EDITOR=$EDITOR"</code> 也一樣，<code>$EDITOR</code> 會被換成變數的值再印出來。</p>
+
+        <h2 id="persist">5. 讓設定撐過重開機</h2>
+        <ul>
+          <li>這一項的設定全是檔案：<code>/etc/profile.d/</code>、<code>/etc/environment</code>、<code>/etc/skel/</code>、家目錄裡的點檔案（檔名以 <code>.</code> 開頭的隱藏檔）。寫進去就是永久的，重開機不用另外做什麼。</li>
+          <li>直接在終端機打 <code>export 變數=值</code> 只對當下這個 shell 有效，登出就沒了。題目要求「所有人登入後都有」，一定要寫進檔案。</li>
+          <li>測試要用「新的登入」，不要用已經開著的畫面：<code>su - 帳號 -c '…'</code> 或 <code>sudo -iu 帳號 printenv 變數</code>。已經開著的 shell 不會自己重讀設定檔。</li>
+          <li><code>/etc/skel</code> 只在建帳號當下複製，所以順序是先放範本、再建帳號。</li>
+        </ul>
+
+        <h2 id="trouble">6. 常見錯誤</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th>現象</th><th>原因與處理</th></tr></thead>
+          <tbody>
+            <tr><td>設好了，自己的畫面看不到變數</td><td>目前開著的 shell 不會重讀。<code>source</code> 該檔案，或重新登入；測試用 <code>su - 帳號 -c</code>。</td></tr>
+            <tr><td><code>/etc/profile.d</code> 的腳本沒生效</td><td>三個常見原因：檔名不是 <code>.sh</code> 結尾（<code>/etc/profile</code> 只讀 <code>*.sh</code>）；少了 <code>export</code>（變數沒傳出去，見 4-1）；用 <code>su 帳號</code> 或 <code>sudo -u 帳號</code> 測，那是非登入式，要用 <code>su -</code> 或 <code>sudo -i</code>。</td></tr>
+            <tr><td>在 <code>~/.bashrc</code> 設的變數，<code>su - 帳號 -c '…'</code> 看不到</td><td>.bashrc 開頭遇到非互動就結束（實測）。要給腳本用的放 <code>~/.profile</code>。</td></tr>
+            <tr><td><code>/etc/environment</code> 寫了 <code>PATH=$PATH:/opt/x</code>，PATH 裡卻出現字面的 <code>$PATH</code></td><td>這個檔案不是 shell 腳本，不會展開變數（實測：PATH 裡真的出現 <code>$PATH:/opt/x</code> 這串字）。要加路徑請整行寫完整，或改在 <code>/etc/profile.d</code> 腳本（例如 <code>/etc/profile.d/mypath.sh</code>）裡寫 <code>export PATH="$PATH:/opt/x"</code>，意思是「把原本的 PATH 換成它的值，後面再接 :/opt/x」。</td></tr>
+            <tr><td><code>/etc/environment</code> 該不該寫 <code>export</code></td><td>檔案格式是「名稱=值」，不寫 <code>export</code>。Ubuntu 24.04 實測寫了 export 也讀得到，但這不是正式格式，本站題目的驗收也會判為錯，請照格式寫。</td></tr>
+            <tr><td>新帳號沒有 /etc/skel 放的檔案</td><td>帳號是放檔案之前就建好的，或建帳號時沒加 <code>-m</code>。先放檔案再 <code>useradd -m</code>；舊帳號要手動複製。</td></tr>
+            <tr><td>家目錄有 <code>.bash_profile</code>，<code>.profile</code> 裡的設定卻沒生效</td><td>bash 只讀第一個存在的那個（實測）。把設定搬進 <code>.bash_profile</code>，或在裡面 <code>source ~/.profile</code>。</td></tr>
+            <tr><td>每個人登入都跳錯誤訊息</td><td><code>/etc/profile.d</code> 的腳本語法有錯，會影響所有人。改完用 <code>su - ubuntu -c true</code> 試一次，確認沒有輸出。</td></tr>
+          </tbody>
+        </table></div>
+
+        <h2 id="docs">7. 考場上查哪裡</h2>
+        <ul>
+          <li><code>man bash</code>：先搜尋 <code>/^INVOCATION</code>（在 man 裡打斜線再打要找的字，<code>^</code> 代表一行的開頭），這一節就是「登入式與非登入式各讀哪些檔」的完整說明。</li>
+          <li><code>man pam_env</code>：<code>/etc/environment</code> 的格式與規則。</li>
+          <li><code>cat /etc/profile</code>、<code>cat ~/.profile</code>：這兩個檔案本身就有註解，打開來看最快。</li>
+          <li><code>man useradd</code>：<code>-k</code> 可以指定別的範本資料夾，<code>-m</code> 才建家目錄。</li>
+        </ul>
+        <h3>延伸閱讀（考試時不能用，平常學習用）</h3>
+        <ul>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man1/bash.1.html" target="_blank" rel="noopener">Ubuntu man page：bash(1)，INVOCATION 一節說明讀取順序</a></li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man8/pam_env.8.html" target="_blank" rel="noopener">Ubuntu man page：pam_env(8)，/etc/environment 的來源</a></li>
+          <li><a href="https://man7.org/linux/man-pages/man7/environ.7.html" target="_blank" rel="noopener">man7.org：environ(7)，環境變數是什麼</a></li>
+          <li><a href="https://documentation.ubuntu.com/server/how-to/security/user-management/" target="_blank" rel="noopener">Ubuntu Server 文件：User management（含 /etc/skel 與使用者設定檔安全）</a></li>
+        </ul>
+
+        <h2 id="rhel">8. RHEL 系差異</h2>
+        <div class="box box--rhel"><span class="box__label">RHEL／Rocky／Alma 9 跟 Ubuntu 不一樣的地方（本站沒有在 RHEL 上實測，以下依官方說明與慣例）</span>
+          <ul>
+            <li><code>/etc/profile.d/*.sh</code>、<code>/etc/skel</code> 的用法相同。</li>
+            <li>全系統的互動設定檔叫 <code>/etc/bashrc</code>，Ubuntu 叫 <code>/etc/bash.bashrc</code>。</li>
+            <li>RHEL 系新帳號預設的登入設定檔是 <code>~/.bash_profile</code>（由它載入 <code>~/.bashrc</code>），Ubuntu 是 <code>~/.profile</code>。看到 <code>~/.bash_profile</code> 存在時，<code>~/.profile</code> 就不會被讀，這個規則兩邊都是 bash 本身的行為。</li>
+            <li><code>/etc/environment</code> 是否被 PAM 讀取，與各發行版的 PAM 設定有關，RHEL 上建議先用 <code>/etc/profile.d</code>，用到時再實測。</li>
+          </ul>
+        </div>
+
+        <h2 id="quiz">9. 自我檢查</h2>
+        <div class="quiz">
+          <details><summary>在 <code>/etc/profile.d/x.sh</code> 寫了 <code>export TEAM=ops</code>，用 <code>su alice -c 'echo $TEAM'</code> 卻是空的，為什麼？</summary><p><code>su alice</code> 沒有減號，是非登入式，不會讀 <code>/etc/profile.d</code>。改用 <code>su - alice -c …</code> 或 <code>sudo -iu alice …</code> 才會讀到。</p></details>
+          <details><summary><code>/etc/environment</code> 和 <code>/etc/profile.d/*.sh</code> 最大的差別是什麼？</summary><p><code>/etc/environment</code> 由 PAM 在登入時讀，只能寫「名稱=值」，不展開 <code>$變數</code>，和用哪個 shell 無關。<code>/etc/profile.d</code> 的 .sh 是 shell 腳本，可以寫指令與變數展開，但只有登入式 shell 會讀。</p></details>
+          <details><summary>先建了帳號 nina，才把 POLICY.txt 放進 /etc/skel，nina 會有這份檔案嗎？</summary><p>不會。範本只在建帳號那一刻複製。要補的話手動複製過去，再 <code>chown nina: /home/nina/POLICY.txt</code>。</p></details>
+        </div>
+
+        <h2 id="practice">10. 去練習</h2>
+        <p>下面的題目會開一台全新的 Ubuntu，照實考的方式驗收：全系統變數、系統層級的 <code>SUPPORT_EMAIL</code>、新帳號的預設檔案，並用登入式 shell 確認變數真的出現。</p>
+        <div class="related" id="related"></div>
+        <div class="note__next" id="note-next"></div>
+      </article>
+    </div>
+  </main>
+
+  <footer class="footer">
+    <div class="footer__inner">
+      本筆記依 bash、pam_env（Ubuntu 24.04）的 man page 與實機操作撰寫，2026-12-10 在 Ubuntu 24.04 測試機執行過全部標示的指令。本站為個人練習用途，與 Linux Foundation、Canonical、Red Hat 無關。
+    </div>
+  </footer>
+</body>
+</html>

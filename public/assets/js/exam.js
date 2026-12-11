@@ -419,3 +419,10 @@ function init() {
   poll();
 }
 init();
+
+// 考試進行中按導覽列離開：先提醒計時不會停（考試留在後端，回到模擬考頁可以接著作答）
+document.addEventListener("click", (e) => {
+  const a = e.target.closest(".nav a");
+  if (!a || $("view-exam").hidden || a.getAttribute("aria-current") === "page") return;
+  if (!confirm("模擬考進行中。離開這一頁，計時照樣在走；回到「模擬考」可以接著作答。確定要離開？")) e.preventDefault();
+});

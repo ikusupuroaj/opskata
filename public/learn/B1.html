@@ -1,0 +1,298 @@
+<!doctype html>
+<!-- 學習筆記 B1：命令列與說明文件（基礎篇）。指令區塊標 data-run 的會由 scripts/run-note.js 抽出來在 Ubuntu 24.04 測試機上實際執行。 -->
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>B1 命令列與說明文件｜基礎學習｜opskata 維運修煉場</title>
+  <link rel="icon" href="../assets/img/terminal-window.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../assets/css/style.css">
+  <script src="../assets/js/theme.js"></script>
+  <script src="../assets/js/lfcs.js" defer></script>
+  <script src="../assets/js/progress.js" defer></script>
+  <script src="../assets/js/note.js" defer></script>
+</head>
+<body>
+  <header class="nav">
+    <div class="nav__inner">
+      <a class="nav__brand" href="../"><span class="nav__dot" aria-hidden="true"></span>opskata 維運修煉場</a>
+      <span class="pill">預覽版</span>
+      <nav class="nav__menu" aria-label="主選單">
+        <a class="nav__link" href="./" aria-current="page">基礎學習</a>
+        <a class="nav__link" href="../practice.html">題目練習</a>
+        <a class="nav__link" href="../exam.html">模擬考</a>
+      </nav>
+      <span class="nav__spacer"></span>
+    </div>
+  </header>
+
+  <main class="page">
+    <div class="note-layout">
+      <nav class="note-toc" id="note-toc" aria-label="本頁目錄"></nav>
+      <article class="note" data-comp="B1" data-related="O1,E2,N4">
+        <p class="note__crumb"><a href="./">基礎學習</a> › 基礎篇</p>
+        <h1 class="note__title">命令列與說明文件：忘了怎麼用，就查機器上的手冊</h1>
+        <p class="note__en">B1 · The command line and built-in documentation（LFCS 各領域共用的基礎）</p>
+        <div class="note__meta"><span class="pill">基礎篇</span><span class="pill">Ubuntu 24.04 實測</span><span class="pill">約 20 分鐘</span></div>
+
+        <h2 id="exam">1. 這項能力考什麼</h2>
+        <p>命令列（command line）是在終端機（terminal，一個讓你打字下指令的視窗）裡，一行一行輸入文字指令來操作電腦。LFCS 是實作考試，所有題目都在命令列裡完成，沒有滑鼠可以點。</p>
+        <p>沒有人記得住每個指令的每個選項（option，加在指令後面、用來改變行為的小開關，例如 <code>-l</code>）。所以與其背選項，不如練到忘了的時候，一兩分鐘內查得到。考場能查的資料，是機器上自帶的說明文件，不能指望上網搜尋；實際開放哪些資料，以報名時 Linux Foundation 給的考生手冊為準。</p>
+        <p>LFCS 沒有把「查文件」單獨列成一項，但每一題都用得到：</p>
+        <ul>
+          <li>設定檔裡某個關鍵字怎麼拼、可以填哪些值（例如 sshd 的 <code>PermitRootLogin</code>），屬於網路與服務題。</li>
+          <li>指令的選項忘了（<code>find</code> 的時間條件、<code>tar</code> 的壓縮旗標），每個領域都會遇到。</li>
+          <li>只記得「想做什麼」，不記得指令叫什麼，要先用關鍵字找出指令名稱。</li>
+        </ul>
+        <p>手冊頁面裡固定會出現的英文標題，先認識幾個，之後翻頁會快很多：</p>
+        <ul>
+          <li><code>NAME</code>：一行簡介。<code>SYNOPSIS</code>：用法的格式。<code>DESCRIPTION</code>：詳細說明。</li>
+          <li><code>OPTIONS</code>：每個選項的意思。<code>EXAMPLES</code>：範例（不是每個指令都有，第 6 段會講沒有時怎麼辦）。</li>
+          <li><code>FILES</code>：相關檔案放在哪。<code>SEE ALSO</code>：相關的其他手冊頁。</li>
+        </ul>
+
+        <h2 id="concept">2. 觀念</h2>
+        <h3>五個查資料的地方</h3>
+        <p>Linux 把說明文件跟著軟體一起裝進機器，所以不用上網也查得到。下面五種各有用途，圖 1 把「遇到什麼情況、該用哪一個」連起來：</p>
+        <figure class="fig">
+          <div class="fig__wrap">
+<svg viewBox="0 0 736 328" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="b1-which-title b1-which-desc">
+<title id="b1-which-title">遇到什麼情況，用哪一個說明工具</title>
+<desc id="b1-which-desc">不知道指令名稱用 apropos，想看完整說明用 man，只想快速看用法用 --help，想找範例與套件附的文件去 /usr/share/doc。</desc>
+<defs><marker id="b1-which-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head" points="0 0, 8 3, 0 6"/></marker></defs>
+<line class="dg-line" x1="364" y1="44" x2="436" y2="44" marker-end="url(#b1-which-arrow)"/>
+<line class="dg-line" x1="364" y1="124" x2="436" y2="124" marker-end="url(#b1-which-arrow)"/>
+<line class="dg-line" x1="364" y1="204" x2="436" y2="204" marker-end="url(#b1-which-arrow)"/>
+<line class="dg-line" x1="364" y1="284" x2="436" y2="284" marker-end="url(#b1-which-arrow)"/>
+<rect class="dg-mask" x="24" y="16" width="340" height="56" rx="6"/><rect class="dg-box" x="24" y="16" width="340" height="56" rx="6"/>
+<text class="dg-name" x="194" y="40" text-anchor="middle">不知道指令叫什麼</text><text class="dg-label" x="194" y="58" text-anchor="middle">只記得它的功能</text>
+<rect class="dg-mask" x="24" y="96" width="340" height="56" rx="6"/><rect class="dg-box" x="24" y="96" width="340" height="56" rx="6"/>
+<text class="dg-name" x="194" y="120" text-anchor="middle">想看完整說明與所有選項</text><text class="dg-label" x="194" y="138" text-anchor="middle">最常用的一個</text>
+<rect class="dg-mask" x="24" y="176" width="340" height="56" rx="6"/><rect class="dg-box" x="24" y="176" width="340" height="56" rx="6"/>
+<text class="dg-name" x="194" y="200" text-anchor="middle">只想快速看用法</text><text class="dg-label" x="194" y="218" text-anchor="middle">一頁以內，不用翻頁搜尋</text>
+<rect class="dg-mask" x="24" y="256" width="340" height="56" rx="6"/><rect class="dg-box" x="24" y="256" width="340" height="56" rx="6"/>
+<text class="dg-name" x="194" y="280" text-anchor="middle">想找範例或套件附的說明</text><text class="dg-label" x="194" y="298" text-anchor="middle">手冊沒有範例的時候</text>
+<rect class="dg-mask" x="436" y="16" width="276" height="56" rx="6"/><rect class="dg-box" x="436" y="16" width="276" height="56" rx="6"/>
+<text class="dg-name" x="574" y="40" text-anchor="middle">apropos 關鍵字</text><text class="dg-sub" x="574" y="58" text-anchor="middle">apropos -a copy files</text>
+<rect class="dg-mask" x="436" y="96" width="276" height="56" rx="6"/><rect class="dg-focal" x="436" y="96" width="276" height="56" rx="6"/>
+<text class="dg-name" x="574" y="120" text-anchor="middle">man 指令名稱</text><text class="dg-sub" x="574" y="138" text-anchor="middle">man 5 sshd_config</text>
+<rect class="dg-mask" x="436" y="176" width="276" height="56" rx="6"/><rect class="dg-box" x="436" y="176" width="276" height="56" rx="6"/>
+<text class="dg-name" x="574" y="200" text-anchor="middle">指令 --help</text><text class="dg-sub" x="574" y="218" text-anchor="middle">內建指令用 help cd</text>
+<rect class="dg-mask" x="436" y="256" width="276" height="56" rx="6"/><rect class="dg-box" x="436" y="256" width="276" height="56" rx="6"/>
+<text class="dg-name" x="574" y="280" text-anchor="middle">/usr/share/doc/套件名稱/</text><text class="dg-sub" x="574" y="298" text-anchor="middle">ls /usr/share/doc/sudo/</text>
+</svg>
+          </div>
+          <figcaption>圖 1　四種情況對應的查法。綠色那個（man）是主力，其他三個補它的不足。</figcaption>
+        </figure>
+        <div class="table-wrap"><table>
+          <thead><tr><th>工具</th><th>是什麼</th><th>什麼時候用</th></tr></thead>
+          <tbody>
+            <tr><td><code>man 名稱</code></td><td>manual（手冊）的縮寫，指令、設定檔、函式的完整說明，用翻頁的畫面顯示</td><td>最主要的來源，考場第一個查它</td></tr>
+            <tr><td><code>指令 --help</code></td><td>指令自己印出的簡短用法</td><td>只想確認一個選項的寫法，不想進翻頁畫面</td></tr>
+            <tr><td><code>apropos 關鍵字</code></td><td>用關鍵字去搜尋所有手冊頁的一行簡介</td><td>忘了指令名稱</td></tr>
+            <tr><td><code>help 指令</code></td><td>bash（本站使用的 shell，也就是讀你打字、執行指令的程式）內建指令的說明</td><td><code>cd</code>、<code>type</code>、<code>umask</code> 這類內建指令，查 man 會找不到</td></tr>
+            <tr><td><code>/usr/share/doc/套件名稱/</code></td><td>軟體套件（用 apt 安裝的一包軟體）附帶的說明文件與設定檔範例</td><td>手冊沒有範例、想看官方範例設定檔</td></tr>
+          </tbody>
+        </table></div>
+        <p>還有一個 <code>info</code>，是另一種格式的手冊，大部分指令不用它。實測 Ubuntu 24.04 上 <code>info coreutils</code> 有內容（<code>ls</code>、<code>cp</code> 這類基本指令的詳細說明），但 <code>info tar</code> 會回 <code>No menu item 'tar' in node '(dir)Top'</code>，因為這台沒有裝 tar 的 info 文件。</p>
+
+        <h3>怎麼讀「SYNOPSIS」那一行</h3>
+        <p>SYNOPSIS（用法摘要）是用一套固定符號寫的。以 <code>ls</code> 為例，實測它寫成 <code>ls [OPTION]... [FILE]...</code>：</p>
+        <ul>
+          <li>方括號 <code>[ ]</code>：可以省略。不寫 FILE 時，<code>ls</code> 預設列出目前所在的目錄。</li>
+          <li>三個點 <code>...</code>：前面的東西可以重複好幾次，例如同時列出好幾個目錄。</li>
+          <li>直線 <code>|</code>：二選一。例如 <code>start|stop</code> 是「寫 start 或寫 stop」。</li>
+          <li>大寫字（<code>OPTION</code>、<code>FILE</code>）是「要換成你自己的東西」的位置，不是照打。</li>
+        </ul>
+
+        <h3>man 的章節編號</h3>
+        <p>手冊分成編號的章節。同一個名字可能在不同章節都有頁面，意思完全不同。最典型的是 <code>passwd</code>：第 1 章是「改密碼的指令」，第 5 章是「<code>/etc/passwd</code> 這個檔案的欄位說明」。直接打 <code>man passwd</code>，man 會從編號小的章節開始找，所以給你第 1 章；要看檔案格式就要指定章節：<code>man 5 passwd</code>。</p>
+        <figure class="fig">
+          <div class="fig__wrap">
+<svg viewBox="0 0 736 240" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="b1-sec-title b1-sec-desc">
+<title id="b1-sec-title">同一個名稱在不同章節</title>
+<desc id="b1-sec-desc">passwd 在第 1 章是改密碼的指令，用 man passwd 開啟；在第 5 章是 /etc/passwd 的檔案格式，要用 man 5 passwd。</desc>
+<defs><marker id="b1-sec-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head" points="0 0, 8 3, 0 6"/></marker></defs>
+<path class="dg-line" d="M244 116 H280 Q288 116 288 108 V68 Q288 60 296 60 H344" marker-end="url(#b1-sec-arrow)"/>
+<path class="dg-line" d="M244 132 H304 Q312 132 312 140 V172 Q312 180 320 180 H344" marker-end="url(#b1-sec-arrow)"/>
+<rect class="dg-mask" x="24" y="92" width="220" height="64" rx="6"/><rect class="dg-box" x="24" y="92" width="220" height="64" rx="6"/>
+<text class="dg-name" x="134" y="120" text-anchor="middle">同一個名稱：passwd</text><text class="dg-label" x="134" y="140" text-anchor="middle">看你要查哪一種</text>
+<rect class="dg-mask" x="344" y="24" width="368" height="72" rx="6"/><rect class="dg-focal" x="344" y="24" width="368" height="72" rx="6"/>
+<text class="dg-name" x="528" y="52" text-anchor="middle">第 1 章　passwd(1)：改密碼的指令</text><text class="dg-sub" x="528" y="74" text-anchor="middle">man passwd　或　man 1 passwd</text>
+<rect class="dg-mask" x="344" y="144" width="368" height="72" rx="6"/><rect class="dg-box" x="344" y="144" width="368" height="72" rx="6"/>
+<text class="dg-name" x="528" y="172" text-anchor="middle">第 5 章　passwd(5)：/etc/passwd 的格式</text><text class="dg-sub" x="528" y="194" text-anchor="middle">man 5 passwd</text>
+</svg>
+          </div>
+          <figcaption>圖 2　名稱相同、章節不同，內容就不同。手冊頁面左上角會寫章節，例如 PASSWD(5)。</figcaption>
+        </figure>
+        <p>章節編號是實測 <code>man man</code> 看到的說明：</p>
+        <div class="table-wrap"><table>
+          <thead><tr><th>章節</th><th>內容</th><th>例子</th></tr></thead>
+          <tbody>
+            <tr><td>1</td><td>一般指令（一般帳號就能執行）</td><td><code>ls</code>、<code>cp</code>、<code>find</code></td></tr>
+            <tr><td>2、3</td><td>寫程式用的函式（系統呼叫、函式庫）</td><td>考 LFCS 幾乎用不到</td></tr>
+            <tr><td>4</td><td>特殊檔案（<code>/dev</code> 裡的裝置檔）</td><td><code>null</code>、<code>sd</code></td></tr>
+            <tr><td>5</td><td>檔案格式與設定檔</td><td><code>passwd</code>、<code>fstab</code>、<code>sshd_config</code>、<code>crontab</code></td></tr>
+            <tr><td>6</td><td>遊戲</td><td>不會考</td></tr>
+            <tr><td>7</td><td>雜項、概念說明</td><td><code>man-pages</code>、<code>regex</code></td></tr>
+            <tr><td>8</td><td>系統管理指令（通常要 root 才能用）</td><td><code>mount</code>、<code>useradd</code>、<code>mkfs</code></td></tr>
+          </tbody>
+        </table></div>
+        <p>考試最常用到第 1、5、8 章。手冊頁面的標題寫成「名稱(章節)」，例如 <code>sshd_config(5)</code>，意思是「第 5 章的 sshd_config」。</p>
+
+        <h3>man 頁面是怎麼操作的</h3>
+        <p>打 <code>man 名稱</code> 後，畫面會停在手冊的第一頁，下方有一行狀態列。這個翻頁畫面是 <code>less</code>（一個一次顯示一頁文字的檢視程式）提供的，所以按鍵是 less 的按鍵。下表每一個按鍵，都在測試機上用 tmux（終端機分割工具，可以用程式代按鍵、讀取畫面）實際按過、看過畫面：</p>
+        <div class="table-wrap"><table>
+          <thead><tr><th>按鍵</th><th>做什麼</th></tr></thead>
+          <tbody>
+            <tr><td><code>空白鍵</code>、<code>b</code></td><td>往下一頁、往上一頁</td></tr>
+            <tr><td><code>g</code>、<code>G</code>（大寫，要按 Shift）</td><td>跳到最前面、跳到最後面</td></tr>
+            <tr><td><code>/文字</code> 再按 Enter</td><td>往下搜尋；找到後畫面會直接跳到那一行</td></tr>
+            <tr><td><code>n</code>、<code>N</code></td><td>跳到下一個、上一個符合的位置</td></tr>
+            <tr><td><code>&amp;文字</code> 再按 Enter</td><td>只顯示含有那段文字的行；再輸入一次 <code>&amp;</code> 加 Enter 取消</td></tr>
+            <tr><td><code>h</code></td><td>顯示按鍵說明</td></tr>
+            <tr><td><code>q</code></td><td>離開，回到命令提示字元</td></tr>
+          </tbody>
+        </table></div>
+        <p>搜尋有三個技巧，都實測過：</p>
+        <ul>
+          <li><strong>全小寫的搜尋字會忽略大小寫，只要有一個大寫字母就會區分。</strong>在 <code>man 5 sshd_config</code> 輸入 <code>/PERMITROOTLOGIN</code> 找不到（畫面顯示 <code>Pattern not found</code>），輸入 <code>/permitrootlogin</code> 找得到。</li>
+          <li><strong>用 <code>^ +</code> 直接跳到選項的定義。</strong>手冊裡每個選項的定義都縮排在行首，而其他地方提到同一個詞時前面通常有字。<code>^</code> 代表「行首」，<code> +</code> 代表「一個以上的空白」（這類符號叫正規表示式，regular expression，是一套描述文字樣式的寫法，B4 會講）。實測在 <code>man 5 sshd_config</code> 輸入 <code>/^ +PermitRootLogin</code>，畫面直接跳到定義那一段；只輸入 <code>/PermitRootLogin</code>，會先停在前面一段「Match 可以使用的關鍵字清單」裡。</li>
+          <li><strong>找指令的選項也一樣。</strong>在 <code>man find</code> 輸入 <code>/^ +-exec </code>（最後有一個空白），直接跳到 <code>-exec</code> 的說明；在 <code>man ls</code> 輸入 <code>/^ +-h</code>，跳到 <code>-h, --human-readable</code>，再按 <code>n</code> 看下一個符合的位置。</li>
+        </ul>
+        <p>另外，如果搜尋的詞不存在，畫面會顯示 <code>Pattern not found</code> 並要求按 Enter；按完 Enter 就回到原本的位置，不會壞掉。</p>
+
+        <h2 id="commands">3. 常用指令</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th>要做的事</th><th>指令</th></tr></thead>
+          <tbody>
+            <tr><td>看手冊</td><td><code>man 名稱</code>、<code>man 章節 名稱</code>（例如 <code>man 5 fstab</code>）</td></tr>
+            <tr><td>用關鍵字找手冊</td><td><code>apropos 關鍵字</code>，等同 <code>man -k 關鍵字</code>；多個關鍵字都要符合時加 <code>-a</code>（例如 <code>apropos -a copy files</code>）；只看某一章加 <code>-s 1</code>（<code>apropos -s 1 copy</code>）</td></tr>
+            <tr><td>查一行簡介</td><td><code>whatis 名稱</code>，等同 <code>man -f 名稱</code>；順便看出同名頁面在哪些章節</td></tr>
+            <tr><td>手冊檔放在哪</td><td><code>man -w 名稱</code>；<code>man -w -a 名稱</code> 列出所有章節的檔案</td></tr>
+            <tr><td>一次看完所有章節</td><td><code>man -a 名稱</code>（看完一頁按 <code>q</code>，會接著開下一章）</td></tr>
+            <tr><td>快速看用法</td><td><code>指令 --help</code>；太長就接管線（用 <code>|</code> 把前一個指令的輸出交給後一個指令）：<code>ls --help | less</code></td></tr>
+            <tr><td>判斷是內建還是外部指令</td><td><code>type 名稱</code>（<code>type -a</code> 列出所有同名的）；內建的用 <code>help 名稱</code></td></tr>
+            <tr><td>套件附的文件</td><td><code>ls /usr/share/doc/套件名稱/</code></td></tr>
+            <tr><td>重建手冊索引</td><td><code>sudo mandb</code></td></tr>
+            <tr><td>info 文件</td><td><code>info coreutils 'ls invocation'</code></td></tr>
+          </tbody>
+        </table></div>
+
+        <h2 id="steps">4. 實作步驟：查指令、查設定檔選項</h2>
+        <p>下面的指令只讀取資料，不會改動系統。互動式的 man 畫面不方便放進自動化的測試，所以這裡用「把 man 的內容交給 grep 搜尋」做同樣的事；在真正的終端機裡，你會直接用上一段的按鍵。指令裡出現的 <code>| grep</code>、<code>| sed -n 1,3p</code> 是「過濾工具」：<code>grep</code> 從一大段文字裡挑出符合的行，<code>sed -n 1,3p</code> 只留下前 3 行。它們在 B4 會正式介紹，這裡只要知道「接在 <code>|</code> 後面，是用來縮小輸出的範圍」就夠了。</p>
+        <h3>4-1 不知道指令叫什麼：apropos</h3>
+        <p>情境：你想複製檔案，卻忘了指令名稱。用英文關鍵字去找：</p>
+<pre data-run><code><span class="c"># 只記得功能、不記得指令名稱：用英文關鍵字找</span>
+apropos -a copy files
+<span class="c"># 查某個指令是做什麼的（一行簡介）</span>
+whatis ls
+<span class="c"># apropos 的同義寫法</span>
+man -k "list directory"</code></pre>
+        <p>預期的輸出（實測）：<code>whatis ls</code> 印出一行 <code>ls (1)               - list directory contents</code>；<code>man -k "list directory"</code> 印出四行：<code>dir (1)</code>、<code>ls (1)</code>、<code>ntfsls (8)</code>、<code>vdir (1)</code>，後面都接 <code>- list directory contents</code>（<code>ntfsls</code> 那行是「on an NTFS filesystem」）。你的機器多裝了別的套件，行數可能不同。</p>
+        <p><code>apropos</code> 會去搜尋每一頁手冊的 NAME 那一行簡介。實測 <code>apropos -a copy files</code> 會列出一串結果，其中有 <code>cp (1) - copy files and directories</code>，也有 <code>cpio</code>、<code>install</code>、<code>xfs_copy</code> 這些比較少用的；從簡介一行一行掃，找到你要的那個就行。括號裡的數字是章節。多個關鍵字用 <code>-a</code> 才是「全部都要符合」，不加的話是「符合任何一個就列出來」，結果會多很多。</p>
+        <p>如果 <code>apropos</code> 說 <code>nothing appropriate</code>，可能真的沒有符合的頁面，也可能是索引不見了，見第 6 段。</p>
+        <h3>4-2 同名的頁面：加章節編號</h3>
+<pre data-run><code><span class="c"># 同一個名稱出現在哪些章節</span>
+man -f passwd
+<span class="c"># 第 5 章 passwd 的檔案在哪裡</span>
+man -w 5 passwd
+<span class="c"># 不翻頁，直接印出第 5 章 passwd 開頭幾行</span>
+man 5 passwd | sed -n 1,8p</code></pre>
+        <p>成功的樣子是：<code>man -f passwd</code> 列出三行：<code>passwd (1)</code>、<code>passwd (1ssl)</code>（OpenSSL 的 passwd 子指令）、<code>passwd (5)</code>。<code>man -w 5 passwd</code> 印出的是檔案路徑 <code>/usr/share/man/man5/passwd.5.gz</code>，可以看出第 5 章的檔案放在 <code>man5</code> 資料夾。最後一行印出的畫面開頭是 <code>PASSWD(5)</code>。</p>
+        <h3>4-3 找設定檔裡某個關鍵字的說明</h3>
+        <p>情境：題目要你禁止 root 用 ssh 登入，你只記得設定檔叫 <code>sshd_config</code>，不記得選項怎麼寫。</p>
+<pre data-run><code><span class="c"># 在 sshd_config 的手冊裡找 PermitRootLogin 的定義（^ 是行首、$ 是行尾，只會比對到定義那一行）</span>
+man 5 sshd_config 2&gt;/dev/null | grep -n -A5 '^ *PermitRootLogin$'
+<span class="c"># 在 ls 的手冊裡找 --human-readable</span>
+man ls | grep -n -A1 -e '--human-readable'</code></pre>
+        <p>第一行的搜尋會印出 <code>PermitRootLogin</code> 的定義：「The argument must be yes, prohibit-password, forced-commands-only, or no. The default is prohibit-password.」這就是答案：可以填的四個值與預設值都在這裡。第二行則找到 <code>-h, --human-readable</code> 與它的說明 <code>with -l and -s, print sizes like 1K 234M 2G etc.</code>。</p>
+        <p>在真正的畫面裡，一樣的事用按鍵做：<code>man 5 sshd_config</code> → 輸入 <code>/^ +PermitRootLogin</code> 按 Enter → 讀完按 <code>q</code>。</p>
+        <h3>4-4 內建指令：man 找不到，改用 help</h3>
+<pre data-run><code><span class="c"># cd 是 bash 內建指令，沒有自己的 man 頁（|| true 是讓腳本不因此停下來）</span>
+man cd || true
+type cd
+help cd | sed -n 1,3p
+<span class="c"># ls 是外部程式，才有 --help 和 man</span>
+type ls
+ls --help | sed -n 1,3p</code></pre>
+        <p>第一行 <code>man cd</code> 會印 <code>No manual entry for cd</code>（沒有這個手冊頁）。<code>type cd</code> 回答 <code>cd is a shell builtin</code>，代表它是 bash 內建的，要用 <code>help cd</code>。<code>ls</code> 則是 <code>/usr/bin/ls</code> 這個外部程式，<code>--help</code> 與 man 都有。</p>
+        <h3>4-5 手冊沒有範例時：套件附的文件</h3>
+        <p>有些手冊沒有 EXAMPLES 段。實測 <code>man tar</code> 只有 NAME、SYNOPSIS、DESCRIPTION、OPTIONS 等標題，沒有範例；<code>man find</code> 與 <code>man grep</code> 則有 EXAMPLES（grep 的標題寫成單數 EXAMPLE）。這時可以看套件附的範例檔：</p>
+<pre data-run><code><span class="c"># 套件附的說明與範例放在 /usr/share/doc/套件名稱/</span>
+ls /usr/share/doc/sudo/examples
+sed -n 1,4p /usr/share/doc/sudo/examples/sudo.conf</code></pre>
+        <p>實測 <code>/usr/share/doc/sudo/examples</code> 裡有 <code>sudoers</code>、<code>sudo.conf</code> 等範例設定檔。<code>tar</code> 的範例則直接寫在 <code>tar --help</code> 的輸出裡（開頭有一段 Examples）。</p>
+        <h3>4-6 重建索引</h3>
+<pre data-run><code><span class="c"># 重建 apropos／whatis 用的索引（一般帳號要加 sudo）</span>
+sudo mandb
+apropos -a copy files | sed -n 1,2p</code></pre>
+        <p>安裝套件時，系統會自動更新手冊索引，一般不用自己做。手動執行 <code>sudo mandb</code> 的情況是：<code>apropos</code> 明明該有結果卻說 <code>nothing appropriate</code>。實測把索引資料夾 <code>/var/cache/man</code> 暫時移開，<code>apropos copy</code> 和 <code>whatis ls</code> 都回 <code>nothing appropriate</code>；執行 <code>sudo mandb</code> 後，輸出寫著 <code>6830 manual pages were added</code>，<code>apropos</code> 又找得到了。</p>
+
+        <h2 id="persist">5. 讓設定撐過重開機</h2>
+        <p>查文件不會改動任何設定，沒有需要持久化的東西。唯一和「儲存的狀態」有關的是 <code>apropos</code> 用的索引，它存在磁碟的 <code>/var/cache/man</code>，重開機後還在。</p>
+
+        <h2 id="trouble">6. 常見錯誤</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th>現象</th><th>原因與處理</th></tr></thead>
+          <tbody>
+            <tr><td><code>No manual entry for cd</code></td><td>內建指令沒有自己的手冊頁。用 <code>help cd</code>；不確定是不是內建，先 <code>type 名稱</code>。</td></tr>
+            <tr><td>開到的頁面不是想要的（想看 <code>/etc/passwd</code> 格式，開到改密碼的指令）</td><td>同名頁面在多個章節。用 <code>man -f 名稱</code> 看有哪些章節，再 <code>man 5 名稱</code> 指定。</td></tr>
+            <tr><td><code>apropos</code> 或 <code>whatis</code> 回 <code>nothing appropriate</code></td><td>關鍵字真的沒有符合；或索引不見了。先換一個英文關鍵字試，仍然沒有再執行 <code>sudo mandb</code>。</td></tr>
+            <tr><td>在 man 裡搜尋 <code>/-r</code>，跳到很多不相干的地方</td><td>文字太短，到處都有。改成 <code>/^ +-r</code>，只找「行首縮排後接 -r」的選項定義。</td></tr>
+            <tr><td>搜尋 <code>/PermitRootLogin</code> 先停在一段清單裡，不是定義</td><td>其他段落也會提到這個詞。加上 <code>^ +</code>，用 <code>/^ +PermitRootLogin</code>；找錯了就按 <code>n</code> 看下一個。</td></tr>
+            <tr><td>畫面停在 man 不知道怎麼離開</td><td>按 <code>q</code>。如果下方出現 <code>Pattern not found (press RETURN)</code>，先按 Enter 再按 <code>q</code>。</td></tr>
+            <tr><td>想找範例，手冊裡沒有 EXAMPLES</td><td>先試 <code>指令 --help</code>（例如 <code>tar --help</code> 開頭有範例），再看 <code>/usr/share/doc/套件名稱/examples</code>，或用 <code>grep -r 關鍵字 /usr/share/doc</code> 搜尋。</td></tr>
+            <tr><td>輸出一大串，字都捲過去了</td><td>接 <code>| less</code>，或用 <code>| sed -n 1,20p</code> 只看前 20 行。</td></tr>
+            <tr><td>測試機上 <code>man man</code> 開頭多印一行 <code>man: can't resolve man7/groff_man.7</code></td><td>這台精簡過的映像沒有裝這一頁（本機 <code>ls /usr/share/man/man7/groff_man.7*</code> 找不到），其餘內容照樣能讀，不影響查其他指令。</td></tr>
+          </tbody>
+        </table></div>
+
+        <h2 id="docs">7. 考場上查哪裡</h2>
+        <p>這一篇整份都在講怎麼查，考場上的順序建議這樣走：</p>
+        <ul>
+          <li>知道名稱：<code>man 名稱</code>，用 <code>/^ +選項</code> 直接跳到選項。</li>
+          <li>不知道名稱：<code>apropos -a 關鍵字1 關鍵字2</code>。</li>
+          <li>設定檔的關鍵字：<code>man 5 設定檔名稱</code>（<code>sshd_config</code>、<code>fstab</code>、<code>crontab</code>、<code>sudoers</code> 都是第 5 章）。</li>
+          <li>要範例：手冊的 EXAMPLES 段 → <code>--help</code> → <code>/usr/share/doc/套件名稱/</code>。</li>
+          <li>內建指令：<code>help 名稱</code>。</li>
+        </ul>
+        <h3>延伸閱讀（考試時不能用，平常學習用）</h3>
+        <ul>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/en/man1/man.1.html" target="_blank" rel="noopener">manpages.ubuntu.com：man(1) 的完整說明（Ubuntu 24.04）</a></li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/en/man1/apropos.1.html" target="_blank" rel="noopener">manpages.ubuntu.com：apropos(1) 用關鍵字搜尋手冊</a></li>
+          <li><a href="https://man7.org/linux/man-pages/man7/man-pages.7.html" target="_blank" rel="noopener">man7.org：man-pages(7) 手冊頁的章節與寫法慣例</a></li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/en/man1/less.1.html" target="_blank" rel="noopener">manpages.ubuntu.com：less(1)（man 畫面裡的按鍵，都是這裡定義的）</a></li>
+        </ul>
+
+        <h2 id="rhel">8. RHEL 系差異</h2>
+        <div class="box box--rhel"><span class="box__label">RHEL／Rocky／Alma 9 跟 Ubuntu 不一樣的地方</span>
+          <ul>
+            <li>man、<code>apropos</code>、<code>--help</code>、<code>help</code> 的用法完全相同，章節編號也一樣。</li>
+            <li>只裝了 <code>man-db</code>（程式本體），沒裝 <code>man-pages</code>（Linux 系統檔案與函式庫的手冊）：<code>man ls</code> 查得到，<code>man 5 passwd</code> 卻回 <code>No manual entry for passwd in section 5</code>。<code>sudo dnf install man-pages</code> 之後就查得到。（Fedora 45 測試機實測；Fedora 與 RHEL 同一家族，套件預設值仍可能不同，以考場實際環境為準）</li>
+            <li><code>/usr/share/doc</code> 底下的資料夾名稱跟 Ubuntu 一樣只有套件名稱（例如 <code>bash</code>、<code>tar</code>），沒有版本號。</li>
+          </ul>
+        </div>
+
+        <h2 id="quiz">9. 自我檢查</h2>
+        <div class="quiz">
+          <details><summary>你想看 <code>/etc/fstab</code> 每個欄位的意思，但 <code>man fstab</code> 的結果不確定對不對。怎麼確認與指定？</summary><p>用 <code>man -f fstab</code> 看有哪些章節。設定檔格式在第 5 章，所以打 <code>man 5 fstab</code>。</p></details>
+          <details><summary>在 man 畫面裡，怎麼用最少的按鍵跳到 <code>-exec</code> 選項的說明，又怎麼離開？</summary><p>輸入 <code>/^ +-exec </code> 按 Enter（<code>^ +</code> 讓它只比對縮排在行首的定義），讀完按 <code>q</code>。</p></details>
+          <details><summary>你想查 <code>cd</code> 的用法，<code>man cd</code> 卻說沒有手冊。為什麼？該用什麼？</summary><p><code>cd</code> 是 bash 內建指令，沒有獨立的手冊頁。用 <code>help cd</code>，或用 <code>type cd</code> 先確認它是內建的。</p></details>
+        </div>
+
+        <h2 id="practice">10. 去練習</h2>
+        <p>基礎篇沒有自己的題目。查文件會用到的是下面這些題目：改核心參數要查 <code>sysctl.conf</code>，寫服務要查 systemd 的設定說明，設定 SSH 要查 <code>sshd_config</code>。</p>
+        <div class="related" id="related"></div>
+        <div class="note__next" id="note-next"></div>
+      </article>
+    </div>
+  </main>
+
+  <footer class="footer">
+    <div class="footer__inner">
+      本筆記依 man-db 2.12.0、manpages 6.7（Ubuntu 24.04）與實機操作撰寫，2026-12-10 在 Ubuntu 24.04 測試機執行過全部標示的指令，man 裡的按鍵操作也在測試機用 tmux（終端機分割工具，可以用程式代按鍵）實際按過。本站為個人練習用途，與 Linux Foundation、Canonical、Red Hat 無關。
+    </div>
+  </footer>
+</body>
+</html>

@@ -1,0 +1,339 @@
+<!doctype html>
+<!-- 學習筆記 E1：Git 基本操作。指令區塊標 data-run 的會由 scripts/run-note.js 抽出來在 Ubuntu 24.04 測試機上實際執行。 -->
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>E1 Git 基本操作｜基礎學習｜opskata 維運修煉場</title>
+  <link rel="icon" href="../assets/img/terminal-window.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../assets/css/style.css">
+  <script src="../assets/js/theme.js"></script>
+  <script src="../assets/js/lfcs.js" defer></script>
+  <script src="../assets/js/progress.js" defer></script>
+  <script src="../assets/js/note.js" defer></script>
+</head>
+<body>
+  <header class="nav">
+    <div class="nav__inner">
+      <a class="nav__brand" href="../"><span class="nav__dot" aria-hidden="true"></span>opskata 維運修煉場</a>
+      <span class="pill">預覽版</span>
+      <nav class="nav__menu" aria-label="主選單">
+        <a class="nav__link" href="./" aria-current="page">基礎學習</a>
+        <a class="nav__link" href="../practice.html">題目練習</a>
+        <a class="nav__link" href="../exam.html">模擬考</a>
+      </nav>
+      <span class="nav__spacer"></span>
+    </div>
+  </header>
+
+  <main class="page">
+    <div class="note-layout">
+      <nav class="note-toc" id="note-toc" aria-label="本頁目錄"></nav>
+      <article class="note" data-comp="E1">
+        <p class="note__crumb"><a href="./">基礎學習</a> › 基本指令</p>
+        <h1 class="note__title">Git：clone、開分支、提交、合併，再推回去</h1>
+        <p class="note__en">E1 · Basic Git Operations</p>
+        <div class="note__meta"><span class="pill">基本指令・權重 20%</span><span class="pill">Ubuntu 24.04 實測</span><span class="pill">約 20 分鐘</span></div>
+
+        <h2 id="exam">1. 這項能力考什麼</h2>
+        <p>Git 是記錄「檔案改過什麼」的工具，設定檔和程式碼常用它來管版本。幾個人同時改同一份東西時，Git 會把每個人的修改記下來、合在一起，改壞了也能退回去。</p>
+        <p>實考題目是英文，通常長這樣：</p>
+        <ul>
+          <li>「Clone the repository /srv/git/webapp.git into /home/ubuntu/webapp.」（把中央儲存庫複製一份到自己的家目錄。）</li>
+          <li>「Create a branch named update-config, change app.conf, commit, and push the branch to origin.」（開新分支、改檔案、提交，再把分支推回中央儲存庫。）</li>
+          <li>「Merge the branch into main and push main to origin.」（把分支合併進 main，再推回去。）</li>
+        </ul>
+        <p>看到下列字眼就是這一項：</p>
+        <ul>
+          <li><code>clone</code>、<code>repository</code>（儲存庫，存放檔案和全部修改紀錄的地方）、<code>origin</code>（遠端儲存庫的預設名字）</li>
+          <li><code>branch</code>（分支）、<code>commit</code>（提交，把一批修改正式記下來）、<code>merge</code>（合併）</li>
+          <li><code>push</code>（推，把本機的提交送到遠端）、<code>pull</code>（拉，把遠端的更新拿回來）</li>
+          <li><code>user.email</code>、<code>git config</code>（設定「你是誰」）</li>
+        </ul>
+        <p>批改只看結果：資料夾有沒有 clone 好、分支存不存在、提交者的 email 對不對、遠端的 <code>main</code> 有沒有帶著你的修改。題目通常要你用一般帳號操作，不加 <code>sudo</code>。</p>
+
+        <h2 id="concept">2. 觀念</h2>
+        <p>Git 的世界裡，一份專案有「很多份拷貝」：中央有一份大家共用的，叫<strong>遠端儲存庫</strong>（remote repository，預設名字是 <code>origin</code>）；每個人電腦上再各有一份<strong>本機儲存庫</strong>，加上一個放著真正檔案、讓你編輯的<strong>工作目錄</strong>。</p>
+        <p>一個修改要經過三個地方才會到達中央，下圖由左到右走一遍。中間多一個「暫存區」（staging area），是讓你挑「這次提交要包含哪幾個檔案」的緩衝區，像寄包裹前先把要寄的東西放到一個籃子裡。</p>
+        <figure class="fig">
+          <div class="fig__wrap">
+<svg viewBox="0 0 736 200" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="e1-areas-title e1-areas-desc">
+<title id="e1-areas-title">Git 的四個地方：工作目錄、暫存區、本機倉庫、遠端倉庫</title>
+<desc id="e1-areas-desc">修改從工作目錄經 git add 進暫存區，經 git commit 進本機倉庫，再經 git push 送到遠端倉庫；遠端的更新用 git clone 或 git pull 拿回工作目錄。</desc>
+<defs><marker id="e1-areas-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head" points="0 0, 8 3, 0 6"/></marker></defs>
+<line class="dg-line" x1="130" y1="52" x2="200" y2="52" marker-end="url(#e1-areas-arrow)"/>
+<line class="dg-line" x1="332" y1="52" x2="402" y2="52" marker-end="url(#e1-areas-arrow)"/>
+<line class="dg-line" x1="534" y1="52" x2="604" y2="52" marker-end="url(#e1-areas-arrow)"/>
+<path class="dg-line" d="M671 80 V132 Q671 140 663 140 H73 Q65 140 65 132 V84" marker-end="url(#e1-areas-arrow)"/>
+<text class="dg-label" x="166" y="44" text-anchor="middle">git add</text>
+<text class="dg-label" x="368" y="44" text-anchor="middle">git commit</text>
+<text class="dg-label" x="570" y="44" text-anchor="middle">git push</text>
+<rect class="dg-mask" x="168" y="132" width="400" height="16" rx="2"/><text class="dg-label" x="368" y="145" text-anchor="middle">git clone、git pull：把遠端的更新拿回來</text>
+<rect class="dg-mask" x="0" y="24" width="130" height="56" rx="6"/><rect class="dg-box" x="0" y="24" width="130" height="56" rx="6"/>
+<text class="dg-name" x="65" y="48" text-anchor="middle">工作目錄</text><text class="dg-sub" x="65" y="66" text-anchor="middle">你改檔案的地方</text>
+<rect class="dg-mask" x="202" y="24" width="130" height="56" rx="6"/><rect class="dg-box" x="202" y="24" width="130" height="56" rx="6"/>
+<text class="dg-name" x="267" y="48" text-anchor="middle">暫存區</text><text class="dg-sub" x="267" y="66" text-anchor="middle">挑好要提交的</text>
+<rect class="dg-mask" x="404" y="24" width="130" height="56" rx="6"/><rect class="dg-box" x="404" y="24" width="130" height="56" rx="6"/>
+<text class="dg-name" x="469" y="48" text-anchor="middle">本機倉庫</text><text class="dg-sub" x="469" y="66" text-anchor="middle">提交紀錄存這</text>
+<rect class="dg-mask" x="606" y="24" width="130" height="56" rx="6"/><rect class="dg-focal" x="606" y="24" width="130" height="56" rx="6"/>
+<text class="dg-name" x="671" y="48" text-anchor="middle">遠端倉庫</text><text class="dg-sub" x="671" y="66" text-anchor="middle">origin</text>
+<text class="dg-note" x="0" y="184">git status 隨時看每個階段有哪些檔案；git diff 看改了哪幾行。</text>
+</svg>
+          </div>
+          <figcaption>圖 1　修改的旅程。前三步都在自己的電腦上，<code>git push</code> 才會碰到遠端；別人看得到你的修改，要等這一步完成。</figcaption>
+        </figure>
+        <p><strong>提交（commit）</strong>是 Git 的基本單位：一批修改加上一句說明、提交者的名字與 email、時間，會得到一串像 <code>ad229e7</code> 的識別碼。這些提交接成一條歷史。</p>
+        <p><strong>分支（branch）</strong>是一條獨立的歷史線。預設那一條叫 <code>main</code>。要改設定時，通常先開一條自己的分支，改好確認沒問題，再<strong>合併（merge）</strong>回 <code>main</code>，這樣 <code>main</code> 隨時都是能用的版本。</p>
+        <p>Git 要求每次提交都有「是誰提交的」，所以第一次使用要先設定 <code>user.name</code> 與 <code>user.email</code>，沒設就無法提交。</p>
+
+        <h2 id="commands">3. 常用指令與設定檔</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th>要做的事</th><th>指令</th></tr></thead>
+          <tbody>
+            <tr><td>把目前的資料夾變成新的 Git 儲存庫</td><td><code>git init</code>（預設分支名稱可用 <code>-b main</code> 指定）</td></tr>
+            <tr><td>複製遠端儲存庫（不指定資料夾時，用儲存庫名稱去掉 <code>.git</code>）</td><td><code>git clone /srv/git/webapp.git</code>、<code>git clone 位置 資料夾名</code></td></tr>
+            <tr><td>看遠端指向哪裡</td><td><code>git remote -v</code></td></tr>
+            <tr><td>替自己 <code>git init</code> 出來的儲存庫登記遠端（clone 來的已經有 <code>origin</code>）</td><td><code>git remote add origin 位置</code></td></tr>
+            <tr><td>設定「我是誰」</td><td><code>git config --global user.email 你的信箱</code>、<code>git config --global user.name '名字'</code></td></tr>
+            <tr><td>看目前狀態（在哪個分支、哪些檔案改過）</td><td><code>git status</code>；精簡版 <code>git status -s</code>（<code>-sb</code> 會多印分支與落後／領先幾個提交）</td></tr>
+            <tr><td>看改了哪幾行</td><td><code>git diff</code>（還沒 add 的）、<code>git diff --staged</code>（已 add、還沒 commit 的）、<code>git diff main origin/main</code>（兩個版本之間）</td></tr>
+            <tr><td>開新分支並切過去</td><td><code>git switch -c 分支名</code>；只切換用 <code>git switch 分支名</code></td></tr>
+            <tr><td>列出分支</td><td><code>git branch</code>（本機）、<code>git branch -a</code>（連遠端的也列出）</td></tr>
+            <tr><td>刪掉已經合併完的分支</td><td><code>git branch -d 分支名</code>（還沒合併的分支會被擋下來，確定不要才用 <code>-D</code> 強制刪）</td></tr>
+            <tr><td>替某一筆提交貼上固定的版本標籤，並推到遠端</td><td><code>git tag v1.0</code>、<code>git tag</code>（列出標籤）、<code>git push origin v1.0</code>（標籤不會跟著 <code>git push</code> 一起送）</td></tr>
+            <tr><td>放進暫存區再提交</td><td><code>git add 檔案</code>、<code>git commit -m '說明'</code>；<code>git commit -am '說明'</code> 會把「已經被 Git 管理的檔案」的修改一併提交，新檔案要先 <code>git add</code></td></tr>
+            <tr><td>推到遠端（第一次推新分支加 <code>-u</code>，之後只要 <code>git push</code>）</td><td><code>git push -u origin 分支名</code></td></tr>
+            <tr><td>合併（站在「要接收的分支」上執行）</td><td><code>git switch main</code> 之後 <code>git merge 分支名</code></td></tr>
+            <tr><td>把遠端的更新拿回來</td><td><code>git fetch</code>（只下載，不動你的檔案）、<code>git pull --no-rebase</code>（下載再合併）</td></tr>
+            <tr><td>看歷史</td><td><code>git log --oneline</code>、<code>git log --oneline --graph --all</code>（畫出分支圖）、<code>git log --stat</code>（附修改了哪些檔案）、<code>git log -p -1</code>（最近一筆的完整差異）、<code>git show 識別碼</code></td></tr>
+            <tr><td>撤銷還沒提交的修改</td><td><code>git restore 檔案</code>（檔案改回最後一次提交的樣子，<strong>修改會消失</strong>）、<code>git restore --staged 檔案</code>（只從暫存區拿出來）</td></tr>
+            <tr><td>合併出現衝突時放棄這次合併</td><td><code>git merge --abort</code></td></tr>
+          </tbody>
+        </table></div>
+        <p>設定檔有兩個：<code>~/.gitconfig</code>（<code>--global</code> 寫在這裡，這個使用者的所有儲存庫都適用）與儲存庫裡的 <code>.git/config</code>（不加 <code>--global</code>，只對這個儲存庫有效，也記著 <code>origin</code> 指向哪裡）。用 <code>git config --global --list</code> 可以看全部。</p>
+        <div class="box box--warn"><span class="box__label">小心：會丟資料的指令</span><p><code>git restore 檔案</code> 和 <code>git reset --hard</code> 都會把還沒提交的修改直接丟掉，而且找不回來。考場上要先用 <code>git status</code>、<code>git diff</code> 看清楚再下手。本筆記只示範 <code>git restore</code>，而且只動練習用的檔案。</p></div>
+
+        <h2 id="steps">4. 實作步驟</h2>
+        <p>為了一台機器就能完整示範，下面先用 <code>git init --bare</code> 自己做一個「中央儲存庫」放在 <code>/srv/git/webapp.git</code>（bare 的意思是「只存歷史、沒有工作目錄」，中央儲存庫都是這種）。實考時它已經替你建好，這一步跳過。接著所有指令都以 root 執行（先打 <code>sudo -i</code> 切換成 root）；實考請用題目指定的一般帳號，不加 <code>sudo</code>。這些步驟只動 <code>/srv/git</code>、<code>/tmp</code> 與家目錄底下的 <code>webapp</code>、<code>webapp-b</code>，只在練習機做。</p>
+        <h3>4-1 準備「中央儲存庫」並放進第一筆資料</h3>
+        <p>下面先建立中央儲存庫，再用一份暫時的 clone（<code>/tmp/seed</code>）放入兩個檔案、提交並推上去，最後把暫時的資料夾刪掉。<code>git clone</code> 空的儲存庫會警告「You appear to have cloned an empty repository」，這是正常的，因為裡面還沒有任何提交。</p>
+<pre data-run><code>mkdir -p /srv/git
+git init --bare -b main /srv/git/webapp.git
+git clone /srv/git/webapp.git /tmp/seed
+cd /tmp/seed
+printf '# webapp\n' &gt; README.md
+printf 'name=webapp\nversion=1.0\nport=8080\n' &gt; app.conf
+git add .
+git -c user.name=Admin -c user.email=admin@example.com commit -q -m "initial commit"
+git push -q origin main
+cd ~
+rm -rf /tmp/seed</code></pre>
+        <p><strong>想用一般帳號自己練習時要注意：</strong>上面的中央儲存庫是 root 建的，擁有者是 root。實測 Ubuntu 24.04 上，一般帳號（例如 <code>ubuntu</code>）去 clone 它，會先遇到 <code>detected dubious ownership</code>（見 4-9）；把它加進 <code>safe.directory</code>（Git 的「信任名單」）之後 clone 得下來，但 <code>git push</code> 會被拒絕，錯誤是 <code>error: remote unpack failed: unable to create temporary object directory</code> 加上 <code>! [remote rejected] main -&gt; main (unpacker error)</code>，原因是一般帳號沒有權限在 root 的資料夾裡寫東西。有兩個解法，都實測過：</p>
+        <ul>
+          <li>把資料夾交給練習帳號：<code>chown -R ubuntu:ubuntu /srv/git/webapp.git</code>（<code>chown</code> 是更改檔案擁有者的指令）。之後該帳號 clone、push 都正常，也不會再出現 <code>dubious ownership</code>。</li>
+          <li>多人共用：建立時改用 <code>git init --bare --shared=group</code>（資料夾會帶「群組可寫入」與 setgid 權限），再把資料夾的群組換成大家共用的群組（<code>chgrp -R 群組名 資料夾</code>）。實測群組成員可以 push；因為擁有者還是 root，每個人仍要把路徑加進 <code>safe.directory</code>。</li>
+        </ul>
+        <p>實考環境（本站練習題）用的是第一種：建好中央儲存庫之後執行 <code>chown -R ubuntu:ubuntu /srv/git</code>，所以用 <code>ubuntu</code> 帳號、不加 <code>sudo</code> 就能直接 clone 與 push。</p>
+        <h3>4-2 clone 到自己的資料夾</h3>
+        <p>這一段才是考題的第一步。<code>git clone</code> 把中央的內容整份複製到 <code>~/webapp</code>（<code>~</code> 代表家目錄）。<code>git remote -v</code> 會印出兩行 <code>origin</code>，後面是儲存庫位置，代表這份拷貝知道自己從哪裡來。<code>git log --oneline</code> 印出一行一筆的提交歷史，現在只有一筆 <code>initial commit</code>。</p>
+<pre data-run><code>git clone /srv/git/webapp.git ~/webapp
+cd ~/webapp
+git remote -v
+git log --oneline
+git status</code></pre>
+        <p><code>git status</code> 會印出三件事。第一行 <code>On branch main</code> 是目前所在的分支。接著 <code>Your branch is up to date with 'origin/main'</code> 是說和遠端一樣新。最後 <code>nothing to commit, working tree clean</code> 是說工作目錄沒有任何還沒提交的修改。</p>
+        <h3>4-3 設定「我是誰」</h3>
+        <p>題目會指定 email，名字自訂。<code>--global</code> 把設定存進家目錄的 <code>~/.gitconfig</code>，之後所有儲存庫都用得到。最後一行列出目前的設定，看到你剛設的兩項就成功了。</p>
+<pre data-run><code>git config --global user.email dev@example.com
+git config --global user.name 'Lab Dev'
+git config --global --list</code></pre>
+        <h3>4-4 開分支、改檔案、提交、推到遠端</h3>
+        <p>流程是：<code>git switch -c</code> 開分支並切過去；用 <code>sed</code>（批次修改文字的工具）把 <code>app.conf</code> 的 <code>version=</code> 那行改成 <code>version=1.2</code>；<code>git status</code> 會在 <code>Changes not staged for commit</code> 下面列出 <code>modified: app.conf</code>；<code>git diff</code> 用 <code>-</code> 與 <code>+</code> 標出舊的一行和新的一行；<code>git commit -am</code> 提交；<code>git push -u origin</code> 把這條分支推到遠端。推成功會看到 <code>[new branch] update-config -&gt; update-config</code>。</p>
+<pre data-run><code>git switch -c update-config
+sed -i 's/^version=.*/version=1.2/' app.conf
+git status
+git status -s
+git diff
+git commit -am 'bump version to 1.2'
+git push -u origin update-config</code></pre>
+        <h3>4-5 合併進 main 再推回去</h3>
+        <p>合併要「站在接收的那一邊」：先 <code>git switch main</code>，再 <code>git merge update-config</code>。這次 <code>main</code> 在分支開出去之後沒有新的提交，Git 只要把 <code>main</code> 往前移到分支的位置，輸出會寫 <code>Fast-forward</code>（快轉），不會多出一筆「合併提交」。最後 <code>git push origin main</code> 把遠端的 <code>main</code> 也更新。<code>git log --oneline --graph --all</code> 畫出所有分支，因為是快轉，看起來會是一條直線。</p>
+<pre data-run><code>git switch main
+git merge update-config
+git push origin main
+git log --oneline --graph --all
+git branch -a
+cat app.conf</code></pre>
+        <p>在真正的終端機裡，<code>git log</code> 每行會多一個像 <code>(HEAD -&gt; main, origin/main)</code> 的標籤（還帶顏色），標出各分支停在哪筆提交（<code>HEAD</code> 指的是「你現在所在的位置」）；這是在終端機實測看到的。腳本沒有終端機，所以不會印標籤，其餘內容一樣。</p>
+        <h3>4-6 查看歷史與差異</h3>
+        <p>考場上常要「找出誰在什麼時候改了什麼」。<code>-n 3</code> 只看最近 3 筆；<code>--format</code> 自訂每行要顯示什麼（<code>%h</code> 短識別碼、<code>%an</code> 作者、<code>%ad</code> 日期、<code>%s</code> 說明）；<code>--stat</code> 列出每次提交動了哪些檔案；<code>git show 識別碼:檔案</code> 看某個舊版本的檔案內容。<code>HEAD</code> 是你現在所在的那一筆提交，後面加 <code>~1</code> 是「再往前退一筆」，所以 <code>HEAD~1</code> 就是最近一筆的前一筆。</p>
+<pre data-run><code>git log -n 3 --format='%h %an %ad %s' --date=short
+git log --stat -1
+git show HEAD~1:app.conf
+git diff HEAD~1 HEAD</code></pre>
+        <h3>4-7 改錯了：丟掉還沒提交的修改</h3>
+        <p>先故意在檔案後面加一行垃圾，<code>git diff --stat</code> 會說有一個檔案多了一行；<code>git restore app.conf</code> 把檔案改回最後一次提交的樣子，再用 <code>git status -s</code> 確認什麼都沒剩（沒有輸出就代表乾淨）。加進暫存區的檔案要用 <code>git restore --staged</code> 拿出來，下面也一併示範。</p>
+<pre data-run><code>echo "junk" &gt;&gt; app.conf
+git diff --stat
+git restore app.conf
+git status -s
+echo "x=1" &gt;&gt; app.conf
+git add app.conf
+git status -s
+git diff --staged
+git restore --staged app.conf
+git restore app.conf
+git status -s</code></pre>
+        <h3>4-8 推送被拒絕與合併衝突</h3>
+        <p>多人共用時最常出的狀況：你推送的時候，別人已經先推了。下面用第二份 clone（<code>~/webapp-b</code>）扮演「另一個同事」：他先把 <code>port</code> 改成 9090 並推上去；你在自己這邊把同一行改成 8443，推送就會被拒絕。</p>
+<pre data-run><code>git clone -q /srv/git/webapp.git ~/webapp-b
+cd ~/webapp-b
+sed -i 's/^port=.*/port=9090/' app.conf
+git commit -qam 'change port to 9090'
+git push -q origin main
+cd ~/webapp
+sed -i 's/^port=.*/port=8443/' app.conf
+git commit -qam 'change port to 8443'
+git push origin main || true</code></pre>
+        <p>輸出有 <code>[rejected] main -&gt; main (fetch first)</code> 與提示「遠端有你本機沒有的提交」，意思是要先把別人的修改拿回來合併，才能再推。
+        直接打 <code>git pull</code>，Git 2.43 會報錯 <code>fatal: Need to specify how to reconcile divergent branches</code>。原因是兩邊各自有了新的提交（分叉了），Git 要你指定「合併」或「重新接在後面（rebase）」。題目要的是合併，所以加上 <code>--no-rebase</code>。</p>
+        <figure class="fig">
+          <div class="fig__wrap">
+<svg viewBox="0 0 736 336" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="e1-flow-title e1-flow-desc">
+<title id="e1-flow-title">推送被拒絕與合併衝突的處理順序</title>
+<desc id="e1-flow-desc">先 git push；沒被拒絕就完成。被拒絕就 git pull --no-rebase；沒有衝突直接再推一次，有衝突就改掉檔案裡的衝突記號，git add 並 git commit，再推一次。</desc>
+<defs><marker id="e1-flow-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head" points="0 0, 8 3, 0 6"/></marker></defs>
+<line class="dg-line" x1="140" y1="52" x2="174" y2="52" marker-end="url(#e1-flow-arrow)"/>
+<line class="dg-line" x1="304" y1="52" x2="382" y2="52" marker-end="url(#e1-flow-arrow)"/>
+<line class="dg-line" x1="240" y1="88" x2="240" y2="142" marker-end="url(#e1-flow-arrow)"/>
+<line class="dg-line" x1="464" y1="80" x2="464" y2="134" marker-end="url(#e1-flow-arrow)"/>
+<line class="dg-line" x1="528" y1="172" x2="574" y2="172" marker-end="url(#e1-flow-arrow)"/>
+<line class="dg-line" x1="464" y1="208" x2="464" y2="242" marker-end="url(#e1-flow-arrow)"/>
+<line class="dg-line" x1="656" y1="200" x2="656" y2="242" marker-end="url(#e1-flow-arrow)"/>
+<line class="dg-line" x1="576" y1="272" x2="546" y2="272" marker-end="url(#e1-flow-arrow)"/>
+<text class="dg-label" x="343" y="44" text-anchor="middle">是</text>
+<text class="dg-label" x="252" y="120">沒有</text>
+<text class="dg-label" x="551" y="164" text-anchor="middle">有</text>
+<text class="dg-label" x="476" y="230">沒有</text>
+<rect class="dg-mask" x="0" y="24" width="140" height="56" rx="6"/><rect class="dg-box" x="0" y="24" width="140" height="56" rx="6"/>
+<text class="dg-name" x="70" y="48" text-anchor="middle">1 推上去</text><text class="dg-sub" x="70" y="66" text-anchor="middle">git push</text>
+<polygon class="dg-mask" points="176,52 240,16 304,52 240,88"/><polygon class="dg-box" points="176,52 240,16 304,52 240,88"/>
+<text class="dg-name" x="240" y="56" text-anchor="middle">被拒絕？</text>
+<rect class="dg-mask" x="384" y="24" width="160" height="56" rx="6"/><rect class="dg-box" x="384" y="24" width="160" height="56" rx="6"/>
+<text class="dg-name" x="464" y="48" text-anchor="middle">2 拿回遠端的更新</text><text class="dg-sub" x="464" y="66" text-anchor="middle">git pull --no-rebase</text>
+<rect class="dg-mask" x="160" y="144" width="160" height="56" rx="20"/><rect class="dg-box" x="160" y="144" width="160" height="56" rx="20"/>
+<text class="dg-name" x="240" y="168" text-anchor="middle">完成</text><text class="dg-sub" x="240" y="186" text-anchor="middle">遠端有你的提交</text>
+<polygon class="dg-mask" points="400,172 464,136 528,172 464,208"/><polygon class="dg-box" points="400,172 464,136 528,172 464,208"/>
+<text class="dg-name" x="464" y="176" text-anchor="middle">有衝突？</text>
+<rect class="dg-mask" x="576" y="144" width="160" height="56" rx="6"/><rect class="dg-box" x="576" y="144" width="160" height="56" rx="6"/>
+<text class="dg-name" x="656" y="168" text-anchor="middle">3 改掉衝突記號</text><text class="dg-sub" x="656" y="186" text-anchor="middle">編輯 app.conf</text>
+<rect class="dg-mask" x="576" y="244" width="160" height="56" rx="6"/><rect class="dg-box" x="576" y="244" width="160" height="56" rx="6"/>
+<text class="dg-name" x="656" y="268" text-anchor="middle">4 標記解決並提交</text><text class="dg-sub" x="656" y="286" text-anchor="middle">git add、git commit</text>
+<rect class="dg-mask" x="384" y="244" width="160" height="56" rx="6"/><rect class="dg-focal" x="384" y="244" width="160" height="56" rx="6"/>
+<text class="dg-name" x="464" y="268" text-anchor="middle">5 再推一次</text><text class="dg-sub" x="464" y="286" text-anchor="middle">git push</text>
+<text class="dg-note" x="0" y="326">提交前先確認檔案裡已經沒有 &lt;&lt;&lt;&lt;&lt;&lt;&lt;、=======、&gt;&gt;&gt;&gt;&gt;&gt;&gt; 這三種記號。</text>
+</svg>
+          </div>
+          <figcaption>圖 2　推送被拒絕時的處理。先把別人的更新拿回來合併；兩邊改到同一行才會有衝突，要自己決定留哪個版本。</figcaption>
+        </figure>
+        <p>先用 <code>git fetch</code>（只下載、不動你的檔案）加 <code>git status -sb</code> 看分叉的情況：<code>[ahead 1, behind 1]</code> 代表你領先遠端 1 筆、也落後 1 筆。接著 <code>git pull --no-rebase</code>。兩邊改到同一行，Git 無法自己決定，會印出 <code>CONFLICT (content): Merge conflict in app.conf</code>，並停在「合併到一半」的狀態。</p>
+<pre data-run><code>git pull || true
+git fetch
+git status -sb
+git log --oneline --graph --all
+git pull --no-rebase || true
+git status -s
+cat app.conf
+git diff</code></pre>
+        <p>看懂衝突的樣子：<code>git status -s</code> 前面的 <code>UU</code> 代表「兩邊都改了這個檔案」。檔案裡 Git 用三種記號把兩個版本夾在一起：<code>&lt;&lt;&lt;&lt;&lt;&lt;&lt; HEAD</code> 到 <code>=======</code> 之間是你這邊的內容，<code>=======</code> 到 <code>&gt;&gt;&gt;&gt;&gt;&gt;&gt;</code> 之間是遠端的。你要做的是編輯檔案，刪掉三種記號，只留下最後要的內容。</p>
+        <p>如果一時不知道怎麼處理，可以用 <code>git merge --abort</code> 放棄這次合併，回到合併之前的狀態，再重新來過：</p>
+<pre data-run><code>git merge --abort
+git status -sb
+git pull --no-rebase || true</code></pre>
+        <p>這次決定留遠端的 9090。做法是：把檔案直接改寫成最後要的樣子；用 <code>git add</code> 告訴 Git「這個檔案處理好了」；用 <code>git commit --no-edit</code> 以預設說明完成合併提交；最後推上去。推成功後，<code>git log --graph</code> 可以看到兩條線在合併提交的地方接起來。</p>
+<pre data-run><code>printf 'name=webapp\nversion=1.2\nport=9090\n' &gt; app.conf
+git add app.conf
+git commit --no-edit
+git push origin main
+git log --oneline --graph
+git status -sb</code></pre>
+        <h3>4-9 用錯帳號：不要加 sudo</h3>
+        <p>實考要你用一般帳號（例如 <code>ubuntu</code>）操作，是因為用 <code>sudo git clone</code> 做出來的資料夾屬於 root，之後換回一般帳號就會被 Git 擋下來。下面用 root clone 一份，再切成 <code>ubuntu</code> 帳號去看，會出現 <code>detected dubious ownership</code>（偵測到擁有者可疑），然後清掉測試資料夾。</p>
+<pre data-run><code>git clone -q /srv/git/webapp.git /tmp/rr
+sudo -u ubuntu git -C /tmp/rr status || true
+rm -rf /tmp/rr</code></pre>
+
+        <h2 id="persist">5. 讓設定撐過重開機</h2>
+        <p>Git 沒有「服務」要啟動，這一項談的是「哪些東西會留下來」：</p>
+        <ul>
+          <li><code>git config --global</code> 的設定存在 <code>~/.gitconfig</code>，重開機後還在。不加 <code>--global</code> 的設定存在儲存庫裡的 <code>.git/config</code>，也會留下。</li>
+          <li>已經 <code>commit</code> 的內容存在本機儲存庫；已經 <code>push</code> 的內容存在遠端儲存庫，重開機都還在。</li>
+          <li><strong>沒有 push 就只存在你這台機器</strong>。題目要求「推回中央儲存庫」，批改是去看遠端，只 commit 不 push 等於沒做。用 <code>git status -sb</code> 看 <code>[ahead N]</code>，或 <code>git log origin/main..main</code>（列出本機有、遠端沒有的提交）確認沒有漏推的提交。</li>
+          <li>切換分支只改變 <code>HEAD</code>（目前在哪條分支），記在 <code>.git</code> 裡，重開機後還停在原來的分支。</li>
+        </ul>
+        <p>本站實測：重開機後 <code>user.email</code> 還在，本機的 <code>main</code> 與遠端的 <code>main</code> 指向同一筆提交。</p>
+
+        <h2 id="trouble">6. 常見錯誤</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th>現象</th><th>原因與處理</th></tr></thead>
+          <tbody>
+            <tr><td><code>Author identity unknown</code>、<code>Please tell me who you are</code>、<code>unable to auto-detect email address</code></td><td>還沒設 <code>user.email</code> 與 <code>user.name</code>。照畫面提示的兩行 <code>git config --global …</code> 設好再 commit。</td></tr>
+            <tr><td><code>fatal: The current branch xxx has no upstream branch</code></td><td>upstream（上游）是「這條本機分支對應遠端的哪一條」，新分支還沒設定，所以第一次推要說明推到哪裡；設好之後只打 <code>git push</code> 就知道要推去哪。照畫面印出的指令：<code>git push --set-upstream origin xxx</code>（等於 <code>git push -u origin xxx</code>）。</td></tr>
+            <tr><td><code>[rejected] … (fetch first)</code></td><td>遠端有你沒有的提交。先 <code>git pull --no-rebase</code> 合併，有衝突就照 4-8 處理，再推。</td></tr>
+            <tr><td><code>fatal: Need to specify how to reconcile divergent branches</code></td><td>兩邊分叉了，Git 要你指定怎麼合。加 <code>--no-rebase</code>（合併）。</td></tr>
+            <tr><td><code>CONFLICT (content): Merge conflict in 檔案</code></td><td>兩邊改到同一處。編輯檔案刪掉衝突記號，<code>git add 檔案</code>，再 <code>git commit</code>。想放棄就 <code>git merge --abort</code>。</td></tr>
+            <tr><td><code>fatal: invalid reference: 名稱</code>（<code>git switch</code> 之後）</td><td>分支名稱不存在或打錯。用 <code>git branch -a</code> 看有哪些；新分支要加 <code>-c</code>。</td></tr>
+            <tr><td><code>git commit -am</code> 說 <code>nothing added to commit but untracked files present</code></td><td>你新增的檔案還沒被 Git 管理，<code>-a</code> 只會帶上已經管理的檔案。先 <code>git add 檔案</code>。</td></tr>
+            <tr><td><code>fatal: detected dubious ownership in repository</code></td><td>資料夾的擁有者不是目前這個帳號（常因為用 <code>sudo</code> clone）。換對帳號操作；不要隨手把整個路徑加進 <code>safe.directory</code>（Git 的「信任名單」：資料夾擁有者不是你、又不在名單上，Git 就拒絕動它，這是 Git 的安全防護）。</td></tr>
+            <tr><td><code>! [remote rejected] … (unpacker error)</code>、<code>unable to create temporary object directory</code></td><td>你的帳號沒有權限寫進中央儲存庫的資料夾（常見是資料夾屬於 root）。照 4-1 的說明用 <code>chown</code> 或 <code>--shared=group</code> 處理權限；考場上請確認自己用的是題目指定的帳號。</td></tr>
+            <tr><td>推完遠端還是沒看到修改</td><td>可能推錯分支。<code>git branch -vv</code> 看目前分支對應哪個遠端分支，<code>git ls-remote origin</code> 直接列出遠端有哪些分支、各停在哪筆提交。</td></tr>
+          </tbody>
+        </table></div>
+
+        <h2 id="docs">7. 考場上查哪裡</h2>
+        <ul>
+          <li><code>git help 子指令</code> 或 <code>man git-子指令</code>（例如 <code>man git-merge</code>）：每個子指令的完整說明，最後通常有範例。<code>man</code> 是指令的說明手冊，打 <code>man 名稱</code> 就能看。</li>
+          <li><code>git 子指令 -h</code>：只列出選項，比 man 快。</li>
+          <li><code>man gittutorial</code>、<code>man giteveryday</code>：第一次用 Git 時，照著做的簡短教學與日常用法。</li>
+          <li><code>git status</code> 本身就會提示下一步要打什麼指令（例如 <code>use "git add &lt;file&gt;..." to update what will be committed</code>）。</li>
+        </ul>
+        <h3>延伸閱讀（考試時不能用，平常學習用）</h3>
+        <ul>
+          <li><a href="https://git-scm.com/book/zh-tw/v2" target="_blank" rel="noopener">Pro Git 繁體中文版（git-scm.com）：Git 官方的免費書</a></li>
+          <li><a href="https://git-scm.com/docs/git-switch" target="_blank" rel="noopener">git-scm.com：git-switch 切換與建立分支</a></li>
+          <li><a href="https://git-scm.com/docs/git-merge" target="_blank" rel="noopener">git-scm.com：git-merge 合併與衝突處理</a></li>
+          <li><a href="https://git-scm.com/docs/gittutorial" target="_blank" rel="noopener">git-scm.com：gittutorial 入門教學</a></li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man1/git-config.1.html" target="_blank" rel="noopener">Ubuntu man page：git-config(1) 設定項目</a></li>
+        </ul>
+
+        <h2 id="rhel">8. RHEL 系差異</h2>
+        <div class="box box--rhel"><span class="box__label">RHEL／Rocky／Alma 9 跟 Ubuntu 不一樣的地方</span>
+          <ul>
+            <li>Git 的指令與選項完全相同，Git 本身不分發行版。</li>
+            <li>Ubuntu 24.04 的雲端映像預設就裝了 Git（實測 2.43.0）；RHEL 系的最小安裝通常要自己 <code>dnf install git</code>。Fedora 45 實測：雲端映像沒有預裝 Git，<code>dnf install git</code> 後是 2.56.1；版本以 <code>git --version</code> 為準。</li>
+            <li>題目的 <code>/srv/git</code> 是慣例路徑，不是 Git 規定的；沒有 <code>ubuntu</code> 帳號的系統，換成題目指定的帳號。</li>
+          </ul>
+        </div>
+
+        <h2 id="quiz">9. 自我檢查</h2>
+        <div class="quiz">
+          <details><summary>題目要求「提交者 email 用 dev@example.com」，該用哪個指令？不設會怎樣？</summary><p><code>git config --global user.email dev@example.com</code>（名字用 <code>user.name</code> 設）。不設的話 <code>git commit</code> 會報 <code>Author identity unknown</code>，沒有提交就無法推送。</p></details>
+          <details><summary><code>git push</code> 出現 <code>[rejected] … (fetch first)</code>，下一步做什麼？</summary><p>遠端有你本機沒有的提交。先 <code>git pull --no-rebase</code> 把它們合併進來；有衝突就編輯檔案、<code>git add</code>、<code>git commit</code>，最後再 <code>git push</code>。</p></details>
+          <details><summary>要把 <code>update-config</code> 分支合併進 <code>main</code>，要先切到哪一個分支再下 <code>git merge</code>？合併完還要做什麼，遠端才會有？</summary><p>先 <code>git switch main</code>（站在接收的分支上），再 <code>git merge update-config</code>。合併只改本機，還要 <code>git push origin main</code> 遠端的 <code>main</code> 才會更新。</p></details>
+        </div>
+
+        <h2 id="practice">10. 去練習</h2>
+        <p>下面的題目會開一台 Ubuntu，裡面已有一個中央儲存庫。你要 clone、設定 email、開分支改檔案、推回去，再合併進 <code>main</code> 並推回去。</p>
+        <div class="related" id="related"></div>
+        <div class="note__next" id="note-next"></div>
+      </article>
+    </div>
+  </main>
+
+  <footer class="footer">
+    <div class="footer__inner">
+      本筆記依 git 2.43.0（Ubuntu 24.04）的 man page 與實機操作撰寫，2026-12-10 在 Ubuntu 24.04 測試機執行過全部標示的指令，並重開機檢查設定與提交仍在。本站為個人練習用途，與 Linux Foundation、Canonical、Red Hat 無關。
+    </div>
+  </footer>
+</body>
+</html>

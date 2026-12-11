@@ -1,0 +1,295 @@
+<!doctype html>
+<!-- 學習筆記 E3：系統效能與服務監控排錯。指令區塊標 data-run 的會由 scripts/run-note.js 抽出來在 Ubuntu 24.04 測試機上實際執行。 -->
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>E3 系統效能與服務監控排錯｜基礎學習｜opskata 維運修煉場</title>
+  <link rel="icon" href="../assets/img/terminal-window.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../assets/css/style.css">
+  <script src="../assets/js/theme.js"></script>
+  <script src="../assets/js/lfcs.js" defer></script>
+  <script src="../assets/js/progress.js" defer></script>
+  <script src="../assets/js/note.js" defer></script>
+</head>
+<body>
+  <header class="nav">
+    <div class="nav__inner">
+      <a class="nav__brand" href="../"><span class="nav__dot" aria-hidden="true"></span>opskata 維運修煉場</a>
+      <span class="pill">預覽版</span>
+      <nav class="nav__menu" aria-label="主選單">
+        <a class="nav__link" href="./" aria-current="page">基礎學習</a>
+        <a class="nav__link" href="../practice.html">題目練習</a>
+        <a class="nav__link" href="../exam.html">模擬考</a>
+      </nav>
+      <span class="nav__spacer"></span>
+    </div>
+  </header>
+
+  <main class="page">
+    <div class="note-layout">
+      <nav class="note-toc" id="note-toc" aria-label="本頁目錄"></nav>
+      <article class="note" data-comp="E3">
+        <p class="note__crumb"><a href="./">基礎學習</a> › 基本指令</p>
+        <h1 class="note__title">效能排錯：機器變慢時，怎麼看數字、找出元凶</h1>
+        <p class="note__en">E3 · Monitor and troubleshoot system performance and services</p>
+        <div class="note__meta"><span class="pill">基本指令・權重 20%</span><span class="pill">Ubuntu 24.04 實測</span><span class="pill">約 25 分鐘</span></div>
+
+        <h2 id="exam">1. 這項能力考什麼</h2>
+        <p>使用者說「這台機器很慢」，你要打開幾個工具，看懂上面的數字，找出是誰把 CPU 或記憶體吃光，再決定是讓它客氣一點（調低優先權），還是直接結束它。</p>
+        <p>和 <a href="O2.html">O2 程序與服務排錯</a> 相比，O2 偏「服務起不來、把失控程序殺掉」；本篇偏「怎麼看效能數字」：負載、CPU 使用率、記憶體，以及記憶體被吃光時系統做了什麼。</p>
+        <p>實考題目是英文，通常長這樣：</p>
+        <ul>
+          <li>「The process nightly is a legitimate job that must keep running. Change its niceness to 15.」（這個程序不能停，但要讓出 CPU：把 nice 值改成 15。）</li>
+          <li>「Find the process using the most resident memory and write its name to /opt/answers/memhog.txt. Terminate that process.」（找出佔最多實體記憶體的程序，把名稱寫進檔案，然後結束它。）</li>
+        </ul>
+        <p>看到下列字眼就是這一項：<code>niceness</code>／<code>renice</code>、<code>resident memory</code>（實體記憶體，常縮寫 RES 或 RSS）、<code>load average</code>、<code>top</code>、<code>free</code>、<code>vmstat</code>、<code>terminate</code>。</p>
+        <p>批改看結果：該程序的 nice 值對不對、而且<strong>還在執行</strong>；答案檔裡的名稱對不對；吃記憶體的那個程序已經不在，但別的程序沒被誤殺。</p>
+
+        <h2 id="concept">2. 觀念</h2>
+        <p>機器變慢，通常是下面三種資源之一不夠用：</p>
+        <ul>
+          <li><strong>CPU</strong>（處理器，負責計算）：有程序一直算個不停，別人排不到。</li>
+          <li><strong>記憶體</strong>（RAM，程式執行時暫放資料的地方）：被某個程序佔走一大塊，剩下的不夠用。</li>
+          <li><strong>磁碟</strong>：程式一直在讀寫磁碟、卡在等它。這部分見 <a href="S7.html">S7 儲存效能監控</a> 與 <a href="E5.html">E5 磁碟空間排錯</a>。</li>
+        </ul>
+        <p>先看整體，再找個別。下圖是常用的判斷順序：</p>
+        <figure class="fig">
+          <div class="fig__wrap">
+<svg viewBox="0 0 736 236" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="e3-triage-title e3-triage-desc">
+<title id="e3-triage-title">機器變慢時的判斷順序</title>
+<desc id="e3-triage-desc">先用 uptime 看負載，再看 top 或 vmstat 的頭幾行，依 CPU 忙、等磁碟、記憶體吃緊三種情況，分別用 ps 排序找出元凶後調整優先權或結束它，或轉去看磁碟相關筆記。</desc>
+<defs><marker id="e3-triage-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head" points="0 0, 8 3, 0 6"/></marker></defs>
+<line class="dg-line" x1="160" y1="52" x2="190" y2="52" marker-end="url(#e3-triage-arrow)"/>
+<line class="dg-line" x1="352" y1="52" x2="382" y2="52" marker-end="url(#e3-triage-arrow)"/>
+<path class="dg-line" d="M420 80 V104 H112 V142" marker-end="url(#e3-triage-arrow)"/>
+<path class="dg-line" d="M464 80 V122 H368 V142" marker-end="url(#e3-triage-arrow)"/>
+<path class="dg-line" d="M508 80 V104 H624 V142" marker-end="url(#e3-triage-arrow)"/>
+<rect class="dg-mask" x="0" y="24" width="160" height="56" rx="20"/><rect class="dg-box" x="0" y="24" width="160" height="56" rx="20"/>
+<text class="dg-name" x="80" y="48" text-anchor="middle">機器變慢</text><text class="dg-sub" x="80" y="66" text-anchor="middle">使用者反映</text>
+<rect class="dg-mask" x="192" y="24" width="160" height="56" rx="6"/><rect class="dg-box" x="192" y="24" width="160" height="56" rx="6"/>
+<text class="dg-name" x="272" y="48" text-anchor="middle">1 看負載</text><text class="dg-sub" x="272" y="66" text-anchor="middle">uptime、nproc</text>
+<rect class="dg-mask" x="384" y="24" width="160" height="56" rx="6"/><rect class="dg-box" x="384" y="24" width="160" height="56" rx="6"/>
+<text class="dg-name" x="464" y="48" text-anchor="middle">2 看哪類在忙</text><text class="dg-sub" x="464" y="66" text-anchor="middle">top、vmstat、free</text>
+<rect class="dg-mask" x="0" y="144" width="224" height="56" rx="6"/><rect class="dg-focal" x="0" y="144" width="224" height="56" rx="6"/>
+<text class="dg-name" x="112" y="168" text-anchor="middle">CPU 吃滿（us 高）</text><text class="dg-sub" x="112" y="186" text-anchor="middle">ps --sort=-%cpu、renice</text>
+<rect class="dg-mask" x="256" y="144" width="224" height="56" rx="6"/><rect class="dg-box" x="256" y="144" width="224" height="56" rx="6"/>
+<text class="dg-name" x="368" y="168" text-anchor="middle">在等磁碟（wa 高）</text><text class="dg-sub" x="368" y="186" text-anchor="middle">見 S7、E5</text>
+<rect class="dg-mask" x="512" y="144" width="224" height="56" rx="6"/><rect class="dg-focal" x="512" y="144" width="224" height="56" rx="6"/>
+<text class="dg-name" x="624" y="168" text-anchor="middle">記憶體吃緊（avail 低）</text><text class="dg-sub" x="624" y="186" text-anchor="middle">ps --sort=-rss、kill</text>
+<text class="dg-note" x="0" y="228">負載很高但 CPU 沒吃滿，多半是程序都卡在等磁碟。</text>
+</svg>
+          </div>
+          <figcaption>圖 1　從整體看到個別。先看負載有沒有超過 CPU 核心數，再看 <code>top</code> 頭幾行判斷哪一類資源吃緊，最後才用 <code>ps</code> 排序找出是哪個程序。</figcaption>
+        </figure>
+        <p>幾個要認得的數字：</p>
+        <div class="table-wrap"><table>
+          <thead><tr><th>數字</th><th>在哪看</th><th>怎麼讀</th></tr></thead>
+          <tbody>
+            <tr><td>負載（load average）</td><td><code>uptime</code>、<code>top</code> 第一行、<code>/proc/loadavg</code></td><td>三個數字是最近 1、5、15 分鐘「想用 CPU 的程序平均有幾個」。要和 CPU 核心數（<code>nproc</code>）比：1 顆 CPU 的機器，負載長期接近 1 就是滿載，超過就是有程序在排隊。剛開始吃 CPU 時，這三個數字會慢慢爬升，不是馬上跳高。</td></tr>
+            <tr><td>CPU 使用率</td><td><code>top</code> 的 <code>%Cpu(s)</code> 那行</td><td><code>us</code> 是一般程式用掉的、<code>sy</code> 是核心（作業系統本身）用掉的、<code>ni</code> 是被調過 nice 值的程序用掉的、<code>id</code> 是閒置、<code>wa</code> 是在等磁碟。<code>id</code> 接近 0 代表 CPU 滿了；<code>wa</code> 高代表卡在磁碟。</td></tr>
+            <tr><td>記憶體</td><td><code>free -h</code>、<code>top</code> 的 <code>MiB Mem</code> 那行</td><td><code>total</code> 全部、<code>used</code> 程式用掉的、<code>free</code> 完全沒人用的、<code>buff/cache</code> 系統拿來加速讀檔的快取（需要時會自動讓出來）、<code>available</code> 實際還能分給新程式的量。<strong>看 <code>available</code>，不要只看 <code>free</code></strong>：free 很小但 available 還很大是正常的。</td></tr>
+            <tr><td>排隊中的程序數</td><td><code>vmstat</code> 的 <code>r</code> 欄</td><td>正想用 CPU 的程序數。比 CPU 核心數大，代表 CPU 不夠用。</td></tr>
+            <tr><td>RES／RSS</td><td><code>top</code> 的 <code>RES</code> 欄、<code>ps</code> 的 <code>rss</code> 欄</td><td>這個程序目前實際佔用的實體記憶體（單位 KiB，<code>top</code> 會自動換成 MiB 等）。「佔最多記憶體」考的是這一欄。</td></tr>
+            <tr><td>nice 值（NI）</td><td><code>top</code> 的 <code>NI</code> 欄、<code>ps -o ni</code></td><td>-20 到 19，預設 0。數字越大越客氣，CPU 不夠時越讓別人先用。<code>top</code> 的 <code>PR</code> 欄是核心實際用的優先順序，一般程序是 20 加上 nice 值（實測 nice 15 時 PR 是 35）。</td></tr>
+          </tbody>
+        </table></div>
+        <p>記憶體真的用完時，Linux 核心會啟動 <strong>OOM killer</strong>（out-of-memory killer，記憶體耗盡時的清理機制），替每個程序打一個「該殺的分數」（<code>/proc/PID/oom_score</code>），挑分數最高的殺掉，讓系統活下去。分數主要看佔了多少記憶體，所以通常殺到的是佔最多記憶體的那個，但不是絕對。想影響結果，可以改 <code>/proc/PID/oom_score_adj</code>（範圍 -1000 到 1000，實測超出會被拒絕）：負數讓它更不容易被殺，正數更容易被殺。實測一個佔 150 MiB 的程序，分數 778；把 <code>oom_score_adj</code> 設成 -500 之後降到 446。殺人的紀錄在核心紀錄裡，用 <code>journalctl -k</code> 查。</p>
+
+        <h2 id="commands">3. 常用指令與設定檔</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th>要做的事</th><th>指令</th></tr></thead>
+          <tbody>
+            <tr><td>CPU 核心數、負載</td><td><code>nproc</code>、<code>uptime</code>、<code>cat /proc/loadavg</code>（第 4 欄 <code>2/135</code> 是「正在跑的／全部」程序數）</td></tr>
+            <tr><td>記憶體</td><td><code>free -h</code>（<code>-h</code> 換成容易讀的單位，<code>-m</code> 用 MiB）</td></tr>
+            <tr><td>每秒更新的整體數字</td><td><code>vmstat 1 5</code>（每秒印一次、共 5 次；<code>r</code> 排隊數、<code>free</code> 空閒記憶體、<code>si</code>／<code>so</code> 從 swap 讀入與寫出（swap 是磁碟上充當備用記憶體的空間，見 <a href="S5.html">S5</a>）、<code>us sy id wa</code> CPU 比例）</td></tr>
+            <tr><td>即時看誰最忙</td><td><code>top</code>；寫進腳本用 <code>top -b -n 1</code>（<code>-b</code> 批次模式，輸出可存檔）。另有 <code>htop</code>，畫面更好讀</td></tr>
+            <tr><td><code>top</code> 裡常用的鍵</td><td><code>P</code> 依 CPU 排序、<code>M</code> 依記憶體排序、<code>1</code> 展開每顆 CPU、<code>q</code> 離開（<code>k</code> 結束程序、<code>r</code> 調 nice 值也在這裡，會問你 PID）</td></tr>
+            <tr><td>依 CPU 排序列出程序</td><td><code>ps -eo pid,ni,%cpu,%mem,rss,comm --sort=-%cpu</code></td></tr>
+            <tr><td>依實體記憶體排序列出程序</td><td><code>ps -eo pid,%mem,rss,comm --sort=-rss</code>（<code>-</code> 號代表由大到小）</td></tr>
+            <tr><td>看某個程序佔了多少記憶體</td><td><code>grep VmRSS /proc/PID/status</code></td></tr>
+            <tr><td>用名稱找 PID（process ID，程序編號）</td><td><code>pgrep -x 名稱</code></td></tr>
+            <tr><td>調整執行中程序的 nice 值</td><td><code>renice -n 15 -p PID</code></td></tr>
+            <tr><td>啟動時就指定 nice 值</td><td><code>nice -n 10 指令</code></td></tr>
+            <tr><td>結束程序</td><td><code>kill PID</code>、<code>kill -9 PID</code>、<code>pkill -x 名稱</code></td></tr>
+            <tr><td>查有沒有程序被 OOM killer 殺掉</td><td><code>journalctl -k --no-pager | grep -i "killed process"</code></td></tr>
+          </tbody>
+        </table></div>
+        <p>這一項幾乎不需要設定檔。想讓某個服務永遠用低優先權，是在它的單元檔寫 <code>Nice=15</code>（見 4-8 與 <a href="E2.html">E2</a>）。</p>
+
+        <h2 id="steps">4. 實作步驟</h2>
+        <p>下面全部以 root 執行，先打 <code>sudo -i</code> 切換成 root。為了有東西可以看，先用 <code>systemd-run</code>（把一個指令當成臨時服務在背景跑）造出三個程序：<code>nightly</code> 和 <code>reportgen</code> 各自不停地算（吃滿 CPU），<code>sessiond</code> 抓著約 250 MiB 的記憶體不放。它們是把 <code>python3</code> 連結成不同名字，這樣在工具裡看到的名稱就是我們取的。這些步驟會把 CPU 吃滿，只在練習機做，不要在真實主機照打。</p>
+        <h3>4-1 造出情境</h3>
+<pre data-run><code>nproc
+uptime
+free -h
+for n in nightly reportgen sessiond; do ln -s /usr/bin/python3 /usr/local/bin/$n; done
+systemd-run --quiet --unit=job-nightly /usr/local/bin/nightly -c 'while True: pass'
+systemd-run --quiet --unit=job-reportgen /usr/local/bin/reportgen -c 'while True: pass'
+systemd-run --quiet --unit=job-sessiond /usr/local/bin/sessiond -c 'import time; b=bytearray(b"\x01")*(250*1024*1024); time.sleep(3600)'
+sleep 5</code></pre>
+        <p>第一行 <code>nproc</code> 印出 CPU 核心數，練習機是 1。<code>free -h</code> 是造出情境之前的記憶體數字，先記個印象。</p>
+        <h3>4-2 先看整體：負載、CPU、記憶體</h3>
+        <p>三個指令各看一件事。<code>uptime</code> 的負載數字會慢慢爬升（剛開始吃 CPU 時還很低，所以才要同時看 <code>vmstat</code>）；<code>free -h</code> 的 <code>used</code> 比剛才多了約 200 MiB 以上，<code>available</code> 變少；<code>vmstat</code> 每秒印一次，注意 <code>r</code> 是 2（兩個程序同時想用 1 顆 CPU，有人在排隊）、<code>us</code> 接近 100、<code>id</code>（閒置）是 0。</p>
+<pre data-run><code>uptime
+cat /proc/loadavg
+free -h
+vmstat 1 3</code></pre>
+        <h3>4-3 找出誰在吃 CPU</h3>
+        <p><code>top -b -n 1</code> 只印一次畫面。看標題那幾行：<code>%Cpu(s)</code> 的 <code>us</code> 接近 100 代表 CPU 吃滿；底下的表格預設依 CPU 排序，<code>nightly</code> 和 <code>reportgen</code> 各佔約 50%，這就是「兩個程序平分一顆 CPU」。</p>
+        <p>注意 <code>top</code> 的 <code>COMMAND</code> 欄太窄，長名稱會被截短（<code>reportgen</code> 顯示成 <code>reportg+</code>）；要把名稱寫進答案檔時，改用 <code>ps</code> 或 <code>pgrep -a</code> 取得完整名稱。第二個指令用 <code>ps</code> 排序，第一欄 <code>PID</code> 是程序編號，<code>NI</code> 是 nice 值，目前兩個都是 0。</p>
+<pre data-run><code>top -b -n 1 | sed -n 1,10p
+ps -eo pid,ni,%cpu,%mem,rss,comm --sort=-%cpu | sed -n 1,5p</code></pre>
+        <h3>4-4 找出誰佔最多記憶體</h3>
+        <p>用 <code>--sort=-rss</code> 讓實體記憶體最大的排第一：<code>sessiond</code> 約 260 MiB（<code>rss</code> 欄的單位是 KiB，所以大約是 266560）。<code>%MEM</code> 欄約 27%，因為這台機器總共只有約 955 MiB。<code>/proc/PID/status</code> 裡的 <code>VmRSS</code> 是同一個數字的另一個來源，<code>VmSize</code> 是它「宣告要用」的虛擬大小，比 RSS 大，不是我們要看的。</p>
+<pre data-run><code>ps -eo pid,%mem,rss,comm --sort=-rss | sed -n 1,4p
+pid=$(pgrep -x sessiond)
+grep -E 'VmRSS|VmSize' /proc/$pid/status
+top -b -n 1 -o %MEM | sed -n 1,10p</code></pre>
+        <p>把名稱寫進答案檔，用 <code>sed -n 2p</code> 取排序結果的第 2 行（第 1 行是欄位標題）。實考的檔案是題目指定的路徑（例如 <code>/opt/answers/memhog.txt</code>），這裡改寫到 <code>/tmp</code> 示範：</p>
+<pre data-run><code>ps -eo comm --sort=-rss | sed -n 2p | tee /tmp/memhog.txt
+cat /tmp/memhog.txt</code></pre>
+        <h3>4-5 調 nice 值，不結束它</h3>
+        <p>先用 <code>renice -n 15 -p PID</code> 把 <code>nightly</code> 調成 15。<code>$(pgrep -x nightly)</code> 會先換成它的 PID。印出的 <code>old priority 0, new priority 15</code> 代表成功。因為 <code>reportgen</code> 還是 0，現在兩個程序搶 CPU，客氣的 <code>nightly</code> 幾乎分不到：實測 <code>reportgen</code> 約 96～97%、<code>nightly</code> 約 3～4%（每次跑數字會小幅跳動，所以寫成範圍）。</p>
+        <figure class="fig">
+          <div class="fig__wrap">
+<svg viewBox="0 0 736 196" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="e3-nice-title e3-nice-desc">
+<title id="e3-nice-title">renice 前後兩個程序分到的 CPU</title>
+<desc id="e3-nice-desc">renice 之前，nightly 與 reportgen 的 nice 值都是 0，各分到約一半的 CPU；把 nightly 調成 15 之後，nightly 只剩約 3～4%，reportgen 約 96～97%。</desc>
+<text class="dg-name" x="0" y="20">renice 之前（兩個 nice 都是 0）</text>
+<rect class="dg-mask" x="0" y="32" width="364" height="48" rx="6"/><rect class="dg-focal" x="0" y="32" width="364" height="48" rx="6"/>
+<text class="dg-name" x="182" y="52" text-anchor="middle">nightly</text><text class="dg-sub" x="182" y="70" text-anchor="middle">約 50%</text>
+<rect class="dg-mask" x="372" y="32" width="364" height="48" rx="6"/><rect class="dg-box" x="372" y="32" width="364" height="48" rx="6"/>
+<text class="dg-name" x="554" y="52" text-anchor="middle">reportgen</text><text class="dg-sub" x="554" y="70" text-anchor="middle">約 50%</text>
+<text class="dg-name" x="0" y="116">renice -n 15 -p nightly 之後</text>
+<rect class="dg-mask" x="0" y="128" width="28" height="48" rx="6"/><rect class="dg-focal" x="0" y="128" width="28" height="48" rx="6"/>
+<rect class="dg-mask" x="36" y="128" width="700" height="48" rx="6"/><rect class="dg-box" x="36" y="128" width="700" height="48" rx="6"/>
+<text class="dg-name" x="386" y="148" text-anchor="middle">reportgen</text><text class="dg-sub" x="386" y="166" text-anchor="middle">約 96～97%</text>
+<text class="dg-note" x="40" y="190">← 左邊窄窄的那一格是 nightly，約 3～4%</text>
+</svg>
+          </div>
+          <figcaption>圖 2　nice 值的效果。方塊的寬度代表分到的 CPU 比例（取自本站實測的 <code>top</code> 數字，約略比例，每次實測略有出入）。nice 只在「搶 CPU」時才有差別，CPU 有空時，客氣的程序一樣跑得滿。</figcaption>
+        </figure>
+        <p>最後三行：<code>ps -o pid,ni,comm -p PID</code> 確認 <code>NI</code> 欄變成 15；<code>top</code> 那一行照抄即可：<code>-n 2 -d 3</code> 讓 <code>top</code> 連印兩個畫面、中間隔 3 秒，<code>awk</code> 那一段只留第二個畫面。為什麼只取第二個：實測第一個畫面只量了極短的一瞬間，數字會跳（客氣的程序常顯示 0.0 或 10.0，正常應該是 3 左右），第二個畫面才是這 3 秒的平均，比較穩；<code>NI</code> 欄與 <code>PR</code> 欄會看到 15 與 35。</p>
+<pre data-run><code>renice -n 15 -p $(pgrep -x nightly)
+ps -o pid,ni,comm -p $(pgrep -x nightly)
+sleep 3
+top -b -n 2 -d 3 -o %CPU | awk '/^top -/{n++} n==2' | sed -n 1,10p</code></pre>
+        <p>一般帳號有限制：只能把自己的程序調得更客氣（nice 往大調），不能往小調，否則會被拒絕，只有 root 可以調小或調負數。下面用 <code>ubuntu</code> 帳號示範：先調成 10 成功，再調回 5 被拒絕（<code>Permission denied</code>）。<code>nice -n 10 指令</code> 則是「一開始就用指定的 nice 值啟動」，下面的 <code>nice -n 10 nice</code> 讓 <code>nice</code> 指令自己印出它的 nice 值 10。</p>
+<pre data-run><code>sudo -u ubuntu bash -c 'sleep 100 &amp; p=$!; renice -n 10 -p $p; renice -n 5 -p $p || echo "調低被拒絕"; kill $p'
+nice -n 10 nice</code></pre>
+        <h3>4-6 結束吃記憶體的程序</h3>
+        <p>先用 <code>free -m</code> 記下現在的 <code>available</code>，<code>pkill -x sessiond</code> 結束它（<code>-x</code> 要求名稱完全相同，避免殺到名字相近的程序），再看一次：<code>used</code> 少了約 250 MiB。最後兩個 <code>pgrep</code> 都要印出 PID，證明 <code>nightly</code> 和 <code>reportgen</code> 沒被誤殺。</p>
+        <p>一個限制：<code>-x</code> 比對的是核心記下的程序名稱，只記前 15 個字元。程序名稱比 15 個字元長（例如 <code>averyveryverylongname</code>），<code>pgrep -x</code> 和 <code>pkill -x</code> 會直接說 <code>pattern that searches for process name longer than 15 characters will result in zero matches</code> 而找不到任何東西（實測）。這時改用 <code>pgrep -af 名稱</code>（<code>-f</code> 比對完整指令列，<code>-a</code> 把完整指令列印出來讓你確認）；確認是要找的那個之後再 <code>pkill -f 名稱</code>（實測可以結束它）。<code>-f</code> 是部分比對，名稱太短容易誤殺別的程序，一定先用 <code>pgrep -af</code> 看過。</p>
+<pre data-run><code>free -m
+pkill -x sessiond
+sleep 1
+free -m
+pgrep -x sessiond || echo "sessiond 已經不在"
+pgrep -x nightly
+pgrep -x reportgen</code></pre>
+        <h3>4-7 記憶體用光時，系統怎麼處理</h3>
+        <p>程式要的記憶體比能給的多，核心就會殺掉一個程序。先做受控的版本：用 <code>MemoryMax=100M</code> 限制一個程序最多用 100 MiB，卻讓它去要 300 MiB。它會被殺掉，結束碼是 137（128 加上訊號 9）。核心紀錄會寫 <code>Memory cgroup out of memory: Killed process …</code>，<code>systemd</code> 另外補一行 <code>A process of this unit has been killed by the OOM killer</code>。</p>
+        <p><strong>這個「被殺」有前提：機器沒有開 swap。</strong>swap 是磁碟上充當備用記憶體的空間，練習機預設沒有。實測在同一台機器建一個 512 MB 的 swap 檔、<code>swapon</code> 開起來之後，同樣的 <code>MemoryMax=100M</code> 加 300 MiB 的指令不會被殺，超量的部分被換到 swap，程式正常結束；要在有 swap 的機器上仍然把它殺掉，要再加 <code>-p MemorySwapMax=0</code>（連 swap 的用量也限制成 0，實測會被殺、結束碼 137）。考題要「超量就殺掉」時，先用 <code>swapon --show</code> 看有沒有 swap。</p>
+        <p>再做真的把整台機器的記憶體用光的版本：一直要記憶體直到被殺。這次的字樣是 <code>Out of memory: Killed process …</code>（沒有 <code>Memory cgroup</code> 那段）。整台機器記憶體用光時，其他程式也可能被拖垮，<strong>只在練習機做，真實主機絕對不要這樣試</strong>。實測核心殺掉的是佔最多記憶體的那支 <code>python3</code>，別的程序都沒事；沒有開 swap（換出空間）的機器會更快走到這一步。</p>
+<pre data-run><code>systemd-run --quiet --scope -p MemoryMax=100M python3 -c 'b=bytearray(300*1024*1024)' || echo "被殺了，結束碼 $?"
+python3 -c '
+b=[]
+while True:
+    b.append(bytearray(40*1024*1024))
+' || echo "被殺了，結束碼 $?"
+journalctl -k --no-pager | grep -i "killed process" | cut -c1-110 || true</code></pre>
+        <h3>4-8 讓優先權固定下來：單元檔的 Nice=</h3>
+        <p><code>renice</code> 只改這一次，程序結束或重開機就失效。如果是服務，希望它每次啟動都用低優先權，就在單元檔的 <code>[Service]</code> 寫 <code>Nice=15</code>。下面做一個示範服務 <code>batchjob</code>（它只是睡著），確認它的 <code>NI</code> 欄是 15，並設成開機啟動。最後把前面造的臨時工作清掉。單元檔怎麼寫見 <a href="E2.html">E2</a>。</p>
+<pre data-run><code>cat &gt; /etc/systemd/system/batchjob.service &lt;&lt;'EOF'
+[Unit]
+Description=Batch job that always runs with low priority
+
+[Service]
+Nice=15
+ExecStart=/usr/bin/sleep infinity
+
+[Install]
+WantedBy=multi-user.target
+EOF
+systemctl daemon-reload
+systemctl enable --now batchjob
+sleep 1
+ps -o pid,ni,comm -p $(systemctl show -p MainPID --value batchjob)
+systemctl show -p Nice batchjob
+systemctl stop job-nightly job-reportgen
+rm /usr/local/bin/nightly /usr/local/bin/reportgen /usr/local/bin/sessiond /tmp/memhog.txt
+pgrep -x nightly || echo "nightly、reportgen 已清掉"</code></pre>
+
+        <h2 id="persist">5. 讓設定撐過重開機</h2>
+        <ul>
+          <li><code>renice</code> 與 <code>kill</code> 都只對「現在這個程序」有效。程序結束或重開機後，新啟動的程序又回到預設的 nice 值 0；被殺掉的程序如果是服務，下次開機也會再被啟動。</li>
+          <li>要固定優先權，寫在服務的單元檔：<code>[Service]</code> 加 <code>Nice=15</code>（用 <code>systemctl edit 名稱</code> 做 drop-in 也可以），再 <code>daemon-reload</code> 並 <code>restart</code>。用 <code>systemctl show -p Nice 名稱</code> 檢查。</li>
+          <li>如果要「永遠不要」讓某個多餘的服務跑起來，要的是 <code>systemctl disable --now 名稱</code>（停掉並取消開機啟動），不是 <code>kill</code>。<code>systemd-run</code> 做出來的臨時工作則不會在重開機後回來。</li>
+          <li>題目若要求「結束」多餘的程序，只 <code>kill</code> 是對的；若那是個服務，要想想它會不會被 <code>Restart=</code> 又拉起來（見 <a href="O2.html">O2</a>）。</li>
+        </ul>
+        <p>本站實測：重開機後 <code>batchjob</code> 仍是 enabled、active，<code>NI</code> 欄仍是 15；<code>systemd-run</code> 造的臨時工作都不在了。</p>
+
+        <h2 id="trouble">6. 常見錯誤</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th>現象</th><th>原因與處理</th></tr></thead>
+          <tbody>
+            <tr><td><code>free</code> 的 <code>free</code> 欄很小，擔心記憶體不夠</td><td>Linux 會把空閒的記憶體拿去當檔案快取（<code>buff/cache</code>），需要時再讓出來。要看 <code>available</code> 欄。實測開機後 <code>free</code> 只有 160 MiB，<code>available</code> 卻有 606 MiB。</td></tr>
+            <tr><td><code>renice: failed to set priority … Permission denied</code></td><td>一般帳號只能把 nice 往大調（更客氣），要調小或調別人的程序要 root（<code>sudo renice …</code>）。</td></tr>
+            <tr><td>把名稱寫進答案檔，內容有 <code>+</code> 或被截短（<code>reportg+</code>）</td><td>抄了 <code>top</code> 的 <code>COMMAND</code> 欄。改用 <code>ps -eo comm --sort=-rss | sed -n 2p</code>；名稱超過 15 個字元時用 <code>ps -eo args</code> 看完整的。</td></tr>
+            <tr><td>負載很高，但 <code>top</code> 沒看到哪個程序吃 CPU</td><td>多半是在等磁碟：看 <code>top</code> 的 <code>wa</code> 或 <code>vmstat</code> 的 <code>wa</code>，往磁碟查（<a href="S7.html">S7</a>）。也可能是程序卡在不可中斷的等待（<code>ps</code> 的 <code>STAT</code> 欄是 <code>D</code>），要找出它在等什麼。</td></tr>
+            <tr><td><code>kill</code> 之後程序還在、或過一下又出現</td><td>程式不理 SIGTERM 時改用 <code>kill -9</code>；也可能是服務的 <code>Restart=</code> 把它拉回來，要 <code>systemctl stop</code> 服務才對（見 <a href="O2.html">O2</a>）。</td></tr>
+            <tr><td><code>pkill 名稱</code> 把名稱相近的程序也殺了</td><td><code>pkill</code> 預設是部分比對。一律加 <code>-x</code>。</td></tr>
+            <tr><td><code>ps</code> 的 <code>%CPU</code> 看起來很低，但 <code>top</code> 顯示很高</td><td><code>ps</code> 的 <code>%CPU</code> 是「從程序開始到現在的平均」，剛啟動的程序數字偏低；<code>top</code> 是這一刻的使用率。找「現在誰最忙」看 <code>top</code>。</td></tr>
+            <tr><td>程序憑空消失，沒人動過</td><td>可能被 OOM killer 殺了。<code>journalctl -k --no-pager | grep -i "killed process"</code> 看時間與名稱對不對得上。</td></tr>
+          </tbody>
+        </table></div>
+
+        <h2 id="docs">7. 考場上查哪裡</h2>
+        <ul>
+          <li><code>man top</code>（man 是指令的說明手冊，打 <code>man 名稱</code> 就能看）：搜尋 <code>us</code>、<code>wa</code> 等欄位的意思，以及互動時可以按哪些鍵（在 man 裡搜尋 <code>COMMANDS</code>）。</li>
+          <li><code>man free</code>、<code>man vmstat</code>：每一欄的說明，<code>vmstat</code> 的 man 最下面有 <code>FIELD DESCRIPTION</code>。</li>
+          <li><code>man ps</code>：搜尋 <code>STANDARD FORMAT SPECIFIERS</code> 找 <code>rss</code>、<code>ni</code>、<code>comm</code> 等欄位名稱，<code>--sort</code> 的用法在 <code>PROCESS SELECTION</code> 之後。</li>
+          <li><code>man renice</code>、<code>man nice</code>、<code>man pkill</code>。</li>
+          <li><code>top</code> 畫面裡按 <code>h</code>，會顯示按鍵說明。</li>
+        </ul>
+        <h3>延伸閱讀（考試時不能用，平常學習用）</h3>
+        <ul>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man1/top.1.html" target="_blank" rel="noopener">Ubuntu man page：top(1) 即時看程序</a></li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man1/free.1.html" target="_blank" rel="noopener">Ubuntu man page：free(1) 看記憶體</a></li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man8/vmstat.8.html" target="_blank" rel="noopener">Ubuntu man page：vmstat(8) 虛擬記憶體與 CPU 統計</a></li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man1/renice.1.html" target="_blank" rel="noopener">Ubuntu man page：renice(1) 調整執行中程序的優先權</a></li>
+          <li><a href="https://documentation.ubuntu.com/server/explanation/performance/" target="_blank" rel="noopener">Ubuntu Server 文件：效能調校概觀</a></li>
+        </ul>
+
+        <h2 id="rhel">8. RHEL 系差異</h2>
+        <div class="box box--rhel"><span class="box__label">RHEL／Rocky／Alma 9 跟 Ubuntu 不一樣的地方</span>
+          <ul>
+            <li><code>top</code>、<code>free</code>、<code>vmstat</code>、<code>ps</code>、<code>renice</code>、<code>kill</code> 都來自 procps-ng 與 util-linux，用法與輸出欄位相同。</li>
+            <li>Ubuntu 24.04 的雲端映像預設就有 <code>htop</code>、<code>vmstat</code>、<code>iostat</code>、<code>sar</code>（實測）。RHEL 系不一定預裝。Fedora 45 實測：雲端映像只有 <code>vmstat</code>（procps-ng），<code>htop</code>、<code>iostat</code>、<code>sar</code> 都沒有，要 <code>dnf install htop sysstat</code>（<code>iostat</code>、<code>sar</code> 在 sysstat 裡）。考場上用 <code>top</code> 就夠，不要依賴 <code>htop</code>。</li>
+            <li>OOM killer 與紀錄的字樣由核心決定，兩邊一樣。要查重開機前的紀錄，先確認 <code>/var/log/journal</code> 存不存在：存在才會留在硬碟上。Fedora 45 實測：這個資料夾存在；RHEL 9 依官方文件，用同一個方法確認。</li>
+          </ul>
+        </div>
+
+        <h2 id="quiz">9. 自我檢查</h2>
+        <div class="quiz">
+          <details><summary>一台 1 顆 CPU 的機器，<code>uptime</code> 顯示負載 <code>4.20, 3.90, 2.10</code>，這代表什麼？</summary><p>最近 1 分鐘平均有 4 個以上的程序想用 CPU，但 CPU 只有 1 顆，表示有程序在排隊，機器明顯過載。三個數字依序是 1、5、15 分鐘的平均，由大到小代表情況正在變糟。</p></details>
+          <details><summary>題目要「找出佔最多實體記憶體的程序」，用哪個指令排序、看哪一欄？</summary><p><code>ps -eo pid,%mem,rss,comm --sort=-rss</code>，看 <code>rss</code> 欄（也可以用 <code>top</code> 按 <code>M</code> 看 <code>RES</code> 欄）。名稱寫完整的，別抄 top 被截短的名稱。</p></details>
+          <details><summary>要讓不能停的批次程序 <code>nightly</code> 讓出 CPU，該用哪個指令？一般帳號可以把 nice 值從 10 調回 5 嗎？</summary><p><code>renice -n 15 -p $(pgrep -x nightly)</code>（不要用 <code>kill</code>，它不能停）。一般帳號只能往大調，從 10 調回 5 會被拒絕（<code>Permission denied</code>），要用 root。</p></details>
+        </div>
+
+        <h2 id="practice">10. 去練習</h2>
+        <p>下面的題目會開一台 Ubuntu，裡面有一個吃 CPU 的批次程序和一個多餘的吃記憶體程序。你要調低前者的優先權、找出並結束後者。</p>
+        <div class="related" id="related"></div>
+        <div class="note__next" id="note-next"></div>
+      </article>
+    </div>
+  </main>
+
+  <footer class="footer">
+    <div class="footer__inner">
+      本筆記依 procps-ng 4.0.4 與 systemd 255（Ubuntu 24.04）的 man page 與實機操作撰寫，2026-12-10 在 Ubuntu 24.04 測試機執行過全部標示的指令（含真的把記憶體用光、觀察 OOM killer），並重開機檢查服務與 nice 值仍然有效。<code>top</code> 的互動按鍵（P、M、1、q）在測試機用 tmux 實際按過。本站為個人練習用途，與 Linux Foundation、Canonical、Red Hat 無關。
+    </div>
+  </footer>
+</body>
+</html>

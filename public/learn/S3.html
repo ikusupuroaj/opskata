@@ -1,0 +1,359 @@
+<!doctype html>
+<!-- 學習筆記 S3：檔案系統。指令區塊標 data-run 的會由 scripts/run-note.js 抽出來在 Ubuntu 24.04 測試機上實際執行。 -->
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>S3 檔案系統｜基礎學習｜opskata 維運修煉場</title>
+  <link rel="icon" href="../assets/img/terminal-window.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../assets/css/style.css">
+  <script src="../assets/js/theme.js"></script>
+  <script src="../assets/js/lfcs.js" defer></script>
+  <script src="../assets/js/progress.js" defer></script>
+  <script src="../assets/js/note.js" defer></script>
+</head>
+<body>
+  <header class="nav">
+    <div class="nav__inner">
+      <a class="nav__brand" href="../"><span class="nav__dot" aria-hidden="true"></span>opskata 維運修煉場</a>
+      <span class="pill">預覽版</span>
+      <nav class="nav__menu" aria-label="主選單">
+        <a class="nav__link" href="./" aria-current="page">基礎學習</a>
+        <a class="nav__link" href="../practice.html">題目練習</a>
+        <a class="nav__link" href="../exam.html">模擬考</a>
+      </nav>
+      <span class="nav__spacer"></span>
+    </div>
+  </header>
+
+  <main class="page">
+    <div class="note-layout">
+      <nav class="note-toc" id="note-toc" aria-label="本頁目錄"></nav>
+      <article class="note" data-comp="S3">
+        <p class="note__crumb"><a href="./">基礎學習</a> › 儲存</p>
+        <h1 class="note__title">檔案系統：格式化、掛載、檢查與排錯</h1>
+        <p class="note__en">S3 · Create, manage, and troubleshoot filesystems</p>
+        <div class="note__meta"><span class="pill">儲存・權重 20%</span><span class="pill">Ubuntu 24.04 實測</span><span class="pill">約 20 分鐘</span></div>
+
+        <h2 id="exam">1. 這項能力考什麼</h2>
+        <p>一顆新磁碟拿到手，是不能直接存檔案的，要先「格式化」：在上面建立一種檔案系統（file system，規定資料怎麼編號、怎麼找的格式），然後把它接到某個資料夾，才能開始用。這一項考的就是這整套流程，加上出問題時怎麼找原因、怎麼修。</p>
+        <p>實考題目是英文，通常長這樣：</p>
+        <ul>
+          <li>「把新磁碟格式化成 ext4，標籤（label）設為 <code>WEBDATA</code>，用 UUID 掛到 <code>/srv/web</code>，並加上 <code>noexec</code> 選項，重開機後要自動掛上」。</li>
+          <li>「把另一顆磁碟格式化成 xfs，掛到某個目錄，加上 <code>noatime</code>」。</li>
+          <li>「某個檔案系統掛不上去／重開機卡住，找出原因並修好」。</li>
+        </ul>
+        <p>看到下列字眼就是這一項：</p>
+        <ul>
+          <li><code>format</code>、<code>create a filesystem</code>、<code>mkfs</code>（格式化）</li>
+          <li><code>label</code>、<code>UUID</code>（用名稱或識別碼來指定磁碟）</li>
+          <li><code>mount options</code>、<code>noexec</code>、<code>nosuid</code>、<code>nodev</code>、<code>noatime</code>、<code>ro</code>（掛載選項，下一段會一一解釋）</li>
+          <li><code>fsck</code>、<code>repair</code>、<code>check</code>（檢查與修復）</li>
+          <li><code>No space left on device</code>、<code>wrong fs type</code>、<code>target is busy</code>（常見的錯誤訊息）</li>
+        </ul>
+        <p>批改只看結果：檔案系統類型、標籤、掛載點、掛載選項是否正確，以及重開機後還在不在。</p>
+
+        <h2 id="concept">2. 觀念</h2>
+        <p>可以把空白的磁碟想成一本沒有畫格線的筆記本：能寫，但沒有目錄、頁碼，之後找不到東西。格式化就是先畫好格線、編好頁碼、留一頁當目錄。畫格線的方式不只一種，每一種叫一個檔案系統，常見的是 <strong>ext4</strong> 與 <strong>xfs</strong>。</p>
+        <p>檔案系統建好之後，裡面有幾個重要的部分：</p>
+        <ul>
+          <li><strong>superblock</strong>：整個檔案系統的總資訊（類型、大小、UUID、標籤…），像目錄頁。</li>
+          <li><strong>inode</strong>：每個檔案一張的「名片」，記錄大小、擁有者、權限、資料放在哪裡，但不含檔名。</li>
+          <li><strong>資料區塊</strong>：真正放檔案內容的地方。</li>
+        </ul>
+        <p>inode 的數量在格式化時就決定了。檔案多到把 inode 用完，即使資料區塊還有空位，也一樣會寫入失敗（第 6 段會講怎麼看）。</p>
+        <figure class="fig">
+          <div class="fig__wrap">
+<svg viewBox="0 0 736 300" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="fs-path-title fs-path-desc">
+<title id="fs-path-title">從空磁碟到可以使用的資料夾</title>
+<desc id="fs-path-desc">兩顆空磁碟各自用 mkfs 格式化成 ext4 與 xfs 檔案系統，再用 mount 接到 /srv/web 與 /srv/fast 兩個掛載點；/etc/fstab 記錄這個掛載動作，讓開機時自動重做。</desc>
+<defs><marker id="fs-path-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head" points="0 0, 8 3, 0 6"/></marker></defs>
+<line class="dg-line" x1="192" y1="52" x2="270" y2="52" marker-end="url(#fs-path-arrow)"/>
+<line class="dg-line" x1="464" y1="52" x2="542" y2="52" marker-end="url(#fs-path-arrow)"/>
+<line class="dg-line" x1="192" y1="252" x2="270" y2="252" marker-end="url(#fs-path-arrow)"/>
+<line class="dg-line" x1="464" y1="252" x2="542" y2="252" marker-end="url(#fs-path-arrow)"/>
+<line class="dg-line" x1="640" y1="124" x2="640" y2="82" marker-end="url(#fs-path-arrow)"/>
+<line class="dg-line" x1="640" y1="180" x2="640" y2="222" marker-end="url(#fs-path-arrow)"/>
+<rect class="dg-mask" x="214" y="26" width="34" height="16" rx="2"/><text class="dg-label" x="231" y="39" text-anchor="middle">格式化</text>
+<rect class="dg-mask" x="494" y="26" width="24" height="16" rx="2"/><text class="dg-label" x="506" y="39" text-anchor="middle">掛載</text>
+<rect class="dg-mask" x="214" y="226" width="34" height="16" rx="2"/><text class="dg-label" x="231" y="239" text-anchor="middle">格式化</text>
+<rect class="dg-mask" x="494" y="226" width="24" height="16" rx="2"/><text class="dg-label" x="506" y="239" text-anchor="middle">掛載</text>
+<rect class="dg-mask" x="0" y="24" width="192" height="56" rx="6"/><rect class="dg-store" x="0" y="24" width="192" height="56" rx="6"/>
+<text class="dg-name" x="96" y="48" text-anchor="middle">空磁碟 1</text><text class="dg-sub" x="96" y="66" text-anchor="middle">/dev/loop10</text>
+<rect class="dg-mask" x="272" y="24" width="192" height="56" rx="6"/><rect class="dg-box" x="272" y="24" width="192" height="56" rx="6"/>
+<text class="dg-name" x="368" y="48" text-anchor="middle">ext4 檔案系統</text><text class="dg-sub" x="368" y="66" text-anchor="middle">LABEL、UUID</text>
+<rect class="dg-mask" x="544" y="24" width="192" height="56" rx="6"/><rect class="dg-box" x="544" y="24" width="192" height="56" rx="6"/>
+<text class="dg-name" x="640" y="48" text-anchor="middle">/srv/web</text><text class="dg-sub" x="640" y="66" text-anchor="middle">掛載點（資料夾）</text>
+<rect class="dg-mask" x="272" y="124" width="464" height="56" rx="6"/><rect class="dg-focal" x="272" y="124" width="464" height="56" rx="6"/>
+<text class="dg-name" x="504" y="148" text-anchor="middle">/etc/fstab</text><text class="dg-sub" x="504" y="166" text-anchor="middle">開機時自動重做「掛載」這一步</text>
+<rect class="dg-mask" x="0" y="224" width="192" height="56" rx="6"/><rect class="dg-store" x="0" y="224" width="192" height="56" rx="6"/>
+<text class="dg-name" x="96" y="248" text-anchor="middle">空磁碟 2</text><text class="dg-sub" x="96" y="266" text-anchor="middle">/dev/loop11</text>
+<rect class="dg-mask" x="272" y="224" width="192" height="56" rx="6"/><rect class="dg-box" x="272" y="224" width="192" height="56" rx="6"/>
+<text class="dg-name" x="368" y="248" text-anchor="middle">xfs 檔案系統</text><text class="dg-sub" x="368" y="266" text-anchor="middle">LABEL、UUID</text>
+<rect class="dg-mask" x="544" y="224" width="192" height="56" rx="6"/><rect class="dg-box" x="544" y="224" width="192" height="56" rx="6"/>
+<text class="dg-name" x="640" y="248" text-anchor="middle">/srv/fast</text><text class="dg-sub" x="640" y="266" text-anchor="middle">掛載點（資料夾）</text>
+<text class="dg-note" x="0" y="144">裝置名稱可能會變，</text><text class="dg-note" x="0" y="162">UUID 不會變。</text>
+</svg>
+          </div>
+          <figcaption>圖 1　一顆磁碟要先格式化出檔案系統，再掛到資料夾才能用。只用 <code>mount</code> 掛上去，重開機就不見了，所以要把這一步寫進 fstab。</figcaption>
+        </figure>
+        <p>「掛載」（mount）就是把檔案系統接到目錄樹的某個資料夾上，那個資料夾叫<strong>掛載點</strong>，之後進到這個資料夾，看到的就是那顆磁碟的內容。</p>
+        <p>指定「要掛哪一顆」有三種寫法，指的是同一顆磁碟，只是穩定度不同：</p>
+        <div class="table-wrap"><table>
+          <thead><tr><th>寫法</th><th>例子</th><th>特色</th></tr></thead>
+          <tbody>
+            <tr><td>裝置名稱</td><td><code>/dev/sdb</code></td><td>最直覺，但磁碟的插入順序變了，名字就會變（原本的 <code>sdb</code> 可能變成 <code>sdc</code>），掛錯磁碟。</td></tr>
+            <tr><td>UUID</td><td><code>UUID=4434…</code></td><td>格式化時隨機產生、全世界幾乎不會重複，寫在檔案系統自己裡面。不管磁碟排第幾，都找得到。<strong>題目要求「用 UUID」就用這個。</strong></td></tr>
+            <tr><td>LABEL</td><td><code>LABEL=WEBDATA</code></td><td>人自己取的名字，好記，但兩顆磁碟取同名就會混淆。</td></tr>
+          </tbody>
+        </table></div>
+        <p>ext4 與 xfs 都是「有日誌」的檔案系統：寫入前先把要做的事記在日誌上，萬一斷電，重開機後照日誌補完或復原，不會留下做到一半的壞資料。兩者差別如下：</p>
+        <div class="table-wrap"><table>
+          <thead><tr><th></th><th>ext4</th><th>xfs</th></tr></thead>
+          <tbody>
+            <tr><td>預設</td><td>Ubuntu 預設</td><td>RHEL 系預設</td></tr>
+            <tr><td>加大</td><td>可以，掛著就能加（<code>resize2fs</code>）</td><td>可以，掛著就能加（<code>xfs_growfs</code>）</td></tr>
+            <tr><td>縮小</td><td>可以，要先卸載</td><td><strong>不行</strong></td></tr>
+            <tr><td>標籤長度上限</td><td>16 字元</td><td>12 字元</td></tr>
+            <tr><td>檢查與修復</td><td><code>e2fsck</code>（即 <code>fsck.ext4</code>）</td><td><code>xfs_repair</code></td></tr>
+            <tr><td>改標籤</td><td><code>e2label</code>、<code>tune2fs -L</code></td><td><code>xfs_admin -L</code></td></tr>
+          </tbody>
+        </table></div>
+        <p>掛載時還可以帶「選項」（<code>-o</code> 之後，或寫在 fstab 第四欄）來調整行為。考試最常出現這幾個：</p>
+        <div class="table-wrap"><table>
+          <thead><tr><th>選項</th><th>意思</th></tr></thead>
+          <tbody>
+            <tr><td><code>defaults</code></td><td>一組預設值：可讀寫、允許執行程式、開機自動掛上等。要再加別的選項就接在後面，用逗號隔開，不要加空白。</td></tr>
+            <tr><td><code>noexec</code></td><td>這個檔案系統裡的程式不能被執行。放使用者上傳的資料時，可以防止有人丟個程式進來就跑。</td></tr>
+            <tr><td><code>nosuid</code></td><td>不認程式上的 setuid／setgid 標記（那個標記會讓程式用擁有者的身分執行，常被拿來提升權限）。</td></tr>
+            <tr><td><code>nodev</code></td><td>不把裡面的「裝置檔」當裝置。一般資料磁碟本來就不該有裝置檔。</td></tr>
+            <tr><td><code>noatime</code></td><td>不要記錄每個檔案「最後被讀取的時間」。省掉一堆小量的寫入，讀很多檔案的伺服器常用。</td></tr>
+            <tr><td><code>ro</code></td><td>唯讀。</td></tr>
+            <tr><td><code>nofail</code></td><td>這顆磁碟開機時找不到，也不要卡住開機。放外接或可能拔掉的磁碟用。</td></tr>
+          </tbody>
+        </table></div>
+
+        <h2 id="commands">3. 常用指令與設定檔</h2>
+        <p>下表的 <code>/dev/sdb</code> 是範例，實際以 <code>lsblk</code> 看到的名稱為準。</p>
+        <div class="table-wrap"><table>
+          <thead><tr><th>要做的事</th><th>指令</th></tr></thead>
+          <tbody>
+            <tr><td>看磁碟、檔案系統類型、UUID</td><td><code>lsblk -f</code>、<code>blkid /dev/sdb</code></td></tr>
+            <tr><td>格式化成 ext4（可同時貼標籤）</td><td><code>mkfs.ext4 -L WEBDATA /dev/sdb</code></td></tr>
+            <tr><td>格式化成 xfs</td><td><code>mkfs.xfs -L FASTDATA /dev/sdb</code>（已有檔案系統時要加 <code>-f</code> 強制覆蓋，資料會被清掉）</td></tr>
+            <tr><td>只查 UUID</td><td><code>blkid -s UUID -o value /dev/sdb</code></td></tr>
+            <tr><td>改標籤</td><td>ext4：<code>e2label /dev/sdb 新名稱</code>；xfs：<code>xfs_admin -L 新名稱 /dev/sdb</code></td></tr>
+            <tr><td>手動掛載、卸載</td><td><code>mount /dev/sdb /srv/web</code>、<code>umount /srv/web</code></td></tr>
+            <tr><td>掛載時帶選項</td><td><code>mount -o noexec /dev/sdb /srv/web</code></td></tr>
+            <tr><td>不卸載、直接改選項</td><td><code>mount -o remount,noexec /srv/web</code></td></tr>
+            <tr><td>看目前掛載狀況</td><td><code>findmnt</code>、<code>findmnt /srv/web</code>、<code>df -hT</code></td></tr>
+            <tr><td>檢查 ext4（只看不改）</td><td><code>e2fsck -f -n /dev/sdb</code>（要先卸載）</td></tr>
+            <tr><td>修復 ext4</td><td><code>e2fsck -f -y /dev/sdb</code>（要先卸載，<code>-y</code> 是一律回答「好」）</td></tr>
+            <tr><td>檢查／修復 xfs</td><td><code>xfs_repair -n /dev/sdb</code>（只看不改）、<code>xfs_repair /dev/sdb</code>（要先卸載）</td></tr>
+            <tr><td>查誰在占用掛載點</td><td><code>fuser -vm /srv/web</code>、<code>lsof /srv/web</code></td></tr>
+            <tr><td>看 inode 與空間用量</td><td><code>df -i</code>（inode）、<code>df -h</code>（空間）、<code>du -sh 資料夾</code>（某個資料夾佔多少）</td></tr>
+            <tr><td>加大／縮小</td><td>ext4：<code>resize2fs /dev/sdb [大小]</code>；xfs：<code>xfs_growfs /掛載點</code>（只能加大）。在 LVM 上用 <code>lvextend -r</code> 會一起處理（見 S1）。</td></tr>
+          </tbody>
+        </table></div>
+        <p>設定檔只需要記 <code>/etc/fstab</code>。第一欄也可以寫標籤，例如 <code>LABEL=WEBDATA /srv/web ext4 defaults,noexec 0 2</code>（標籤不能重複，穩定度不如 UUID）。每一行六欄，用空白隔開：</p>
+<pre>UUID=4434728c-…  /srv/web  ext4  defaults,noexec  0  2
+   ①裝置          ②掛載點   ③類型   ④選項          ⑤  ⑥</pre>
+        <p>⑤ 是 dump（舊式備份工具用的，現在一律寫 0）；⑥ 是開機時 fsck 檢查的順序：根目錄寫 1，其他需要檢查的寫 2，不檢查寫 0。xfs 不靠開機時的 fsck，慣例寫 0。</p>
+
+        <h2 id="steps">4. 實作步驟</h2>
+        <p>下面用本站練習機的兩顆練習磁碟 <code>/dev/loop10</code>、<code>/dev/loop11</code>（各 1 GB）示範。真實主機上換成 <code>lsblk</code> 看到的新磁碟；實考常見的是先切好的分割區（例如 <code>/dev/sdb1</code>），格式化的對象就是那個分割區，怎麼切分割區見 S1。想看檔案系統的詳細資訊，ext4 用 <code>tune2fs -l 裝置</code>，xfs 用 <code>xfs_info 掛載點</code>。全部以 root（系統管理員帳號）執行，先打 <code>sudo -i</code> 切換成 root。</p>
+        <h3>4-1 格式化成 ext4，貼上標籤</h3>
+        <p><code>mkfs.ext4 -L WEBDATA</code> 在 <code>/dev/loop10</code> 建立 ext4 檔案系統，同時把標籤設成 <code>WEBDATA</code>。輸出會列出建立了多少區塊、inode。接著用 <code>blkid</code> 與 <code>lsblk -f</code> 兩種方式確認：成功的樣子是 <code>TYPE="ext4"</code>、<code>LABEL="WEBDATA"</code>，並且有一串 UUID。中間的 <code>udevadm settle</code> 是等系統把「新磁碟的資料」更新完，不加的話 <code>lsblk -f</code> 有時會來不及更新，欄位是空的（原因見第 6 段）。</p>
+<pre data-run><code>mkfs.ext4 -L WEBDATA /dev/loop10
+blkid /dev/loop10
+udevadm settle
+lsblk -f /dev/loop10</code></pre>
+        <h3>4-2 格式化成 xfs</h3>
+        <p>xfs 的格式化指令是 <code>mkfs.xfs</code>。Ubuntu 24.04 的 xfs 工具不讓你建立小於 300 MB 的 xfs（S1 有實測），這裡的 1 GB 沒問題。</p>
+<pre data-run><code>mkfs.xfs -L FASTDATA /dev/loop11
+blkid /dev/loop11
+udevadm settle
+lsblk -f /dev/loop10 /dev/loop11</code></pre>
+        <h3>4-3 用 UUID 寫進 fstab 並掛載</h3>
+        <p>下面八行依序做的事：建立兩個掛載點資料夾；用 <code>blkid -s UUID -o value</code> 取出 UUID（<code>-o value</code> 讓它只印值，不要前面的欄位名稱），組成 fstab 的一行附加進去：ext4 那顆加 <code>noexec</code>，xfs 那顆加 <code>noatime</code>；<code>systemctl daemon-reload</code> 通知 systemd（管理開機與服務的程式）重新讀取 fstab；<code>mount -a</code> 照 fstab 把所有該掛的都掛上；最後列出結果。成功的樣子是 <code>mount -a</code> 沒有任何輸出，最後的列表裡 <code>/srv/web</code> 的選項有 <code>noexec</code>，<code>/srv/fast</code> 的選項有 <code>noatime</code>。</p>
+<pre data-run><code>mkdir -p /srv/web /srv/fast
+echo "UUID=$(blkid -s UUID -o value /dev/loop10) /srv/web ext4 defaults,noexec 0 2" &gt;&gt; /etc/fstab
+echo "UUID=$(blkid -s UUID -o value /dev/loop11) /srv/fast xfs defaults,noatime 0 0" &gt;&gt; /etc/fstab
+systemctl daemon-reload
+mount -a
+tail -2 /etc/fstab
+findmnt -rn -o TARGET,FSTYPE,OPTIONS | grep '^/srv/'
+df -hT /srv/web /srv/fast</code></pre>
+        <p><code>df</code> 顯示的大小會比 1 GB 小一點（ext4 約 974M、xfs 約 960M），差的是檔案系統自己的管理資料（日誌、inode 表），不是做錯。</p>
+        <h3>4-4 驗證 noexec 真的有效</h3>
+        <p>把一個程式（<code>echo</code>，印出文字的小程式）複製進兩個磁碟，分別執行。<code>/srv/web</code> 有 <code>noexec</code>，應該被擋下來，出現 <code>Permission denied</code>；<code>/srv/fast</code> 沒有，可以正常執行。</p>
+<pre data-run><code>cp /bin/echo /srv/web/echo
+/srv/web/echo hi || echo "→ 被擋下來了，noexec 生效"
+cp /bin/echo /srv/fast/echo
+/srv/fast/echo "這邊沒有 noexec，可以執行"</code></pre>
+        <h3>4-5 改標籤</h3>
+        <p>標籤格式化之後也能改。下面在掛載中直接改（Ubuntu 24.04 的 <code>xfs_admin</code> 做得到，較舊的版本要先卸載），改完再用 <code>e2label</code>（不帶新名稱就是顯示目前的）和 <code>xfs_admin -l</code>（<code>-l</code> 是顯示標籤）直接問檔案系統。標籤只是名字，改了不會動到資料，也不影響用 UUID 寫的 fstab。這裡不用 <code>lsblk -f</code> 確認，因為它讀的是系統的快取，剛改完常常還是舊名稱（實測會看到改之前的 <code>WEBDATA</code>）。</p>
+<pre data-run><code>e2label /dev/loop10 APPDATA
+xfs_admin -L REPORTS /dev/loop11
+e2label /dev/loop10
+xfs_admin -l /dev/loop11</code></pre>
+        <h3>4-6 檢查檔案系統（要先卸載）</h3>
+        <p>檢查檔案系統前，一定要先卸載（<code>umount</code>，把它從資料夾上拆下來）。對一個正在使用的檔案系統做修復，可能反而把它弄壞。<code>e2fsck -f -n</code>：<code>-f</code> 是即使看起來正常也完整檢查一遍，<code>-n</code> 是只看不改（遇到問題一律回答「不」）。<code>xfs_repair -n</code> 同樣只看不改。兩者檢查完都沒有問題的話，ext4 最後一行是「檔案數／區塊數」的統計，xfs 最後一行是 <code>No modify flag set, skipping filesystem flush and exiting.</code>（意思是「沒有叫我修改，所以只檢查就結束」），中間沒有出現錯誤。檢查完用 <code>mount -a</code> 掛回來。</p>
+<pre data-run><code>umount /srv/web /srv/fast
+e2fsck -f -n /dev/loop10
+xfs_repair -n /dev/loop11 2&gt;&amp;1 | tail -3
+mount -a
+findmnt /srv/web
+findmnt /srv/fast</code></pre>
+        <p>真的有問題要修復時，把 <code>-n</code> 拿掉（<code>e2fsck -f -y /dev/loop10</code>、<code>xfs_repair /dev/loop11</code>）。如果 xfs 的日誌損壞到 <code>xfs_repair</code> 無法處理，才會用 <code>-L</code> 清掉日誌，那是最後手段，可能丟失最近的寫入，題目不太會考。</p>
+        <h3>4-7 掛載失敗時的排錯</h3>
+        <p>掛載出問題時，不要亂試，照下面的順序一關一關檢查。多數問題在前三關就解決了。</p>
+        <figure class="fig">
+          <div class="fig__wrap">
+<svg viewBox="0 0 736 288" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="fs-flow-title fs-flow-desc">
+<title id="fs-flow-title">掛載失敗時的檢查順序</title>
+<desc id="fs-flow-desc">依序檢查：blkid 看得到類型嗎，沒有就是還沒格式化；fstab 的 UUID 對嗎，不對就改；掛載點存在嗎，不存在就建立；三項都正常才懷疑檔案系統受損，用 fsck 或 xfs_repair。</desc>
+<defs><marker id="fs-flow-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head" points="0 0, 8 3, 0 6"/></marker></defs>
+<line class="dg-line" x1="152" y1="80" x2="202" y2="80" marker-end="url(#fs-flow-arrow)"/>
+<line class="dg-line" x1="356" y1="80" x2="406" y2="80" marker-end="url(#fs-flow-arrow)"/>
+<line class="dg-line" x1="560" y1="80" x2="606" y2="80" marker-end="url(#fs-flow-arrow)"/>
+<line class="dg-line" x1="76" y1="120" x2="76" y2="174" marker-end="url(#fs-flow-arrow)"/>
+<line class="dg-line" x1="280" y1="120" x2="280" y2="174" marker-end="url(#fs-flow-arrow)"/>
+<line class="dg-line" x1="484" y1="120" x2="484" y2="174" marker-end="url(#fs-flow-arrow)"/>
+<rect class="dg-mask" x="166" y="52" width="24" height="16" rx="2"/><text class="dg-label" x="178" y="65" text-anchor="middle">有</text>
+<rect class="dg-mask" x="370" y="52" width="24" height="16" rx="2"/><text class="dg-label" x="382" y="65" text-anchor="middle">對</text>
+<rect class="dg-mask" x="574" y="52" width="24" height="16" rx="2"/><text class="dg-label" x="586" y="65" text-anchor="middle">有</text>
+<rect class="dg-mask" x="86" y="140" width="36" height="16" rx="2"/><text class="dg-label" x="104" y="153" text-anchor="middle">沒有</text>
+<rect class="dg-mask" x="290" y="140" width="36" height="16" rx="2"/><text class="dg-label" x="308" y="153" text-anchor="middle">不對</text>
+<rect class="dg-mask" x="494" y="140" width="36" height="16" rx="2"/><text class="dg-label" x="512" y="153" text-anchor="middle">沒有</text>
+<polygon class="dg-mask" points="0,80 76,40 152,80 76,120"/><polygon class="dg-box" points="0,80 76,40 152,80 76,120"/>
+<text class="dg-name" x="76" y="84" text-anchor="middle">blkid 有 TYPE？</text>
+<polygon class="dg-mask" points="204,80 280,40 356,80 280,120"/><polygon class="dg-box" points="204,80 280,40 356,80 280,120"/>
+<text class="dg-name" x="280" y="84" text-anchor="middle">fstab UUID 對？</text>
+<polygon class="dg-mask" points="408,80 484,40 560,80 484,120"/><polygon class="dg-box" points="408,80 484,40 560,80 484,120"/>
+<text class="dg-name" x="484" y="84" text-anchor="middle">掛載點存在？</text>
+<rect class="dg-mask" x="0" y="176" width="152" height="56" rx="6"/><rect class="dg-box" x="0" y="176" width="152" height="56" rx="6"/>
+<text class="dg-name" x="76" y="200" text-anchor="middle">還沒格式化</text><text class="dg-sub" x="76" y="218" text-anchor="middle">lsblk、mkfs</text>
+<rect class="dg-mask" x="204" y="176" width="152" height="56" rx="6"/><rect class="dg-box" x="204" y="176" width="152" height="56" rx="6"/>
+<text class="dg-name" x="280" y="200" text-anchor="middle">改 fstab 那一行</text><text class="dg-sub" x="280" y="218" text-anchor="middle">UUID 用 blkid 查</text>
+<rect class="dg-mask" x="408" y="176" width="152" height="56" rx="6"/><rect class="dg-box" x="408" y="176" width="152" height="56" rx="6"/>
+<text class="dg-name" x="484" y="200" text-anchor="middle">建立資料夾</text><text class="dg-sub" x="484" y="218" text-anchor="middle">mkdir -p</text>
+<rect class="dg-mask" x="608" y="52" width="128" height="56" rx="6"/><rect class="dg-focal" x="608" y="52" width="128" height="56" rx="6"/>
+<text class="dg-name" x="672" y="76" text-anchor="middle">檔案系統受損</text><text class="dg-sub" x="672" y="94" text-anchor="middle">fsck、xfs_repair</text>
+<text class="dg-note" x="0" y="268">每一關都先看錯誤訊息怎麼說，再對照這張圖。</text>
+</svg>
+          </div>
+          <figcaption>圖 2　掛載失敗的檢查順序。越左邊的問題越常見、越容易確認，三關都通過了才輪到最右邊的「檔案系統受損」。</figcaption>
+        </figure>
+        <p>第一種：類型寫錯。<code>/dev/loop10</code> 其實是 ext4，卻用 <code>-t xfs</code> 去掛，會出現 <code>wrong fs type, bad option, bad superblock</code>。這句訊息把好幾種可能全列出來，其實最常見就是「類型不對」，用 <code>blkid</code> 看真正的類型就知道了（要先卸載：掛載中的磁碟再掛一次，會得到 <code>already mounted</code> 的另一種錯誤）。最後的 <code>mount -a</code> 把 <code>/srv/web</code> 掛回來：</p>
+<pre data-run><code>umount /srv/web
+mount -t xfs /dev/loop10 /mnt || true
+blkid -s TYPE -o value /dev/loop10
+mount -a</code></pre>
+        <p>下面的區塊會用到幾個符號：<code>&amp;</code> 放在指令最後，意思是「丟到背景去執行」，不用等它結束；<code>$!</code> 是最後一個背景程式的 PID；<code>|| true</code> 是「前面的指令失敗也沒關係，繼續往下」，只在示範故意出錯時用；<code>2&gt;&amp;1</code> 是把錯誤訊息也併進一般輸出，這樣才能一起交給後面的 <code>tail</code> 或 <code>grep</code> 處理。</p>
+        <p>第二種：卸載時出現 <code>target is busy</code>，代表還有程式在用這個檔案系統（甚至只是某個程式的所在位置在裡面）。下面故意讓一個 <code>sleep</code> 程式待在 <code>/srv/web</code> 裡，再嘗試卸載，會被擋下。<code>fuser -vm</code> 列出占用的程序，ACCESS 欄的 <code>c</code> 代表它的目前所在資料夾（current directory）在這裡。找到之後結束它（<code>kill</code>），再卸載就成功。</p>
+<pre data-run><code>cd /srv/web
+sleep 600 &amp;
+pid=$!
+cd /
+umount /srv/web || true
+fuser -vm /srv/web || true
+kill $pid
+sleep 1
+umount /srv/web
+mount -a
+findmnt /srv/web</code></pre>
+        <p>第三種：fstab 寫錯。故意寫一行不存在的 UUID，<code>mount -a</code> 會告訴你找不到。<code>findmnt --verify</code> 專門檢查 fstab，會用 <code>[E]</code> 標出錯誤的那一行。找到之後把那一行刪掉（<code>sed -i</code> 直接修改檔案，<code>/srv\/bad/d</code> 的意思是刪除含有 <code>/srv/bad</code> 的那一行）。</p>
+<pre data-run><code>mkdir -p /srv/bad
+echo 'UUID=0000-bad /srv/bad ext4 defaults 0 2' &gt;&gt; /etc/fstab
+mount -a || true
+findmnt --verify || true
+sed -i '/\/srv\/bad/d' /etc/fstab
+systemctl daemon-reload
+mount -a &amp;&amp; echo "fstab 修好了"
+rmdir /srv/bad</code></pre>
+        <p>第四種：空間還有，卻寫不進去。先用 <code>df -h</code> 看空間，再用 <code>df -i</code> 看 inode。兩個都要看，因為任何一個用完都寫不進去：</p>
+<pre data-run><code>df -h /srv/web
+df -i /srv/web /srv/fast</code></pre>
+
+        <h2 id="persist">5. 讓設定撐過重開機</h2>
+        <ul>
+          <li>格式化的結果（類型、標籤、UUID）存在磁碟自己身上，重開機不會變。</li>
+          <li>掛載一定要寫進 <code>/etc/fstab</code>。只用 <code>mount</code> 掛，重開機就不見。</li>
+          <li>fstab 第一欄用 <code>UUID=</code>，磁碟順序變動時才不會掛錯。</li>
+          <li>改完 fstab 先 <code>systemctl daemon-reload</code>，再 <code>mount -a</code>。沒有任何輸出才代表沒寫錯。</li>
+          <li>fstab 寫錯會讓重開機卡在緊急模式（emergency mode，只開出最簡單的修復畫面）。實考是批改前重開機，所以每次改完都要用 <code>mount -a</code> 與 <code>findmnt --verify</code> 驗證。</li>
+          <li>可能被拔掉的磁碟（外接硬碟、網路磁碟）加上 <code>nofail</code>，找不到時才不會卡住開機。</li>
+        </ul>
+        <p>下面第一行檢查整份 fstab 有沒有錯；第二行模擬重開機：先卸載、再依 fstab 全部掛回來。沒有錯誤訊息，並且 <code>findmnt</code> 有列出兩個掛載點，就代表重開機後也會掛上。</p>
+<pre data-run><code>findmnt --verify
+umount /srv/web /srv/fast &amp;&amp; mount -a
+findmnt /srv/web
+findmnt /srv/fast</code></pre>
+        <p>以上實測在重開機後檢查過：兩個掛載都還在、選項（<code>noexec</code>、<code>noatime</code>）都在、標籤維持改過的 <code>APPDATA</code> 與 <code>REPORTS</code>。</p>
+
+        <h2 id="trouble">6. 常見錯誤</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th>現象</th><th>原因與處理</th></tr></thead>
+          <tbody>
+            <tr><td><code>mount: wrong fs type, bad option, bad superblock …</code></td><td>最常見是類型寫錯或磁碟根本還沒格式化。<code>blkid /dev/磁碟</code> 看真正的 TYPE：沒有輸出就是還沒格式化；有就把 fstab 或指令裡的類型改成它。</td></tr>
+            <tr><td><code>umount: … target is busy</code></td><td>有程式在使用。<code>fuser -vm /掛載點</code> 或 <code>lsof /掛載點</code> 找出是誰，結束它，或自己先 <code>cd</code> 離開那個資料夾。</td></tr>
+            <tr><td><code>mount: … can't find UUID=…</code></td><td>fstab 的 UUID 與磁碟實際的不符（打錯字、換過磁碟、重新格式化過，UUID 會變）。用 <code>blkid</code> 查正確的值，改 fstab。</td></tr>
+            <tr><td>重開機卡在緊急模式</td><td>fstab 有錯，或某個掛載找不到磁碟。能進救援畫面時，用 <code>journalctl -xb</code> 找原因，修好 <code>/etc/fstab</code> 後 <code>mount -a</code> 再重開機。要避免，就是每次改完都先 <code>mount -a</code>。</td></tr>
+            <tr><td><code>No space left on device</code>，但 <code>df -h</code> 還有空間</td><td>inode 用完了。<code>df -i</code> 確認 <code>IUse%</code> 是不是 100%；通常是某個資料夾塞了大量小檔案，清掉不要的。ext4 的 inode 數量格式化後就固定了；xfs 的 inode 是需要時才配置，比較不會遇到這個問題。</td></tr>
+            <tr><td><code>mkfs.xfs: … appears to contain an existing filesystem</code></td><td>磁碟上已經有檔案系統，mkfs 為了保護資料不肯覆蓋。確定不要舊資料，才加 <code>-f</code>（ext4 對應的是 <code>mkfs.ext4 -F</code>）。</td></tr>
+            <tr><td><code>mkfs.ext4</code> 說 <code>is mounted; will not make a filesystem here!</code></td><td>這顆磁碟正在被掛載，先 <code>umount</code>。</td></tr>
+            <tr><td><code>xfs_repair: … contains a mounted and writable filesystem</code></td><td>xfs_repair 不能對掛載中的檔案系統用。先 <code>umount</code> 再檢查。</td></tr>
+            <tr><td>標籤設太長（ext4 超過 16 字元、xfs 超過 12 字元）</td><td>ext4 會截斷並警告；xfs 直接報 <code>Invalid value … for -L option</code>。</td></tr>
+            <tr><td><code>lsblk -f</code> 的 TYPE、LABEL 欄是空的，或還是舊名稱</td><td><code>lsblk -f</code> 讀的是系統（udev）的快取，剛格式化或改標籤之後可能還沒更新。先 <code>udevadm settle</code>；要確實的答案，用 <code>blkid -p /dev/磁碟</code>（直接讀磁碟）或 <code>e2label</code>、<code>xfs_admin -l</code>。</td></tr>
+            <tr><td>掛好之後，一般使用者不能在裡面建檔案</td><td>新檔案系統的最上層資料夾擁有者是 root。要在<strong>掛載之後</strong>用 <code>chown</code>、<code>chmod</code> 設定（掛載前設在空資料夾上的權限，掛載後會被蓋過去）。</td></tr>
+          </tbody>
+        </table></div>
+
+        <h2 id="docs">7. 考場上查哪裡</h2>
+        <ul>
+          <li><code>man mount</code>：所有掛載選項（找「FILESYSTEM-INDEPENDENT MOUNT OPTIONS」那一節，用 <code>/noexec</code> 搜尋）；<code>man fstab</code>：六個欄位。</li>
+          <li><code>man mkfs.ext4</code>、<code>man mkfs.xfs</code>：格式化的選項（<code>-L</code> 標籤等）。</li>
+          <li><code>man e2fsck</code>、<code>man xfs_repair</code>：檢查與修復；<code>man tune2fs</code>、<code>man xfs_admin</code>：改標籤等屬性。</li>
+          <li><code>man blkid</code>、<code>man findmnt</code>：查 UUID 與掛載狀況。</li>
+        </ul>
+        <h3>延伸閱讀（考試時不能用，平常學習用）</h3>
+        <ul>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man8/mount.8.html" target="_blank" rel="noopener">Ubuntu man page：mount(8) 掛載與所有掛載選項</a></li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man5/fstab.5.html" target="_blank" rel="noopener">Ubuntu man page：fstab(5) 開機自動掛載的設定檔</a></li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man8/mkfs.ext4.8.html" target="_blank" rel="noopener">Ubuntu man page：mkfs.ext4(8) 建立 ext4 檔案系統</a></li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man8/xfs_repair.8.html" target="_blank" rel="noopener">Ubuntu man page：xfs_repair(8) 檢查與修復 xfs</a></li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man8/e2fsck.8.html" target="_blank" rel="noopener">Ubuntu man page：e2fsck(8) 檢查與修復 ext2/3/4</a></li>
+        </ul>
+
+        <h2 id="rhel">8. RHEL 系差異</h2>
+        <div class="box box--rhel"><span class="box__label">RHEL／Rocky／Alma 9 跟 Ubuntu 不一樣的地方</span>
+          <ul>
+            <li>預設檔案系統是 xfs（Ubuntu 預設 ext4）。所以 RHEL 的題目常直接指定 xfs，xfs 不能縮小的限制也更常被考到。</li>
+            <li><code>mkfs</code>、<code>mount</code>、<code>blkid</code>、<code>fstab</code>、<code>e2fsck</code>、<code>xfs_repair</code> 的用法與選項相同。</li>
+            <li>RHEL 開了 SELinux（強制存取控制）：新掛上的磁碟有時要處理安全標籤，才讓服務讀得到，這個在 O8 會講。Ubuntu 預設用的是 AppArmor，掛載一般資料磁碟時不需要額外處理。</li>
+          </ul>
+        </div>
+
+        <h2 id="quiz">9. 自我檢查</h2>
+        <div class="quiz">
+          <details><summary>為什麼 fstab 建議用 <code>UUID=</code> 而不是 <code>/dev/sdb</code>？</summary><p>裝置名稱依偵測順序而定，換了插槽或多加一顆磁碟，<code>sdb</code> 可能變成另一顆，就會掛錯。UUID 是檔案系統自己帶著的識別碼，不管排第幾都找得到同一顆。</p></details>
+          <details><summary>題目要你檢查一個 xfs 檔案系統是否有問題，但它正掛在 <code>/data</code>，要做什麼？</summary><p>先 <code>umount /data</code>，再 <code>xfs_repair -n /dev/磁碟</code>（只看不改）；有問題才去掉 <code>-n</code> 修復，最後 <code>mount -a</code> 掛回來。對掛載中的 xfs 執行 <code>xfs_repair</code> 會直接拒絕（加 <code>-n</code> 也一樣）。</p></details>
+          <details><summary>題目說「掛載後，這個目錄裡的程式不可以被執行」，怎麼做？要怎麼確認？</summary><p>fstab 的選項加 <code>noexec</code>（例如 <code>defaults,noexec</code>），<code>mount -a</code> 或 <code>mount -o remount,noexec 掛載點</code> 立即套用；用 <code>findmnt 掛載點</code> 看 OPTIONS 欄有 <code>noexec</code>，或複製一個程式進去執行，看會不會出現 <code>Permission denied</code>。</p></details>
+        </div>
+
+        <h2 id="practice">10. 去練習</h2>
+        <p>下面的題目會開一台有兩顆練習磁碟的 Ubuntu：一顆格式化成 ext4、一顆成 xfs，用 UUID 掛載並加上選項，重開機後再檢查一次。</p>
+        <div class="related" id="related"></div>
+        <div class="note__next" id="note-next"></div>
+      </article>
+    </div>
+  </main>
+
+  <footer class="footer">
+    <div class="footer__inner">
+      本筆記依 Ubuntu 24.04 的 e2fsprogs 1.47.0、xfsprogs 6.6 與 util-linux 的 man page 及實機操作撰寫，2026-12-09 在 Ubuntu 24.04 測試機執行過全部標示的指令。 本站為個人練習用途，與 Linux Foundation、Canonical、Red Hat 無關。
+    </div>
+  </footer>
+</body>
+</html>

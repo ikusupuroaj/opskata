@@ -53,7 +53,7 @@
       "detail": "找出 {{svc}}.service 起不來的原因並修正，讓它正常執行（curl http://127.0.0.1:{{port}}/ 有回應），而且開機會自動啟動。",
       "hints": [
         "先看服務狀態與錯誤訊息，再看服務紀錄（journal）找原因；不要急著改設定檔。",
-        "systemctl status {{svc}} 看 ExecStart 跑的是哪個檔、錯誤碼是什麼；journalctl -u {{svc}} 看細節。203/EXEC、Permission denied 通常代表那個檔案沒有執行權限，用 ls -l 確認。",
+        "systemctl status {{svc}} 看 ExecStart 跑的是哪個檔、錯誤碼是什麼。status=203/EXEC 代表 systemd 執行不了那個檔（常見是沒有執行權限），但 status 和 journalctl 不一定寫出原因：用 ls -l 看權限，或用 systemd-analyze verify 檢查單元檔，它會直接指出 Permission denied。",
         "sudo chmod +x /usr/local/bin/{{svc}} && sudo systemctl enable --now {{svc}} && sleep 1 && curl http://127.0.0.1:{{port}}/"
       ]
     },

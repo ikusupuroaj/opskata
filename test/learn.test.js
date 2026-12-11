@@ -75,3 +75,20 @@ for (const p of pages) {
     }
   });
 }
+
+// 實跑紀錄：每份筆記的指令都要在全新測試機實際跑過（scripts/note-vm.sh 成功時自動寫進 docs/note-runs.json）。
+// 紀錄的指紋和目前筆記指令不同＝改了指令卻沒重跑，這裡會失敗。
+test("每份筆記都有實跑紀錄，而且指令和實跑的版本相同", async () => {
+  const { noteHash } = await import("../scripts/record-note-run.js");
+  const logFile = path.join(ROOT, "docs", "note-runs.json");
+  const log = fs.existsSync(logFile) ? JSON.parse(fs.readFileSync(logFile, "utf8")) : {};
+  const problems = [];
+  for (const f of noteFiles) {
+    const id = f.replace(/\.html$/, "");
+    const r = log[id];
+    if (!r) { problems.push(`${id}：沒有實跑紀錄`); continue; }
+    if (r.result !== "pass") problems.push(`${id}：紀錄不是通過`);
+    if (r.hash !== noteHash(path.join(LEARN, f))) problems.push(`${id}：指令改過，要用 scripts/note-vm.sh 重跑（上次實跑 ${r.date}）`);
+  }
+  assert.deepEqual(problems, []);
+});

@@ -1,0 +1,373 @@
+{
+  "B1": {
+    "hash": "b4ecd4590b673d3a9da3200728fe6ba1a30ee4bd7f273ebb7f393df2df0357ff",
+    "date": "2026-12-10",
+    "image": "24.04",
+    "disks": "",
+    "preludes": [],
+    "afterReboot": "out=$(apropos -a copy files); grep -c \"^cp (1)\" <<<\"$out\"\ntest -f /var/cache/man/index.db || ls /var/cache/man | sed -n 1,3p\ntest \"$(man -w 5 passwd)\" = /usr/share/man/man5/passwd.5.gz",
+    "result": "pass"
+  },
+  "B2": {
+    "hash": "b481ab4d1fe46fd68e3f2d4688eb8781cd74289ae96cd4d75f13f284b3e2f3b5",
+    "date": "2026-12-10",
+    "image": "24.04",
+    "disks": "",
+    "preludes": [],
+    "afterReboot": "cd /root/b2-lab/project\ntest -L app-soft.conf\ntest \"$(readlink app-soft.conf)\" = src/app.conf\ntest \"$(wc -l < app-hard.conf)\" = 2\ntest \"$(stat -c %h app-hard.conf)\" = 1\nout=$(locate zz-unique-9); test \"$out\" = /root/b2-find/zz-unique-9.txt\ntest \"$(find /root/b2-find -type f -size +1M)\" = /root/b2-find/data/big.bin",
+    "result": "pass"
+  },
+  "B3": {
+    "hash": "19109ad0cdb541c2fa91b94fc72ccc3652c438542eb4d8676641cf8b82b756e7",
+    "date": "2026-12-10",
+    "image": "24.04",
+    "disks": "",
+    "preludes": [],
+    "afterReboot": "test -g /srv/project && test -k /srv/project\nid alice | grep -q devteam",
+    "result": "pass"
+  },
+  "B4": {
+    "hash": "6b00494edf86c5bf213df7fe13bd93e0bd9f626bd9842b9f9046032c0c8f77a9",
+    "date": "2026-12-10",
+    "image": "24.04",
+    "disks": "",
+    "preludes": [],
+    "afterReboot": "grep -qx \"alias hits=.grep -c GET.\" /root/.bashrc\nout=$(bash -ic \"hits /root/b4-lab/access.log\" 2>/dev/null); test \"$out\" = 6\ntest \"$(wc -l < /root/b4-lab/access.log)\" = 7",
+    "result": "pass"
+  },
+  "B5": {
+    "hash": "7c963102ca52b242faa781b552c04911b648370248487cd1521282347091a13a",
+    "date": "2026-12-10",
+    "image": "24.04",
+    "disks": "",
+    "preludes": [],
+    "afterReboot": "grep -qx \"set number\" /root/.vimrc\ncd /root/b5-lab\nvim -u /root/.vimrc -es -c \"call writefile([&number . \\\" \\\" . &tabstop], \\\"chk.txt\\\")\" -c q\ntest \"$(cat chk.txt)\" = \"1 4\"\ntest \"$(grep -c . demo.conf)\" = 5\ngrep -qx \"PermitRootLogin no\" demo.conf",
+    "result": "pass"
+  },
+  "B6": {
+    "hash": "f0f440a2aa65e88749afdede2757345b84139e70992300bc72245a2ab5cb340e",
+    "date": "2026-12-10",
+    "image": "24.04",
+    "disks": "",
+    "preludes": [],
+    "afterReboot": "out=$(bash -ic \"command -v greet\" 2>/dev/null); test \"$out\" = /root/bin/greet\nout=$(bash -ic \"greet Ann\" 2>/dev/null | sed -n 1p); test \"$out\" = \"Hello, Ann\"\ntest -x /root/b6-lab/hello.sh\nn=$(tar -tzf /root/b6-lab/site.tar.gz | grep -c index.html); test \"$n\" = 1\ntest -f /root/b6-lab/backups/site-$(date +%F).tar.gz",
+    "result": "pass"
+  },
+  "E1": {
+    "hash": "1d1ddd03cc19b44e17aed92d4d09e073a068e61e3c40ae55e058414b7cedff22",
+    "date": "2026-12-10",
+    "image": "24.04",
+    "disks": "",
+    "preludes": [],
+    "afterReboot": "test \"$(git config --global user.email)\" = dev@example.com\na=$(git -C /root/webapp rev-parse main); b=$(git -C /srv/git/webapp.git rev-parse main); test \"$a\" = \"$b\"\nn=$(git -C /root/webapp status -sb | grep -c \"ahead\\|behind\" || true); test \"$n\" = 0\ngit -C /root/webapp branch --show-current",
+    "result": "pass"
+  },
+  "E2": {
+    "hash": "3cb07b6f4324af57ac19b90e13a398670d8d7e6136fc66161c23cda37570704b",
+    "date": "2026-12-10",
+    "image": "24.04",
+    "disks": "",
+    "preludes": [],
+    "afterReboot": "for i in $(seq 30); do s=$(systemctl is-active heartbeat docsite | tr \"\\n\" \" \"); [ \"$s\" = \"active active \" ] && break; sleep 1; done\ntest \"$s\" = \"active active \"\ntest \"$(systemctl is-enabled heartbeat)\" = enabled\ntest \"$(systemctl is-enabled docsite)\" = enabled\nu=$(ps -o user= -p $(systemctl show -p MainPID --value heartbeat) | tr -d \" \"); test \"$u\" = svcmon\ntest \"$(systemctl show -p Restart --value heartbeat)\" = always\nfor i in $(seq 20); do out=$(curl -s -m 2 http://127.0.0.1:8200/ || true); [ -n \"$out\" ] && break; sleep 1; done\ntest \"$out\" = \"docsite OK\"\nls /etc/systemd/system/heartbeat.service.d/override.conf",
+    "result": "pass"
+  },
+  "E3": {
+    "hash": "c59e4acea19752a9129aaeb8f7f86a0ade4444a77cfe1a0fb946d3077e7c4b19",
+    "date": "2026-12-10",
+    "image": "24.04",
+    "disks": "",
+    "preludes": [],
+    "afterReboot": "for i in $(seq 30); do [ \"$(systemctl is-active batchjob)\" = active ] && break; sleep 1; done\ntest \"$(systemctl is-active batchjob)\" = active\ntest \"$(systemctl is-enabled batchjob)\" = enabled\nni=$(ps -o ni= -p $(systemctl show -p MainPID --value batchjob) | tr -d \" \"); test \"$ni\" = 15\nn=$(pgrep -x nightly || true); test -z \"$n\"\nst=$(systemctl is-active job-nightly || true); test \"$st\" = inactive",
+    "result": "pass"
+  },
+  "E4": {
+    "hash": "57fdb97214f8f9fef0e59a7b40567b984b647e859012d1e589d0a35ae6c47b0e",
+    "date": "2026-12-10",
+    "image": "24.04",
+    "disks": "",
+    "preludes": [],
+    "afterReboot": "for i in $(seq 40); do [ \"$(systemctl is-active catalog-web)\" = active ] && break; sleep 1; done\ntest \"$(systemctl is-active catalog-web)\" = active\ntest \"$(systemctl show -p User --value catalog-web)\" = webapp\ntest \"$(systemctl show -p MemoryMax --value catalog-web)\" = 134217728\ntest \"$(systemctl show -p CPUQuotaPerSecUSec --value catalog-web)\" = 300ms\ntest \"$(cat /sys/fs/cgroup/system.slice/catalog-web.service/memory.max)\" = 134217728\ntest \"$(cat /sys/fs/cgroup/system.slice/catalog-web.service/cpu.max)\" = \"30000 100000\"\ntest \"$(systemctl show -p MemoryHigh --value catalog-web)\" = infinity\ntest \"$(systemctl show -p LimitNOFILE --value catalog-web)\" = 2048\ntest \"$(systemctl show -p TasksMax --value catalog-web)\" = 20\ntest ! -e /run/systemd/system.control/catalog-web.service.d\nfor i in $(seq 20); do out=$(curl -s -m 2 http://127.0.0.1:8300/ || true); [ -n \"$out\" ] && break; sleep 1; done\ntest \"$out\" = \"catalog-web OK\"\nsystemctl show -p MemoryMax,CPUQuotaPerSecUSec,MemoryHigh catalog-web",
+    "result": "pass"
+  },
+  "E5": {
+    "hash": "3a63ee8a6f25c36f3249c402a9cde346a42c89e5a6eefbba4a9fa7a0887eb3ee",
+    "date": "2026-12-10",
+    "image": "24.04",
+    "disks": "512M",
+    "preludes": [],
+    "afterReboot": "findmnt /srv/shop >/dev/null\nfor i in $(seq 40); do [ \"$(systemctl is-active shop-worker)\" = active ] && break; sleep 1; done\ntest \"$(systemctl is-active shop-worker)\" = active\ntest -f /srv/shop/logs/worker.log\nn=$(lsof -a +L1 /srv/shop | grep -c deleted || true); test \"$n\" = 0\ntest -f /etc/logrotate.d/shop\nj=$(journalctl -u systemd-journald -b --no-pager | grep -c \"max 100.0M\" || true); test \"$j\" -ge 1\nu=$(df --output=pcent /srv/shop | tail -1 | tr -dc 0-9); test \"$u\" -lt 30\ntest -f /srv/shop/data/shop.db\ndf -h /srv/shop",
+    "result": "pass"
+  },
+  "E6": {
+    "hash": "952d1e2e1c209b85f4f75e5f833c30bfa8736ee41dd80816a6e29185aae2c15e",
+    "date": "2026-12-10",
+    "image": "24.04",
+    "disks": "",
+    "preludes": [],
+    "afterReboot": "for i in $(seq 40); do c=$(curl -k -s -o /dev/null -w \"%{http_code}\" https://127.0.0.1/ || true); [ \"$c\" = 200 ] && break; sleep 1; done\ntest \"$c\" = 200\ntest \"$(systemctl is-enabled nginx)\" = enabled\ntest \"$(systemctl is-active nginx)\" = active\na=$(echo | openssl s_client -connect 127.0.0.1:443 -servername shop.example.com 2>/dev/null | openssl x509 -noout -fingerprint -sha256 || true)\nb=$(openssl x509 -in /etc/ssl/certs/shop.crt -noout -fingerprint -sha256)\ntest -n \"$a\"; test \"$a\" = \"$b\"\ntest -L /etc/nginx/sites-enabled/shop-ssl\ntest \"$(stat -c %a /etc/ssl/private/shop.key)\" = 600\ntest -f /etc/ssl/shop.csr\necho $b",
+    "result": "pass"
+  },
+  "N1": {
+    "hash": "22190bd6175b7051e08307698026cbf9660fb498140c5ec8f59ba3c1fb90b4bc",
+    "date": "2026-12-10",
+    "image": "24.04",
+    "disks": "",
+    "preludes": [
+      "scripts/note-preludes/dummy-ens4.sh"
+    ],
+    "afterReboot": "test \"$(hostname)\" = web01\nip -br addr show ens4 | grep -q 192.168.60.11",
+    "result": "pass"
+  },
+  "N2": {
+    "hash": "9fdcca373cec308ef02d590324b08e569fc105cbab98ad7e44a60f005b4654b5",
+    "date": "2026-12-10",
+    "image": "24.04",
+    "disks": "",
+    "preludes": [],
+    "afterReboot": "test \"$(timedatectl show -p Timezone --value)\" = Asia/Taipei\ntest \"$(timedatectl show -p NTP --value)\" = yes\ntest \"$(systemctl is-enabled systemd-timesyncd)\" = enabled\nsystemctl is-active -q systemd-timesyncd\ntest \"$(timedatectl show-timesync -p SystemNTPServers --value)\" = time.cloudflare.com\ntest -f /etc/systemd/timesyncd.conf.d/ntp.conf",
+    "result": "pass"
+  },
+  "N3": {
+    "hash": "59a948ac38ed9a3ba34035d24765119d1dc9a8beb592df1f51d31760a55c5c64",
+    "date": "2026-12-10",
+    "image": "24.04",
+    "disks": "",
+    "preludes": [
+      "scripts/note-preludes/keep-etc-hosts.sh"
+    ],
+    "afterReboot": "test \"$(getent hosts intranet.lab.internal | awk \"{print \\$1}\")\" = 127.0.0.1\ngrep -qx PORT=8100 /etc/default/intranet-web\ntest \"$(systemctl is-enabled intranet-web)\" = enabled\nfor i in $(seq 30); do ss -ltn \"sport = :8100\" | grep -q :8100 && break; sleep 1; done\ntest \"$(curl -s -m 5 http://intranet.lab.internal:8100/)\" = \"intranet OK\"\nif iptables -S INPUT | grep -q \"dport 9400\"; then echo rule-still-there; exit 1; fi",
+    "result": "pass"
+  },
+  "N4": {
+    "hash": "b2642bcac681834df577fd4f2194bfcefdd61eaee049c88c55896973b27a8f2a",
+    "date": "2026-12-10",
+    "image": "24.04",
+    "disks": "",
+    "preludes": [],
+    "afterReboot": "T=$(sshd -T)\ngrep -qx \"port 2222\" <<<\"$T\"\ngrep -qx \"port 22\" <<<\"$T\"\ngrep -qx \"permitrootlogin no\" <<<\"$T\"\ngrep -qx \"passwordauthentication no\" <<<\"$T\"\nfor i in $(seq 30); do S=$(ss -ltn); grep -q :2222 <<<\"$S\" && break; sleep 1; done\nS=$(ss -ltn)\ngrep -q \":2222 \" <<<\"$S\"\ngrep -q \":22 \" <<<\"$S\"\ntest \"$(sudo -u ops ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new app whoami)\" = deploy\ntest -f /etc/ssh/sshd_config.d/10-lab.conf",
+    "result": "pass"
+  },
+  "N5": {
+    "hash": "abf3cc5b55443a1ba42c296c3d294207a5e3fcba657be4d6047884176f85c522",
+    "date": "2026-12-10",
+    "image": "24.04",
+    "disks": "",
+    "preludes": [],
+    "afterReboot": "test \"$(sysctl -n net.ipv4.ip_forward)\" = 1\ntest \"$(systemctl is-enabled nftables)\" = enabled\nsystemctl is-active -q nftables\nR=$(nft list ruleset)\ngrep -q \"dnat to 10.50.0.2:80\" <<<\"$R\"\ngrep -q \"tcp dport 8000\" <<<\"$R\"\nsystemctl is-active -q lab-admin\nbash /usr/local/sbin/lab-netns.sh\nsleep 2\ntest \"$(ip netns exec base curl -s -m 5 http://10.60.0.1:8080/)\" = \"LAB-N5 welcome from node02\"\nif ip netns exec base curl -s -m 3 -o /dev/null http://10.60.0.1:8000/; then echo admin-reachable; exit 1; fi",
+    "result": "pass"
+  },
+  "N6": {
+    "hash": "d68403f16f3d54201af382d95381e97dc48c171da0838cbf5cf4209a7176dac3",
+    "date": "2026-12-10",
+    "image": "24.04",
+    "disks": "",
+    "preludes": [
+      "scripts/note-preludes/veth-ens4-r4.sh"
+    ],
+    "afterReboot": "for i in $(seq 30); do R=$(ip route show 172.24.0.0/24); grep -q \"via 192.168.30.12 dev ens4\" <<<\"$R\" && break; sleep 1; done\nR=$(ip route show 172.24.0.0/24)\ngrep -q \"via 192.168.30.12 dev ens4\" <<<\"$R\"\nD=$(ip route show default)\ngrep -q \"dev eth0\" <<<\"$D\"\nbash /usr/local/sbin/lab-router.sh\nping -c 2 -W 2 172.24.0.1",
+    "result": "pass"
+  },
+  "N7": {
+    "hash": "fa1acf50ad69d00d23319058def5ba4f12bcd9c74cacca5b3af876886644dc87",
+    "date": "2026-12-10",
+    "image": "24.04",
+    "disks": "",
+    "preludes": [
+      "scripts/note-preludes/dummy-ens4-ens5.sh"
+    ],
+    "afterReboot": "for i in $(seq 30); do [ -e /proc/net/bonding/bond0 ] && A=$(ip -br addr show br0) && grep -q 192.168.200.1 <<<\"$A\" && break; sleep 1; done\nB=$(cat /proc/net/bonding/bond0)\ngrep -q \"Bonding Mode: fault-tolerance (active-backup)\" <<<\"$B\"\ngrep -q \"Primary Slave: ens4\" <<<\"$B\"\ngrep -q \"MII Polling Interval (ms): 100\" <<<\"$B\"\ntest \"$(grep -c \"^Slave Interface\" <<<\"$B\")\" = 2\nA=$(ip -br addr show bond0); grep -q \"192.168.100.10/24\" <<<\"$A\"\nA=$(ip -br addr show br0); grep -q \"192.168.200.1/24\" <<<\"$A\"\ntest \"$(cat /sys/class/net/br0/bridge/stp_state)\" = 1\nL=$(bridge link); test \"$(grep -c \"master br0\" <<<\"$L\")\" = 2",
+    "result": "pass"
+  },
+  "N8": {
+    "hash": "5807b4d3863acf6c6760c0d47f4665de06369fd038e495189a684b979756ea49",
+    "date": "2026-12-10",
+    "image": "24.04",
+    "disks": "",
+    "preludes": [],
+    "afterReboot": "test \"$(systemctl is-enabled nginx)\" = enabled\nfor i in $(seq 30); do curl -sf -m 2 -o /dev/null http://127.0.0.1/ && break; sleep 1; done\nS=$(for i in 1 2 3 4 5 6; do curl -s -m 3 http://127.0.0.1/; done)\ngrep -q \"shop backend a\" <<<\"$S\"\ngrep -q \"shop backend b\" <<<\"$S\"\ntest ! -e /etc/nginx/sites-enabled/default\ntest -f /etc/nginx/conf.d/shop.conf\nnginx -t",
+    "result": "pass"
+  },
+  "O1": {
+    "hash": "a90b1140aa826f360c1ac28c00c495d4b465c86bc5c2427271cbdeaaa1a22f0e",
+    "date": "2026-12-10",
+    "image": "24.04",
+    "disks": "",
+    "preludes": [],
+    "afterReboot": "sysctl -n net.bridge.bridge-nf-call-ip6tables\necho A\ntest \"$(sysctl -n net.bridge.bridge-nf-call-ip6tables)\" = 0\necho B\nlsmod | grep br_netf\njournalctl -b -u systemd-sysctl --no-pager | tail\njournalctl -b -u systemd-modules-load --no-pager | tail -5",
+    "result": "pass"
+  },
+  "O2": {
+    "hash": "392ffbd552b3fd1f461bffc841d30efec1d86cf73b2f5eac051ba8e911381b3f",
+    "date": "2026-12-10",
+    "image": "24.04",
+    "disks": "",
+    "preludes": [],
+    "afterReboot": "test \"$(systemctl is-enabled inventory)\" = enabled\nsystemctl is-active inventory\nfor i in $(seq 20); do curl -s -m 2 http://127.0.0.1:8100/ && break; sleep 1; done\ncurl -s -m 2 http://127.0.0.1:8100/ | grep -q \"inventory OK\"\n! pgrep -x datacrunch",
+    "result": "pass"
+  },
+  "O3": {
+    "hash": "87f24b9f343c54845506006379b58f01e107ea2e3d5472ff7c9e77aa5612573f",
+    "date": "2026-12-10",
+    "image": "24.04",
+    "disks": "",
+    "preludes": [],
+    "afterReboot": "test \"$(systemctl is-enabled tmpclean.timer)\" = enabled\ntest \"$(systemctl is-active tmpclean.timer)\" = active\ncrontab -u backupop -l | grep -q \"^30 2 \\* \\* \\* /usr/local/bin/backupop-backup.sh\"\ntest -n \"$(atq)\"\natq | grep -q \"14:00:00\"\nsystemctl is-active cron\nsystemctl is-active atd",
+    "result": "pass"
+  },
+  "O4": {
+    "hash": "5e2e31ed51f54b3eda414b22cb374f5b7b57bfe200e9e0731e439475fb799a96",
+    "date": "2026-12-10",
+    "image": "24.04",
+    "disks": "",
+    "preludes": [],
+    "afterReboot": "apt-mark showhold | grep -x curl\ndpkg -s figlet | grep -q \"^Status: install ok installed\"\ntest -z \"$(dpkg -V nano)\"\ntest \"$(cat /opt/answers/tampered.txt)\" = nano\ndpkg --version | sed -n 1p\napt --version",
+    "result": "pass"
+  },
+  "O5": {
+    "hash": "30152b439982ef9fdd1fe17b2e39e835a7fc59df2f747973471505cf13e5e1a8",
+    "date": "2026-12-10",
+    "image": "24.04",
+    "disks": "512M,512M",
+    "preludes": [],
+    "afterReboot": "findmnt /srv/data\nfindmnt /srv/logs\ntest \"$(findmnt -no OPTIONS /srv/logs | cut -d, -f1)\" = rw\n(cd /srv/data && sha256sum -c /root/data.sha256)\ngrep -m1 -E \"^\\s*set timeout=\" /boot/grub/grub.cfg | grep -q \"timeout=5\"",
+    "size": "2,2G,10G",
+    "result": "pass"
+  },
+  "O6": {
+    "hash": "d7a82062990b7aa7f87ae3dc25099c53452740f748bc558ba509f48542f67798",
+    "date": "2026-12-10",
+    "image": "24.04",
+    "disks": "",
+    "preludes": [],
+    "afterReboot": "for i in $(seq 90); do [ \"$(virsh domstate web01 2>/dev/null)\" = running ] && break; sleep 2; done\ntest \"$(virsh domstate web01)\" = running\nvirsh dominfo web01 | grep \"Autostart:.*enable\"\ntest -z \"$(virsh list --all | grep legacy01)\"\ntest ! -e /var/lib/libvirt/images/legacy01.qcow2\nqemu-img info -U /var/lib/libvirt/images/web01.qcow2 | grep \"backing file:\"\nsystemctl is-enabled libvirtd",
+    "size": "2,2G,10G",
+    "result": "pass"
+  },
+  "O7": {
+    "hash": "839843a90332bf726fd260c98ed9f77e2bd996727e8b5d9891fe3c77744e92d4",
+    "date": "2026-12-10",
+    "image": "24.04",
+    "disks": "",
+    "preludes": [],
+    "afterReboot": "for i in $(seq 60); do curl -fs http://localhost:8080/ >/dev/null && curl -fs http://localhost:8081/ >/dev/null && break; sleep 2; done\ncurl -fs http://localhost:8080/ | grep \"LAB-O7-ALPHA\"\ncurl -fs http://localhost:8081/ | grep \"LAB-O7-ALPHA\"\nsystemctl is-enabled docker\nsystemctl is-enabled podman-restart.service\ntest -n \"$(docker ps -q --filter name=webapp)\"\ntest -n \"$(podman ps -q --filter name=site01)\"\ntest \"$(iptables -S FORWARD | sed -n 1p)\" = \"-P FORWARD ACCEPT\"",
+    "size": "1,2G,8G",
+    "result": "pass"
+  },
+  "O8": {
+    "hash": "b53ecdd59ae16e4135598c7c981b79948c48a72978025cb24b0c291031b2bc1f",
+    "date": "2026-12-10",
+    "image": "fedora",
+    "disks": "",
+    "preludes": [],
+    "afterReboot": "test \"$(getenforce)\" = Enforcing\ngrep \"^SELINUX=enforcing\" /etc/selinux/config\nfor i in $(seq 30); do curl -fs http://localhost/ >/dev/null && break; sleep 2; done\ntest \"$(curl -s -o /dev/null -w \"%{http_code}\" http://localhost/)\" = 200\ntest \"$(curl -s -o /dev/null -w \"%{http_code}\" http://localhost:8888/)\" = 200\ntest \"$(getsebool httpd_can_network_connect)\" = \"httpd_can_network_connect --> on\"\nls -Zd /srv/web/index.html | grep httpd_sys_content_t\nsemanage fcontext -l -C | grep /srv/web\nsemanage port -l -C | grep 8888",
+    "result": "pass"
+  },
+  "S1": {
+    "hash": "655bd8875472397213801980dc9aecb3cc74eabf012804c5ede43328932c12f9",
+    "date": "2026-12-10",
+    "image": "24.04",
+    "disks": "1G,1G",
+    "preludes": [],
+    "afterReboot": "findmnt /srv/web\nswapon --show | grep -q dm-",
+    "result": "pass"
+  },
+  "S2": {
+    "hash": "7be11e27738ab4e9608252079a453deb9fb3c82738b99ec96242ad8f0d5a05b2",
+    "date": "2026-12-10",
+    "image": "24.04",
+    "disks": "",
+    "preludes": [],
+    "afterReboot": "findmnt -t tmpfs /mnt/cache\ntest \"$(sysctl -n vm.swappiness)\" = 10",
+    "result": "pass"
+  },
+  "S3": {
+    "hash": "635367184dd6e95dd50fa7d056436dc7e143bd6970bc23ff62eb0f00553180ad",
+    "date": "2026-12-10",
+    "image": "24.04",
+    "disks": "1G,1G",
+    "preludes": [],
+    "afterReboot": "findmnt -t ext4 /srv/web\nfindmnt -t xfs /srv/fast",
+    "result": "pass"
+  },
+  "S4": {
+    "hash": "02130be3a27a2286388b228d01706bdf95bc5d92658ab6f80a5d69ab1120a271",
+    "date": "2026-12-10",
+    "image": "24.04",
+    "disks": "",
+    "preludes": [],
+    "afterReboot": "findmnt -t nfs4 /mnt/nfs\nsystemctl is-active nfs-server nbd-server",
+    "result": "pass"
+  },
+  "S5": {
+    "hash": "38a3905b5ad87bbac82b6903d8a82df0cecf5cdb346435566bcba673c4fb4f67",
+    "date": "2026-12-10",
+    "image": "24.04",
+    "disks": "512M",
+    "preludes": [],
+    "afterReboot": "swapon --show | grep -q /swapfile\nswapon --show | grep -q loop10\n! swapon --show | grep -q swap-old",
+    "result": "pass"
+  },
+  "S6": {
+    "hash": "4895fd6c8b6449be4d5f9086eb2ddd551dd558e568f265d42ae288119e0ce26a",
+    "date": "2026-12-10",
+    "image": "24.04",
+    "disks": "",
+    "preludes": [],
+    "afterReboot": "systemctl is-enabled autofs\nls /remote/beta >/dev/null\nfindmnt -t nfs4 /remote/beta\ncat /data/archive/README.txt",
+    "result": "pass"
+  },
+  "S7": {
+    "hash": "a479acc67cc4add58843d143197f2643c181c13b8390e73ffa07d3a2199e103a",
+    "date": "2026-12-10",
+    "image": "24.04",
+    "disks": "",
+    "preludes": [],
+    "afterReboot": "! systemctl is-enabled metrics-agent\n! pgrep -x cache-sync",
+    "result": "pass"
+  },
+  "U1": {
+    "hash": "ab2a932fd64e76c9558768cb31436d2d7db0bf9602e8fafc983217cd0993cccc",
+    "date": "2026-12-10",
+    "image": "24.04",
+    "disks": "",
+    "preludes": [],
+    "afterReboot": "chage -l bob | grep -q 2027\ntest \"$(stat -c %a /srv/projects)\" = 2770",
+    "result": "pass"
+  },
+  "U2": {
+    "hash": "cc548a64211f1bc3de66fa94588c7e5076bb475226b543d4717315a9dcd035b5",
+    "date": "2026-12-10",
+    "image": "24.04",
+    "disks": "",
+    "preludes": [],
+    "afterReboot": "test \"$(su - nina -c \"echo \\$APP_ENV\")\" = production\ngrep -q SUPPORT_EMAIL /etc/environment",
+    "result": "pass"
+  },
+  "U3": {
+    "hash": "e9df9826f2d4f7646256fc5008f3e193f62327469f2b3798299acaf0738fbb2b",
+    "date": "2026-12-10",
+    "image": "24.04",
+    "disks": "",
+    "preludes": [],
+    "afterReboot": "su - alice -c \"ulimit -Hn\"\ntest \"$(su - alice -c \"ulimit -Hn\")\" = 2048",
+    "result": "pass"
+  },
+  "U4": {
+    "hash": "c0cf845c1c5a25ea956837f606885ece5a2b7065eb9ac0e2d4dcfe4be079cb95",
+    "date": "2026-12-10",
+    "image": "24.04",
+    "disks": "",
+    "preludes": [],
+    "afterReboot": "getfacl -p /srv/reports | grep -q \"^user:jack:\"\ngetfacl -p /srv/reports | grep -q \"^default:user:jack:\"",
+    "result": "pass"
+  },
+  "U5": {
+    "hash": "4bd57b24dea3cf8ee8cbf2e67bce5fcb827d67edb59104a721cf4ba9400f0f00",
+    "date": "2026-12-10",
+    "image": "24.04",
+    "disks": "",
+    "preludes": [],
+    "afterReboot": "systemctl is-active sssd slapd\ngetent passwd jdoe\nsu - jdoe -c pwd",
+    "result": "pass"
+  }
+}

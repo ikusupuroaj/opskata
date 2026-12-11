@@ -1,0 +1,330 @@
+<!doctype html>
+<!-- 學習筆記 U1：本機帳號與群組。指令區塊標 data-run 的會由 scripts/run-note.js 抽出來在 Ubuntu 24.04 測試機上實際執行。 -->
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>U1 本機帳號與群組｜基礎學習｜opskata 維運修煉場</title>
+  <link rel="icon" href="../assets/img/terminal-window.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../assets/css/style.css">
+  <script src="../assets/js/theme.js"></script>
+  <script src="../assets/js/lfcs.js" defer></script>
+  <script src="../assets/js/progress.js" defer></script>
+  <script src="../assets/js/note.js" defer></script>
+</head>
+<body>
+  <header class="nav">
+    <div class="nav__inner">
+      <a class="nav__brand" href="../"><span class="nav__dot" aria-hidden="true"></span>opskata 維運修煉場</a>
+      <span class="pill">預覽版</span>
+      <nav class="nav__menu" aria-label="主選單">
+        <a class="nav__link" href="./" aria-current="page">基礎學習</a>
+        <a class="nav__link" href="../practice.html">題目練習</a>
+        <a class="nav__link" href="../exam.html">模擬考</a>
+      </nav>
+      <span class="nav__spacer"></span>
+    </div>
+  </header>
+
+  <main class="page">
+    <div class="note-layout">
+      <nav class="note-toc" id="note-toc" aria-label="本頁目錄"></nav>
+      <article class="note" data-comp="U1">
+        <p class="note__crumb"><a href="./">基礎學習</a> › 使用者與群組</p>
+        <h1 class="note__title">本機帳號與群組：誰能登入、屬於哪個團隊</h1>
+        <p class="note__en">U1 · Create and manage local user and group accounts</p>
+        <div class="note__meta"><span class="pill">使用者與群組・權重 10%</span><span class="pill">Ubuntu 24.04 實測</span><span class="pill">約 20 分鐘</span></div>
+
+        <h2 id="exam">1. 這項能力考什麼</h2>
+        <p>Linux 是多人共用的系統。每個人用自己的「帳號」登入，系統靠帳號決定他能看哪些檔案、能不能改設定。帳號再歸入「群組」，就能一次替一整個團隊設定權限，不必一個一個人處理。這一項考的就是：幫人開帳號、把他們編進群組、設密碼與期限、在人離開時把帳號停掉或刪掉。</p>
+        <p>實考題目是英文，通常長這樣：</p>
+        <ul>
+          <li>「建立使用者 alice，要有家目錄、登入 shell 是 /bin/bash，並加入 devteam 群組」。</li>
+          <li>「使用者 bob 的帳號在 2027-12-31 到期」。</li>
+          <li>「建立一個共用目錄，只有 devteam 的人能進去，裡面新增的檔案要自動屬於 devteam」。</li>
+        </ul>
+        <p>看到下列字眼就是這一項：</p>
+        <ul>
+          <li><code>home directory</code>（家目錄，每個人自己的資料夾）、<code>login shell</code>（登入殼層，登入後執行的那支程式，通常是 bash）</li>
+          <li><code>primary group</code>（主要群組）、<code>supplementary group</code>（附加群組）</li>
+          <li><code>UID</code>／<code>GID</code>（使用者編號、群組編號）、<code>system account</code>（系統帳號，給服務程式用，不給人登入）</li>
+          <li><code>expire</code>、<code>lock</code>、<code>nologin</code>（到期、鎖定、禁止登入）</li>
+          <li><code>sudo</code>（讓一般帳號暫時借用管理員權限）</li>
+        </ul>
+        <p>批改只看結果：帳號、群組存不存在，編號、家目錄、shell、群組成員對不對，到期日有沒有設，目錄的擁有者與權限對不對。用哪個指令做出來都可以。</p>
+
+        <h2 id="concept">2. 觀念</h2>
+        <p>Linux 沒有專門的「帳號資料庫」程式，帳號全記在四個純文字檔裡。新增使用者，就是在這些檔案裡加幾行；<code>useradd</code> 這類指令的用處，是讓你改的時候不會改壞格式。你可以把 passwd 想成全公司的通訊錄，group 想成社團名冊。四個檔案各管一件事：</p>
+        <div class="table-wrap"><table>
+          <thead><tr><th>檔案</th><th>記錄什麼</th><th>誰讀得到</th></tr></thead>
+          <tbody>
+            <tr><td><code>/etc/passwd</code></td><td>帳號清單，一行一個帳號，用冒號分成七欄：帳號名稱、<code>x</code>（密碼放在 shadow 的記號）、UID、主要群組的 GID、說明文字、家目錄、登入 shell</td><td>所有人（內容不含密碼）</td></tr>
+            <tr><td><code>/etc/shadow</code></td><td>每個帳號加密後的密碼（雜湊值）、密碼與帳號的期限</td><td>只有 root 與 shadow 群組</td></tr>
+            <tr><td><code>/etc/group</code></td><td>群組清單：群組名稱、<code>x</code>、GID、成員名單</td><td>所有人</td></tr>
+            <tr><td><code>/etc/gshadow</code></td><td>群組的密碼與群組管理員，實務上很少用</td><td>只有 root 與 shadow 群組</td></tr>
+          </tbody>
+        </table></div>
+        <p>密碼為什麼要另外放在 shadow？因為 passwd 必須讓所有程式都讀得到（要靠它把 UID 換成名字），密碼放在裡面就等於公開。分開以後，一般人只看得到名字與編號。</p>
+        <figure class="fig">
+          <div class="fig__wrap">
+<svg viewBox="0 0 736 340" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="u1-files-title u1-files-desc">
+<title id="u1-files-title">帳號指令與四個帳號檔案的關係</title>
+<desc id="u1-files-desc">管帳號的指令改寫 /etc/passwd 與 /etc/shadow，管群組的指令改寫 /etc/group 與 /etc/gshadow；passwd 第六欄指向家目錄，useradd -m 時把 /etc/skel 複製到家目錄。</desc>
+<defs><marker id="u1-files-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head" points="0 0, 8 3, 0 6"/></marker></defs>
+<line class="dg-line" x1="216" y1="52" x2="286" y2="52" marker-end="url(#u1-files-arrow)"/>
+<line class="dg-line" x1="216" y1="132" x2="286" y2="132" marker-end="url(#u1-files-arrow)"/>
+<line class="dg-line" x1="216" y1="212" x2="286" y2="212" marker-end="url(#u1-files-arrow)"/>
+<line class="dg-line" x1="216" y1="292" x2="286" y2="292" marker-end="url(#u1-files-arrow)"/>
+<line class="dg-line" x1="560" y1="52" x2="620" y2="52" marker-end="url(#u1-files-arrow)"/>
+<line class="dg-line" x1="678" y1="104" x2="678" y2="82" marker-end="url(#u1-files-arrow)"/>
+<rect class="dg-mask" x="566" y="30" width="48" height="16" rx="2"/><text class="dg-label" x="590" y="43" text-anchor="middle">第 6 欄</text>
+<rect class="dg-mask" x="686" y="86" width="36" height="16" rx="2"/><text class="dg-label" x="704" y="99" text-anchor="middle">複製</text>
+<rect class="dg-mask" x="0" y="24" width="216" height="136" rx="6"/><rect class="dg-box" x="0" y="24" width="216" height="136" rx="6"/>
+<text class="dg-name" x="108" y="48" text-anchor="middle">管帳號的指令</text>
+<text class="dg-sub" x="108" y="72" text-anchor="middle">useradd</text><text class="dg-sub" x="108" y="88" text-anchor="middle">usermod</text><text class="dg-sub" x="108" y="104" text-anchor="middle">userdel</text><text class="dg-sub" x="108" y="120" text-anchor="middle">passwd</text><text class="dg-sub" x="108" y="136" text-anchor="middle">chage</text>
+<rect class="dg-mask" x="0" y="184" width="216" height="136" rx="6"/><rect class="dg-box" x="0" y="184" width="216" height="136" rx="6"/>
+<text class="dg-name" x="108" y="208" text-anchor="middle">管群組的指令</text>
+<text class="dg-sub" x="108" y="236" text-anchor="middle">groupadd</text><text class="dg-sub" x="108" y="252" text-anchor="middle">groupmod</text><text class="dg-sub" x="108" y="268" text-anchor="middle">groupdel</text><text class="dg-sub" x="108" y="284" text-anchor="middle">gpasswd</text>
+<rect class="dg-mask" x="288" y="24" width="272" height="56" rx="6"/><rect class="dg-focal" x="288" y="24" width="272" height="56" rx="6"/>
+<text class="dg-name" x="424" y="48" text-anchor="middle">/etc/passwd　帳號清單</text><text class="dg-sub" x="424" y="66" text-anchor="middle">名稱:x:UID:GID:說明:家目錄:shell</text>
+<rect class="dg-mask" x="288" y="104" width="272" height="56" rx="6"/><rect class="dg-store" x="288" y="104" width="272" height="56" rx="6"/>
+<text class="dg-name" x="424" y="128" text-anchor="middle">/etc/shadow　密碼與期限</text><text class="dg-sub" x="424" y="146" text-anchor="middle">只有 root 讀得到</text>
+<rect class="dg-mask" x="288" y="184" width="272" height="56" rx="6"/><rect class="dg-focal" x="288" y="184" width="272" height="56" rx="6"/>
+<text class="dg-name" x="424" y="208" text-anchor="middle">/etc/group　群組清單</text><text class="dg-sub" x="424" y="226" text-anchor="middle">群組名:x:GID:成員1,成員2</text>
+<rect class="dg-mask" x="288" y="264" width="272" height="56" rx="6"/><rect class="dg-store" x="288" y="264" width="272" height="56" rx="6"/>
+<text class="dg-name" x="424" y="288" text-anchor="middle">/etc/gshadow　群組密碼</text><text class="dg-sub" x="424" y="306" text-anchor="middle">很少用到</text>
+<rect class="dg-mask" x="622" y="24" width="114" height="56" rx="6"/><rect class="dg-box" x="622" y="24" width="114" height="56" rx="6"/>
+<text class="dg-name" x="679" y="48" text-anchor="middle">家目錄</text><text class="dg-sub" x="679" y="66" text-anchor="middle">/home/alice</text>
+<rect class="dg-mask" x="622" y="104" width="114" height="56" rx="6"/><rect class="dg-store" x="622" y="104" width="114" height="56" rx="6"/>
+<text class="dg-name" x="679" y="128" text-anchor="middle">範本資料夾</text><text class="dg-sub" x="679" y="146" text-anchor="middle">/etc/skel</text>
+</svg>
+          </div>
+          <figcaption>圖 1　帳號指令改的是四個文字檔。左邊管帳號的指令改 passwd 與 shadow，管群組的指令改 group 與 gshadow；<code>useradd -m</code> 還會把 /etc/skel 的內容複製一份到家目錄。（<code>useradd -G</code> 加附加群組時，也會順便改 /etc/group 的成員名單。）</figcaption>
+        </figure>
+        <p>先把幾個名詞講清楚：</p>
+        <ul>
+          <li><strong>UID／GID</strong>：系統內部用編號認人，名字只是方便人看。Ubuntu 的一般使用者從 1000 開始編號，編號小於 1000 的是系統帳號（<code>/etc/login.defs</code> 的 <code>UID_MIN</code> 為 1000，實測）。</li>
+          <li><strong>主要群組（primary group）</strong>：每個帳號只有一個，記在 passwd 第四欄。這個人新建檔案時，檔案的群組預設就是它。Ubuntu 建帳號時預設會同時建立一個和帳號同名的群組當主要群組（<code>USERGROUPS_ENAB yes</code>，實測），所以 alice 的主要群組是 alice。</li>
+          <li><strong>附加群組（supplementary group）</strong>：可以有很多個，記在 group 檔的成員名單。拿來給一個人額外的權限，例如 <code>sudo</code> 群組的人可以用 sudo。</li>
+          <li><strong>系統帳號</strong>：給背景服務（例如網站伺服器）用的帳號，不給人登入，所以 shell 通常是 <code>/usr/sbin/nologin</code>，家目錄也不一定存在。</li>
+        </ul>
+        <p>檔案的擁有者、群組與 rwx 權限怎麼看，在 <a href="B3.html">B3 權限與擁有者</a>已經講過，這一份只用到結果，不重講。</p>
+
+        <h2 id="commands">3. 常用指令與設定檔</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th>要做的事</th><th>指令</th></tr></thead>
+          <tbody>
+            <tr><td>建立群組</td><td><code>groupadd devteam</code>；指定編號用 <code>groupadd -g 2000 qa</code>；系統群組加 <code>-r</code></td></tr>
+            <tr><td>建立使用者（最常考）</td><td><code>useradd -m -s /bin/bash -G devteam alice</code>。<code>-m</code> 建家目錄，<code>-s</code> 指定 shell，<code>-G</code> 指定附加群組（多個用逗號隔開，中間不能有空格）</td></tr>
+            <tr><td>其他常用的 useradd 選項</td><td><code>-u</code> 指定 UID、<code>-g</code> 指定主要群組、<code>-c "說明文字"</code>、<code>-d</code> 指定家目錄、<code>-e 日期</code> 設帳號到期日、<code>-r</code> 建系統帳號</td></tr>
+            <tr><td>設密碼</td><td>互動式：<code>passwd alice</code>（照提示打兩次）；一次設好：<code>echo 'alice:密碼' | chpasswd</code></td></tr>
+            <tr><td>把人加進群組（附加）</td><td><code>usermod -aG devteam alice</code>（<code>-a</code> 是「附加」，一定要和 <code>-G</code> 一起用）；或 <code>gpasswd -a alice devteam</code></td></tr>
+            <tr><td>把人從群組移出</td><td><code>gpasswd -d alice devteam</code></td></tr>
+            <tr><td>改主要群組、shell、說明</td><td><code>usermod -g 群組</code>、<code>usermod -s /bin/bash</code>、<code>usermod -c "說明"</code></td></tr>
+            <tr><td>鎖定／解鎖密碼</td><td><code>usermod -L alice</code>／<code>usermod -U alice</code>（或 <code>passwd -l</code>／<code>passwd -u</code>）；<code>passwd -S alice</code> 看狀態</td></tr>
+            <tr><td>帳號與密碼期限</td><td><code>chage -E 2027-12-31 bob</code>（帳號到期）、<code>chage -M 90 alice</code>（密碼最多用 90 天）、<code>chage -l alice</code>（列出全部）、<code>chage -d 0 alice</code>（下次登入強迫改密碼）</td></tr>
+            <tr><td>改名、改編號</td><td><code>usermod -l 新名 舊名</code>、<code>groupmod -n 新名 舊名</code>、<code>groupmod -g 編號 群組</code></td></tr>
+            <tr><td>刪除</td><td><code>userdel 帳號</code>（保留家目錄）、<code>userdel -r 帳號</code>（連家目錄一起刪）、<code>groupdel 群組</code></td></tr>
+            <tr><td>查看</td><td><code>id alice</code>（編號與所有群組）、<code>groups alice</code>、<code>getent passwd alice</code>、<code>getent group devteam</code>、<code>lastlog</code>（最後登入時間）</td></tr>
+          </tbody>
+        </table></div>
+        <p><code>getent</code> 會用系統實際查帳號的方式去找，不只讀 /etc/passwd；到了 U5（LDAP 帳號）就會看出差別。考場上查單一帳號，用 <code>id</code> 與 <code>getent</code> 最方便。</p>
+        <p>Ubuntu 另外有一組比較親切的 <code>adduser</code>／<code>deluser</code>，會自己問問題、自己建家目錄。它是 Debian 系的包裝工具，RHEL 系沒有同名的獨立指令，考試也以 <code>useradd</code> 為準，所以這份只用 useradd。</p>
+        <p>預設值放在兩個檔案裡，用 <code>useradd -D</code> 與 <code>grep -v '^#' /etc/login.defs</code> 查看。在 Ubuntu 24.04 實測：</p>
+        <ul>
+          <li><code>/etc/default/useradd</code>：預設 shell 是 <code>/bin/sh</code>（不是 bash，所以題目要 bash 就一定要加 <code>-s</code>）、家目錄放 <code>/home</code>、範本資料夾 <code>/etc/skel</code>。</li>
+          <li><code>/etc/login.defs</code>：<code>UID_MIN 1000</code>、<code>PASS_MAX_DAYS 99999</code>（密碼幾乎不過期）、<code>HOME_MODE 0750</code>（新家目錄只有本人與同群組的人進得去）。</li>
+          <li>沒有 <code>-m</code> 就不會建家目錄（實測 <code>useradd nohome1</code> 之後 /home/nohome1 不存在）。這是最常見的漏掉項目。</li>
+        </ul>
+
+        <h2 id="steps">4. 實作步驟</h2>
+        <p>下面照「專案組來了兩位新同事」的情境做：正職的 alice、約聘的 bob，還要一個只有專案組能用的共用資料夾。全部以 root 身分執行，先打 <code>sudo -i</code> 切換成 root。</p>
+        <h3>4-1 建立群組與兩個帳號</h3>
+        <p>順序要先建群組、再建帳號，因為 <code>-G devteam</code> 指定的群組必須已經存在。這四行做的事：建立 devteam 群組；建 alice（有家目錄、shell 是 bash、加入 devteam）；建 bob（約聘人員，這裡刻意不指定 shell，用預設的 sh）；替 bob 的帳號設定 2027-12-31 到期。成功的樣子是四行都沒有任何輸出。</p>
+<pre data-run><code>groupadd devteam
+useradd -m -s /bin/bash -G devteam alice
+useradd -m -G devteam bob
+chage -E 2027-12-31 bob</code></pre>
+        <p>接著檢查結果。<code>id</code> 會列出編號與所屬群組，<code>getent</code> 顯示 passwd 與 group 裡對應的那一行。最後一行的 <code>|</code>（直立線，叫管線）是把左邊指令印出來的結果，交給右邊的指令當輸入；<code>grep '關鍵字'</code> 則是從輸入裡只挑出含有那個字的行。</p>
+<pre data-run><code>id alice
+id bob
+getent passwd alice bob
+getent group devteam
+chage -l bob | grep 'Account expires'</code></pre>
+        <p>在測試機上看到的輸出如下。注意 alice 的 <code>gid=1002(alice)</code>：主要群組是自動建立的同名群組，devteam 只是附加群組。</p>
+<pre>uid=1001(alice) gid=1002(alice) groups=1002(alice),1001(devteam)
+uid=1002(bob) gid=1003(bob) groups=1003(bob),1001(devteam)
+alice:x:1001:1002::/home/alice:/bin/bash
+bob:x:1002:1003::/home/bob:/bin/sh
+devteam:x:1001:alice,bob
+Account expires						: Dec 31, 2027</pre>
+        <h3>4-2 設定密碼</h3>
+        <p>新帳號建好時沒有密碼（shadow 裡是 <code>!</code>，表示誰都登入不了）。互動式用 <code>passwd alice</code>，系統會要你輸入兩次新密碼，輸入時畫面不會顯示任何字，這是正常的。腳本裡不能互動，改用 <code>chpasswd</code>，它從標準輸入（也就是前面管線 <code>|</code> 傳進來的內容）讀「帳號:密碼」。<code>passwd -S</code> 看到第二欄是 <code>P</code>，代表已經有可用的密碼。範例密碼只是練習用。</p>
+<pre data-run><code>echo 'alice:Pass1234' | chpasswd
+echo 'bob:Pass1234' | chpasswd
+passwd -S alice</code></pre>
+        <h3>4-3 調整群組：-a 千萬不能漏</h3>
+        <p>先替 alice 多加一個 ops 群組，再示範沒加 <code>-a</code> 會怎樣。沒有 <code>-a</code> 時，<code>usermod -G</code> 是「把附加群組整份換成我給的名單」，原本的 devteam 與 ops 會被洗掉。最後用 <code>-aG</code> 補回來，並用 <code>gpasswd -d</code> 把 sudo 移除：</p>
+<pre data-run><code>groupadd ops
+usermod -aG ops alice
+id alice
+usermod -G sudo alice          # 少了 -a：devteam 與 ops 都被洗掉，只剩 sudo
+id alice
+usermod -aG devteam,ops alice  # 補回來
+gpasswd -d alice sudo          # 把 sudo 拿掉
+id alice</code></pre>
+        <p>最後一個 <code>id</code> 要回到 <code>groups=1002(alice),1001(devteam),…(ops)</code>，沒有 sudo。實考若要求「讓某人能用 sudo」，做法就是 <code>usermod -aG sudo 帳號</code>：Ubuntu 的 sudo 規則設定成「sudo 群組的人可以使用」，RHEL 系則是 wheel 群組。</p>
+        <p>改 shell 與說明文字也是 <code>usermod</code>：</p>
+<pre data-run><code>usermod -s /bin/bash bob
+usermod -c 'Bob Chen' bob
+getent passwd bob</code></pre>
+        <h3>4-4 暫停或停用帳號：選對方法</h3>
+        <p>人離開或休假時有好幾種做法，作用不同。下面的流程圖幫你選：</p>
+        <figure class="fig">
+          <div class="fig__wrap">
+<svg viewBox="0 0 736 276" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="u1-stop-title u1-stop-desc">
+<title id="u1-stop-title">停用帳號的方法怎麼選</title>
+<desc id="u1-stop-desc">依序問三個問題：不會再用了就用 userdel -r 刪除；要在某一天自動停用就用 chage -E 設到期日；只是暫時鎖住就用 usermod -L；都不是的話，把 shell 換成 nologin。</desc>
+<defs><marker id="u1-stop-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="dg-head" points="0 0, 8 3, 0 6"/></marker></defs>
+<line class="dg-line" x1="128" y1="64" x2="198" y2="64" marker-end="url(#u1-stop-arrow)"/>
+<line class="dg-line" x1="328" y1="64" x2="398" y2="64" marker-end="url(#u1-stop-arrow)"/>
+<line class="dg-line" x1="528" y1="64" x2="598" y2="64" marker-end="url(#u1-stop-arrow)"/>
+<line class="dg-line" x1="64" y1="104" x2="64" y2="166" marker-end="url(#u1-stop-arrow)"/>
+<line class="dg-line" x1="264" y1="104" x2="264" y2="166" marker-end="url(#u1-stop-arrow)"/>
+<line class="dg-line" x1="464" y1="104" x2="464" y2="166" marker-end="url(#u1-stop-arrow)"/>
+<rect class="dg-mask" x="144" y="42" width="40" height="16" rx="2"/><text class="dg-label" x="164" y="55" text-anchor="middle">不是</text>
+<rect class="dg-mask" x="344" y="42" width="40" height="16" rx="2"/><text class="dg-label" x="364" y="55" text-anchor="middle">不是</text>
+<rect class="dg-mask" x="544" y="42" width="40" height="16" rx="2"/><text class="dg-label" x="564" y="55" text-anchor="middle">不是</text>
+<rect class="dg-mask" x="74" y="128" width="20" height="16" rx="2"/><text class="dg-label" x="84" y="141" text-anchor="middle">是</text>
+<rect class="dg-mask" x="274" y="128" width="20" height="16" rx="2"/><text class="dg-label" x="284" y="141" text-anchor="middle">是</text>
+<rect class="dg-mask" x="474" y="128" width="20" height="16" rx="2"/><text class="dg-label" x="484" y="141" text-anchor="middle">是</text>
+<polygon class="dg-mask" points="0,64 64,24 128,64 64,104"/><polygon class="dg-box" points="0,64 64,24 128,64 64,104"/>
+<text class="dg-name" x="64" y="68" text-anchor="middle">不再用了？</text>
+<polygon class="dg-mask" points="200,64 264,24 328,64 264,104"/><polygon class="dg-box" points="200,64 264,24 328,64 264,104"/>
+<text class="dg-name" x="264" y="68" text-anchor="middle">某天要自動停？</text>
+<polygon class="dg-mask" points="400,64 464,24 528,64 464,104"/><polygon class="dg-box" points="400,64 464,24 528,64 464,104"/>
+<text class="dg-name" x="464" y="68" text-anchor="middle">只是暫時鎖？</text>
+<rect class="dg-mask" x="0" y="168" width="128" height="64" rx="6"/><rect class="dg-focal" x="0" y="168" width="128" height="64" rx="6"/>
+<text class="dg-name" x="64" y="192" text-anchor="middle">刪除帳號</text><text class="dg-sub" x="64" y="212" text-anchor="middle">userdel -r</text>
+<rect class="dg-mask" x="200" y="168" width="128" height="64" rx="6"/><rect class="dg-box" x="200" y="168" width="128" height="64" rx="6"/>
+<text class="dg-name" x="264" y="192" text-anchor="middle">設到期日</text><text class="dg-sub" x="264" y="212" text-anchor="middle">chage -E 日期</text>
+<rect class="dg-mask" x="400" y="168" width="128" height="64" rx="6"/><rect class="dg-box" x="400" y="168" width="128" height="64" rx="6"/>
+<text class="dg-name" x="464" y="192" text-anchor="middle">鎖住密碼</text><text class="dg-sub" x="464" y="212" text-anchor="middle">usermod -L</text>
+<rect class="dg-mask" x="600" y="32" width="136" height="64" rx="6"/><rect class="dg-box" x="600" y="32" width="136" height="64" rx="6"/>
+<text class="dg-name" x="668" y="52" text-anchor="middle">換成 nologin</text><text class="dg-sub" x="668" y="70" text-anchor="middle">usermod -s</text><text class="dg-sub" x="668" y="84" text-anchor="middle">/usr/sbin/nologin</text>
+<text class="dg-note" x="0" y="264">三種做法互相獨立，可以疊用。</text>
+</svg>
+          </div>
+          <figcaption>圖 2　停用帳號的方法怎麼選。最後一個方塊是「前三個都不是」的情況：帳號與密碼都保留，只是登入時不給 shell，常用在只跑服務、不給人登入的帳號。</figcaption>
+        </figure>
+        <p>下面分別示範三種，最後把 bob 恢復原狀。<code>A || B</code> 的意思是「A 失敗了才執行 B」；這裡接 <code>|| true</code>，是因為那兩行我們故意要看它失敗，不加的話，腳本會在那一行停下來：</p>
+<pre data-run><code>usermod -L alice
+passwd -S alice              # 第二欄 L = 已鎖定
+usermod -U alice
+passwd -S alice              # 第二欄 P = 可以用密碼登入
+usermod -s /usr/sbin/nologin bob
+su - bob -c id || true       # 看到 This account is currently not available.
+chage -E 2020-01-01 bob      # 到期日設成過去的日子，帳號立刻失效
+su - bob -c id || true       # 看到 Your account has expired（後面多一行 Authentication failure 不用理它）
+chage -E 2027-12-31 bob
+usermod -s /bin/bash bob
+su - bob -c id</code></pre>
+        <p>另一個重要的限制：<strong>鎖密碼只擋「用密碼登入」，擋不住 ssh 金鑰登入。</strong>實測：替帳號設好 ssh 金鑰後，<code>usermod -L</code>（不論有沒有密碼）之後，用金鑰 ssh 登入仍然成功；<code>chage -E 0</code>（帳號到期）之後金鑰就進不去了；換成 <code>nologin</code> shell 則登入後直接顯示 <code>This account is currently not available.</code>。所以要真的禁止某人進來，用 <code>chage -E 0</code> 或 nologin，不要只靠 <code>usermod -L</code>。</p>
+        <p>鎖定還要注意：<code>usermod -U</code> 只能解開「鎖定前原本有密碼」的帳號。像 4-1 剛建好、還沒設過密碼的帳號，<code>usermod -L</code> 之後再 <code>usermod -U</code> 會被拒絕（實測訊息是 <code>unlocking the user's password would result in a passwordless account</code>），要先設好密碼才能解鎖。</p>
+        <h3>4-5 共用資料夾：群組可寫，新檔案自動歸群組</h3>
+        <p>這是這一項最典型的題目。要做到「只有 devteam 能進，而且裡面新增的檔案都屬於 devteam」，目錄要設成擁有者 root、群組 devteam、權限 <code>2770</code>。開頭的 2 是 setgid，意思是「在這個目錄底下新建的檔案，群組自動繼承目錄的群組」，詳細原理見 <a href="B3.html">B3</a> 第 2 段的「特殊權限」與第 4 段的群組共用目錄。不加 setgid 的話，alice 建的檔案群組會是她自己的主要群組 alice，bob 就改不了。</p>
+<pre data-run><code>mkdir -p /srv/projects
+chgrp devteam /srv/projects
+chmod 2770 /srv/projects
+sudo -u alice touch /srv/projects/README.txt
+ls -ld /srv/projects
+ls -l /srv/projects</code></pre>
+        <p><code>sudo -u alice</code> 是「用 alice 的身分執行後面的指令」，不必真的切換登入。成功的樣子：目錄權限顯示 <code>drwxrws---</code>（群組欄位的 <code>s</code> 就是 setgid），README.txt 的擁有者是 alice、群組是 devteam。權限是 <code>-rw-rw-r--</code>（實測：Ubuntu 一般帳號的 umask 是 0002，新檔案群組有寫入權），所以 bob 也能寫入。要是建檔的人 umask 是 022（例如 root 建的），檔案的群組就沒有 w，bob 寫不進去，要事後 <code>chmod g+w</code>，或讓建檔者的 umask 改成 002（umask 見 B3）。</p>
+<pre data-run><code>useradd -m eve
+sudo -u eve ls /srv/projects || echo "eve 不在 devteam，被擋下來是正確的"</code></pre>
+        <h3>4-6 刪除帳號與群組、系統帳號</h3>
+        <p>刪除有兩種：<code>userdel 帳號</code> 只刪帳號，家目錄留著（檔案可能還要交接）；<code>userdel -r 帳號</code> 連家目錄一起刪。<code>-r</code> 時會印出一行 <code>mail spool ... not found</code>，只是說這個帳號沒有收過信，不是錯誤。<code>useradd -r</code> 則是建系統帳號，編號會從 999 往下找，不給人登入：</p>
+<pre data-run><code>useradd -m tmpa
+useradd -m tmpb
+userdel tmpa
+userdel -r tmpb
+ls -d /home/tmp*             # 只剩 /home/tmpa
+groupadd tmpgrp
+groupdel tmpgrp
+useradd -r -s /usr/sbin/nologin svcapp
+id svcapp</code></pre>
+        <div class="box box--tip"><span class="box__label">考場小技巧</span><p>做完題目先用 <code>id 帳號</code>、<code>getent group 群組</code>、<code>ls -ld 目錄</code> 各看一次結果，比重讀題目省時間。<code>-aG</code>、<code>-m</code>、<code>-s</code> 這三個旗標最常漏。</p></div>
+
+        <h2 id="persist">5. 讓設定撐過重開機</h2>
+        <ul>
+          <li>帳號、群組、密碼、到期日都寫在 /etc 底下的檔案裡，重開機不會消失，不用另外「存檔」。</li>
+          <li>目錄的擁有者、群組、setgid 權限記在檔案系統裡，也會保留。</li>
+          <li><strong>群組變動要重新登入才生效。</strong>已經登入的人，他當下那個 shell 的群組是登入時決定的。實測：某個帳號的 shell 開著時，我們另外用 <code>usermod -aG</code> 替它加了群組，那個 shell 裡的 <code>id</code> 仍看不到新群組，重新 <code>su -</code> 登入後才有。題目驗收看的是設定結果，所以不用等；但自己測試權限時，要用新登入的 shell，或 <code>sudo -u 帳號</code> 開新程序。</li>
+          <li>用 <code>sudoers</code>（sudo 的規則檔）另外給權限的做法不在這項能力裡，這裡只需要知道 Ubuntu 的 sudo 群組成員自動有 sudo 權限。</li>
+        </ul>
+
+        <h2 id="trouble">6. 常見錯誤</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th>現象</th><th>原因與處理</th></tr></thead>
+          <tbody>
+            <tr><td><code>id</code> 看不到新加的群組</td><td>漏了 <code>-a</code>，等於把附加群組整份蓋掉。用 <code>usermod -aG</code>。已經登入的人要重新登入才看得到。</td></tr>
+            <tr><td><code>useradd: group 'xxx' does not exist</code></td><td><code>-G</code> 的群組還沒建，先 <code>groupadd</code>。群組名稱打錯也是同樣訊息。</td></tr>
+            <tr><td><code>useradd: user 'alice' already exists</code></td><td>帳號已存在。要改設定用 <code>usermod</code>，不要重建。</td></tr>
+            <tr><td>帳號登入後在 <code>/</code>，而且沒有家目錄</td><td><code>useradd</code> 忘了 <code>-m</code>。補救：<code>mkhomedir_helper 帳號</code> 或手動 <code>mkdir</code> 後 <code>chown</code>。</td></tr>
+            <tr><td>題目要 bash，登入卻是 sh</td><td>預設 shell 是 <code>/bin/sh</code>，要用 <code>-s /bin/bash</code> 指定；已建好的用 <code>usermod -s</code> 改。</td></tr>
+            <tr><td><code>usermod: user alice is currently used by process 1234</code></td><td>要改名（<code>-l</code>）或改 UID 的帳號還有程序在跑。先結束它們，或換個時間做。</td></tr>
+            <tr><td>改名後家目錄還是舊名字</td><td><code>usermod -l</code> 只改帳號名稱，不改家目錄。實測改名後 passwd 裡的家目錄還是 /home/舊名，要搬家用 <code>usermod -d /home/新名 -m 新名</code>。同名的私人群組也不會跟著改（實測家目錄的群組仍是舊名），要另外 <code>groupmod -n 新名 舊名</code>。</td></tr>
+            <tr><td>共用資料夾新檔案群組不對</td><td>目錄沒有 setgid。<code>chmod 2770</code> 開頭的 2 不能漏；已經建好的目錄補 <code>chmod g+s 目錄</code> 也可以，原理見 B3。</td></tr>
+            <tr><td><code>userdel</code> 之後家目錄還在</td><td>沒加 <code>-r</code>。這是預設行為；要清掉就手動刪，或事先用 <code>-r</code>。</td></tr>
+          </tbody>
+        </table></div>
+
+        <h2 id="docs">7. 考場上查哪裡</h2>
+        <ul>
+          <li><code>man useradd</code>、<code>man usermod</code>：選項說明按字母排，搜尋用 <code>/關鍵字</code>。<code>man useradd</code> 的 FILES 一節列出會動到哪些檔案。</li>
+          <li><code>man chage</code>、<code>man passwd</code>：期限與鎖定的選項。</li>
+          <li><code>man 5 passwd</code>、<code>man 5 group</code>、<code>man 5 shadow</code>：七欄、四欄、九欄各代表什麼（<code>man 5</code> 是指定查第 5 類說明，檔案格式；不加的話 <code>man passwd</code> 會先看到指令的說明）。</li>
+          <li><code>useradd -D</code>：一行看預設值。<code>grep -v '^#' /etc/login.defs</code> 看密碼政策與 UID 範圍。</li>
+        </ul>
+        <h3>延伸閱讀（考試時不能用，平常學習用）</h3>
+        <ul>
+          <li><a href="https://documentation.ubuntu.com/server/how-to/security/user-management/" target="_blank" rel="noopener">Ubuntu Server 文件：User management（使用者管理）</a></li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man8/useradd.8.html" target="_blank" rel="noopener">Ubuntu man page：useradd(8)</a></li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man8/usermod.8.html" target="_blank" rel="noopener">Ubuntu man page：usermod(8)</a></li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man1/chage.1.html" target="_blank" rel="noopener">Ubuntu man page：chage(1)</a></li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man5/passwd.5.html" target="_blank" rel="noopener">Ubuntu man page：passwd(5) 檔案格式</a></li>
+        </ul>
+
+        <h2 id="rhel">8. RHEL 系差異</h2>
+        <div class="box box--rhel"><span class="box__label">RHEL／Rocky／Alma 9 跟 Ubuntu 不一樣的地方（本站沒有在 RHEL 上實測，以下依官方說明與慣例）</span>
+          <ul>
+            <li>指令與四個檔案都一樣（都是 shadow-utils 這組工具）。</li>
+            <li>管理員群組叫 <code>wheel</code>，不是 <code>sudo</code>：<code>usermod -aG wheel 帳號</code>。</li>
+            <li>RHEL 系的 <code>useradd</code> 預設就會建家目錄；Ubuntu 沒有 <code>-m</code> 就不建。為了兩邊都不出事，考試一律明寫 <code>-m</code>。</li>
+            <li>預設 shell 通常是 <code>/bin/bash</code>，Ubuntu 的 <code>useradd</code> 預設是 <code>/bin/sh</code>。</li>
+            <li>沒有 Debian 風格的 <code>adduser</code>／<code>deluser</code>，只用 <code>useradd</code>／<code>userdel</code>。</li>
+          </ul>
+        </div>
+
+        <h2 id="quiz">9. 自我檢查</h2>
+        <div class="quiz">
+          <details><summary>題目要「把 carol 加入 ops 群組，她原本的群組要保留」。<code>usermod -G ops carol</code> 可以嗎？</summary><p>不行。沒有 <code>-a</code>，carol 原本的附加群組會被整份換掉。要用 <code>usermod -aG ops carol</code>。</p></details>
+          <details><summary>用 <code>useradd -m -G devteam dave</code> 建帳號後，dave 的登入 shell 是什麼？主要群組是什麼？</summary><p>shell 是 <code>/bin/sh</code>（Ubuntu 預設，沒指定 <code>-s</code> 的話）；主要群組是自動建立、和帳號同名的 dave，devteam 只是附加群組。</p></details>
+          <details><summary>想讓某個約聘帳號在 2027-06-30 之後自動不能登入，用什麼指令？</summary><p><code>chage -E 2027-06-30 帳號</code>（或 <code>usermod -e 2027-06-30 帳號</code>）。用 <code>chage -l 帳號</code> 檢查 <code>Account expires</code> 那一行。</p></details>
+        </div>
+
+        <h2 id="practice">10. 去練習</h2>
+        <p>下面的題目會開一台全新的 Ubuntu，照實考的方式驗收：建群組與兩個帳號、設到期日、準備共用資料夾，並確認新檔案自動歸群組。</p>
+        <div class="related" id="related"></div>
+        <div class="note__next" id="note-next"></div>
+      </article>
+    </div>
+  </main>
+
+  <footer class="footer">
+    <div class="footer__inner">
+      本筆記依 shadow-utils 4.13（Ubuntu 24.04）的 man page 與實機操作撰寫，2026-12-10 在 Ubuntu 24.04 測試機執行過全部標示的指令。本站為個人練習用途，與 Linux Foundation、Canonical、Red Hat 無關。
+    </div>
+  </footer>
+</body>
+</html>
