@@ -1,6 +1,6 @@
 {
   "name": "opskata",
-  "version": "0.14.0",
+  "version": "0.14.1",
   "private": true,
   "description": "opskata 維運修煉場：Linux 維運實機練習平台（零 npm 相依）",
   "type": "module",
