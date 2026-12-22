@@ -2,8 +2,8 @@
 // 解答腳本自動測試：在真的練習機上確認「驗收腳本」判得對。要在裝了 Multipass 的練習主機上執行。
 // 用法：node scripts/selftest-lab.js <題目 id>|--all [--rounds N] [--labs-root <資料夾>] [--exam]
 //   --labs-root：題目放在別的資料夾（例如 test/labs 的測試用題目，不會出現在入口頁），預設 labs/
-//   --exam：模擬考模式。建好後把各台主機改成考試名稱（q07-node01 這種，和模擬考同一支程式），
-//           標準解答裡的主機名稱也換成考試名稱再執行，確認題目在模擬考裡照樣做得出來、批改照樣對（含重開機後）。
+//   --exam：模擬考試模式。建好後把各台主機改成考試名稱（q07-node01 這種，和模擬考試同一支程式），
+//           標準解答裡的主機名稱也換成考試名稱再執行，確認題目在模擬考試裡照樣做得出來、批改照樣對（含重開機後）。
 //   --keep：不通過時保留測試機（除錯用，用完要手動刪除）
 //   --reboot：做完標準解答後一律先重開機再驗收（確認作答撐得過意外重開機，例如 Multipass 崩潰恢復時練習機被重開）
 //
@@ -55,7 +55,7 @@ const target = args.find((a, i) => !a.startsWith("--") && !["--rounds", "--labs-
 const examMode = args.includes("--exam");
 const keepOnFail = args.includes("--keep"); // 失敗時不刪測試機（除錯用）
 const forceReboot = args.includes("--reboot"); // 解答後一律重開機再驗收
-const EXAM_INDEX = 6; // 模擬考模式用第 7 題的名稱（q07-…）
+const EXAM_INDEX = 6; // 模擬考試模式用第 7 題的名稱（q07-…）
 if ((!target && !args.includes("--all")) || !(rounds >= 1)) {
   console.log("用法：node scripts/selftest-lab.js <題目 id>|--all [--rounds N] [--labs-root <資料夾>] [--exam]");
   process.exit(2);
@@ -123,7 +123,7 @@ async function oneRound(lab0, dir, round) {
         if (r.code !== 0) throw new Error(`${h.vmName} 改成考試名稱失敗：${(r.stderr || "").trim().slice(-300)}`);
       }
       say(`  已改成考試名稱：${hosts.map((h) => h.alias).join("、")}`);
-      // 標準解答裡的主機名稱換成考試名稱（考生看到的題目文字就是這樣）；驗收腳本不換（模擬考也不換）
+      // 標準解答裡的主機名稱換成考試名稱（考生看到的題目文字就是這樣）；驗收腳本不換（模擬考試也不換）
       solDriver = { ...driver, execScript: (name, script, o) => driver.execScript(name, renameHosts(script, map), o) };
     }
     const stepIds = lab.steps.map((s) => s.id);
@@ -209,7 +209,7 @@ for (const id of ids) {
   }
   const dir = path.join(labsRoot, id);
   const lab = JSON.parse(await fs.readFile(path.join(dir, "lab.json"), "utf8"));
-  say(`== ${id}${examMode ? "（模擬考模式）" : ""}`);
+  say(`== ${id}${examMode ? "（模擬考試模式）" : ""}`);
   const problems = [];
   for (let i = 1; i <= rounds; i++) problems.push(...(await oneRound(lab, dir, i)).map((p) => `第 ${i} 輪：${p}`));
   if (problems.length) {

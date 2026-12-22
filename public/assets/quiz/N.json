@@ -1,0 +1,358 @@
+[
+ {
+  "id": "N-1-01",
+  "level": 1,
+  "src": "N1#concept",
+  "q": "要讓 ens4 的固定 IP 位址在重開機後仍然有效，應該怎麼做？",
+  "opts": [
+   "用 ip addr add 加上位址，不需要再做其他事",
+   "在 /etc/netplan/ 新增 .yaml 檔寫好 addresses，再執行 netplan apply",
+   "把位址寫進 /etc/hosts，開機時系統會依它設定網卡",
+   "把位址寫進 /etc/resolv.conf，再重新啟動 systemd-resolved 載入"
+  ],
+  "a": 1,
+  "exp": "網路設定分三層，寫在 netplan 的 YAML 才會撐過重開機。ip addr add 只改核心當下的狀態，重開機就沒了；/etc/hosts 只是名稱對照的小電話簿，不會設定網卡；/etc/resolv.conf 是 systemd-resolved 管的連結，既不放網卡位址，直接改還會被重寫。"
+ },
+ {
+  "id": "N-1-02",
+  "level": 1,
+  "src": "N1#commands",
+  "q": "已在 /etc/hosts 加了一行 192.168.60.20 db01.lab.example db01，想確認程式真的查得到 db01，用哪個指令最可靠？",
+  "opts": [
+   "dig @8.8.8.8 db01",
+   "resolvectl dns ens4",
+   "getent hosts db01",
+   "nslookup db01 8.8.8.8"
+  ],
+  "a": 2,
+  "exp": "getent hosts 和一般程式走同一條查詢路徑，會先看 /etc/hosts，所以能驗證那一行。dig @8.8.8.8 與 nslookup db01 8.8.8.8 指定了外部 DNS 伺服器，只問那台伺服器，完全不看 /etc/hosts；resolvectl dns ens4 只是列出網卡設定的 DNS 伺服器，不會查名稱。"
+ },
+ {
+  "id": "N-1-03",
+  "level": 1,
+  "src": "N2#commands",
+  "q": "要把系統時區改成 Asia/Taipei，並寫進系統設定、重開機後仍有效，應該用哪個指令？",
+  "opts": [
+   "TZ=Asia/Taipei date",
+   "timedatectl set-time Asia/Taipei",
+   "timedatectl set-ntp Asia/Taipei",
+   "timedatectl set-timezone Asia/Taipei"
+  ],
+  "a": 3,
+  "exp": "timedatectl set-timezone 會改 /etc/localtime 與 /etc/timezone，是檔案，重開機後還在。TZ=Asia/Taipei date 這種寫法只影響那一行指令，不改系統設定；set-time 是手動調整時間，不是設時區；set-ntp 是開關自動校時，不是設時區。"
+ },
+ {
+  "id": "N-1-04",
+  "level": 1,
+  "src": "N2#concept",
+  "q": "Ubuntu 24.04 預設用 systemd-timesyncd 校時。題目要求「改用 time.cloudflare.com 校時」，在它的設定檔 [Time] 區段應寫哪一項？",
+  "opts": [
+   "NTP=time.cloudflare.com",
+   "FallbackNTP=time.cloudflare.com",
+   "server time.cloudflare.com iburst",
+   "pool time.cloudflare.com"
+  ],
+  "a": 0,
+  "exp": "timesyncd 指定校時伺服器的項目是 NTP=。FallbackNTP= 是備用，只有沒設 NTP= 時才會用到，不是「改用」；server 與 pool 開頭的行是 chrony 設定檔的寫法，timesyncd 不認。"
+ },
+ {
+  "id": "N-1-05",
+  "level": 1,
+  "src": "N3#concept",
+  "q": "curl 一執行就立刻回報 (7) Failed to connect … Couldn't connect to server，下列哪一種原因最符合？",
+  "opts": [
+   "防火牆用 DROP 丟掉了往該埠的封包",
+   "/etc/hosts 把名稱對到一個不存在的位址",
+   "DNS 伺服器完全沒有回應",
+   "對方機器上沒有任何程式在該埠監聽"
+  ],
+  "a": 3,
+  "exp": "立刻失敗代表對方有回話，但那個埠沒人在聽（或規則是 REJECT）。防火牆 DROP 不回應，curl 會卡住到 Connection timed out；位址不存在也是沒有回音而逾時；DNS 沒回應則是卡在 Resolving timed out，都不會立刻失敗。"
+ },
+ {
+  "id": "N-1-06",
+  "level": 1,
+  "src": "N4#commands",
+  "q": "想知道 node01 的 sshd「實際生效」的 PasswordAuthentication 值，哪個做法最準確？",
+  "opts": [
+   "cat /etc/ssh/sshd_config | grep PasswordAuthentication",
+   "ssh -G node01 | grep passwordauthentication",
+   "sshd -T | grep passwordauthentication",
+   "sshd -t"
+  ],
+  "a": 2,
+  "exp": "sshd -T 會印出合併所有設定檔後實際生效的值。只看主檔 sshd_config 可能被 sshd_config.d/ 裡排在前面的檔案蓋過；ssh -G 看的是用戶端會用的設定，不是伺服器的；sshd -t 只檢查語法，沒有問題時完全沒有輸出。"
+ },
+ {
+  "id": "N-1-07",
+  "level": 1,
+  "src": "N5#concept",
+  "q": "用 nftables 做埠轉址（DNAT，改封包的目的地）時，NAT 鏈要掛在哪個檢查點（hook）？",
+  "opts": [
+   "prerouting",
+   "input",
+   "forward",
+   "postrouting"
+  ],
+  "a": 0,
+  "exp": "封包剛進來、還沒決定路由之前是 prerouting，DNAT 在這裡改目的地。input 是給本機的封包過濾（例如擋 8000 埠）的地方；forward 是轉送給別台的封包；postrouting 是路由之後，masquerade 在這裡改來源，不是改目的地。"
+ },
+ {
+  "id": "N-1-08",
+  "level": 1,
+  "src": "N6#commands",
+  "q": "想知道送往 172.24.0.1 的封包，核心會選哪個下一站、從哪張網卡出去，用哪個指令最直接？",
+  "opts": [
+   "ip route show default",
+   "ip route get 172.24.0.1",
+   "ip neigh show dev ens4",
+   "ip -br addr"
+  ],
+  "a": 1,
+  "exp": "ip route get 位址 會直接問核心這個位址的走法，印出下一站、網卡與來源位址，是最重要的排錯指令。ip route show default 只列預設路由；ip neigh 是鄰居表，記錄同網段機器的實體位址；ip -br addr 只列網卡與位址，都不會告訴你某個位址怎麼走。"
+ },
+ {
+  "id": "N-1-09",
+  "level": 1,
+  "src": "N7#concept",
+  "q": "把 ens4、ens5 組成 bond0 時，固定位址應該設在哪裡？",
+  "opts": [
+   "ens4 與 ens5 各設一個位址",
+   "bond0 底下（bonds: bond0: addresses:）",
+   "只設在 ens4，ens5 留空",
+   "成員都用 dhcp4: true，bond0 不設位址"
+  ],
+  "a": 1,
+  "exp": "位址要設在 bond0 上；成員網卡要先在 ethernets: 底下列出，但不設位址（dhcp4: false），再由 bond0 的 interfaces: 引用。把位址設在成員上，或讓成員去取得 DHCP 位址，都違反這個原則，bond 也一樣，bridge 的位址同樣要設在 br0 上。"
+ },
+ {
+  "id": "N-1-10",
+  "level": 1,
+  "src": "N8#commands",
+  "q": "改好 /etc/nginx/conf.d/shop.conf 後，要在不中斷服務的情況下套用，正確的做法是？",
+  "opts": [
+   "先 systemctl restart nginx，再用 nginx -t 檢查",
+   "先 systemctl stop nginx，再 systemctl start nginx",
+   "先 nginx -t 通過，再 systemctl reload nginx",
+   "先用 nginx -v 看版本，再直接 curl 測試"
+  ],
+  "a": 2,
+  "exp": "nginx -t 先檢查語法，通過後 systemctl reload nginx 才套用，實測 reload 前後主程序編號不變，服務沒有重啟。先 restart 或 stop 再 start 會讓服務中斷，而且設定錯了才發現就晚了；nginx -v 只顯示版本，沒有檢查設定，也沒有重新載入。"
+ },
+ {
+  "id": "N-2-01",
+  "level": 2,
+  "src": "N3#steps",
+  "q": "網址是 http://intranet.lab.internal:8100/，已知三處都有問題：/etc/hosts 把名稱對到 192.0.2.10、服務實際聽在 9300 埠、iptables 有一條 DROP 8100 的規則。你先把 hosts 修成 127.0.0.1，curl 仍然逾時。下列哪個判斷正確？",
+  "opts": [
+   "防火牆擋在前面，curl 看不出埠錯，要用 ss -ltnp 在本機查監聽埠",
+   "逾時代表只剩防火牆有問題，名稱與埠都已經沒問題",
+   "服務聽在 9300，所以 curl 會立刻回 Couldn't connect to server",
+   "逾時代表名稱解析仍然錯誤，要繼續改 hosts"
+  ],
+  "a": 0,
+  "exp": "防火牆在埠的前面，DROP 讓 curl 一直逾時，看不出後面的埠對不對；ss 在本機看監聽埠不經過防火牆，一定看得到，所以可以先查埠。只剩防火牆有問題的說法忽略了埠仍是 9300；有 DROP 時 curl 不會立刻失敗；名稱已經對到 127.0.0.1，逾時的原因是後面兩關。"
+ },
+ {
+  "id": "N-2-02",
+  "level": 2,
+  "src": "N4#concept",
+  "q": "在 /etc/ssh/sshd_config 寫了 PasswordAuthentication no，sshd -T 卻顯示 yes。最可能的原因與處理是？",
+  "opts": [
+   "sshd -T 只顯示預設值，並非實際生效的值，不必理會",
+   "同一項目以最後讀到的值為準，要把 no 移到檔案最底端",
+   "要改用 ssh -G node01 才看得到伺服器真正生效的設定",
+   "sshd_config.d/ 裡排序在前的檔寫了 yes，第一個值贏"
+  ],
+  "a": 3,
+  "exp": "主檔最上面有 Include /etc/ssh/sshd_config.d/*.conf，排在前面的 .conf（例如 50-cloud-init.conf）若寫 yes，同一個項目只採用第一個讀到的值。改那個檔，或自己建一個檔名更前面的檔（例如 10-lab.conf），再用 sshd -T 確認。sshd -T 正是看實際生效值的工具；最後值贏的說法與規則相反；ssh -G 看的是用戶端設定。"
+ },
+ {
+  "id": "N-2-03",
+  "level": 2,
+  "src": "N5#concept",
+  "q": "node01 已有 DNAT 規則把 8080 轉到 node02:80，也已用 sysctl 開了 net.ipv4.ip_forward = 1，但從 base curl http://node01:8080/ 仍卡住逾時。已知 node02 的路由表裡沒有 base 那個網段，input 鏈的預設動作是 accept。最可能還缺什麼？",
+  "opts": [
+   "masquerade，讓 node02 的回覆先回到 node01 再轉給 base",
+   "在 input 鏈加一條 tcp dport 8080 accept，讓 node01 收下封包",
+   "在 node02 上也開啟 IP 轉送",
+   "把 DNAT 規則改掛在 postrouting 鏈"
+  ],
+  "a": 0,
+  "exp": "base 的封包送到 node02 時來源位址還是 base，node02 不知道怎麼回，回覆就掉了；masquerade 把來源改成 node01，回覆才會先回 node01。input 鏈的預設動作是 accept，且轉走的封包走的是 forward，不需要再放行；node02 是連線終點，不替別人轉送，不必開 IP 轉送；DNAT 改目的地一定要掛 prerouting，掛在 postrouting 不會生效。"
+ },
+ {
+  "id": "N-2-04",
+  "level": 2,
+  "src": "N6#concept",
+  "q": "路由表有三條：default via 10.0.0.1 dev eth0、172.24.0.0/24 via 192.168.30.12 dev ens4、unreachable 172.24.0.1/32。此時 ping 172.24.0.1 會怎樣？",
+  "opts": [
+   "走 172.24.0.0/24 經 ens4，ping 通",
+   "走 default 經 eth0，因為它最先被加進路由表",
+   "走最具體的 /32 那條，回報 No route to host",
+   "三條都符合，核心輪流使用"
+  ],
+  "a": 2,
+  "exp": "符合的路由有好幾條時，核心選前綴最長（最具體）的那條，/32 比 /24 與 default 都更具體，而它是 unreachable，所以 ping 失敗並回報 No route to host。不是看加入的先後順序，也不會輪流使用；default 前綴長度是 0，最籠統，只在沒有別條符合時才用。"
+ },
+ {
+  "id": "N-2-05",
+  "level": 2,
+  "src": "N7#concept",
+  "q": "已建好 active-backup 的 bond0（位址設在 bond0 上）。用 ip link set ens4 down 關掉工作中的 ens4 後，Currently Active Slave 仍是 ens4，備援沒有發生。該怎麼處理？",
+  "opts": [
+   "先 ip link set ens4 up 再 down 一次，bond 就會偵測到斷線並切換",
+   "再執行一次 netplan apply，就會自動切換",
+   "把位址從 bond0 搬到 ens5 上",
+   "設 mii-monitor-interval: 100，刪掉 bond0 再 netplan apply"
+  ],
+  "a": 3,
+  "exp": "沒設 mii-monitor-interval 時預設是 0，bond 從不檢查成員的連線狀態，所以不知道 ens4 斷了，再怎麼 up、down 都不會切換；而已經存在的 bond0 不會被 netplan apply 更新，要刪掉重建。只 apply 不會更新參數；位址要留在 bond0 上，不能搬到成員。"
+ },
+ {
+  "id": "N-2-06",
+  "level": 2,
+  "src": "N8#concept",
+  "q": "nginx 的 upstream 列了 127.0.0.1:8010（a）與 127.0.0.1:8050（b），從同一台機器連續 curl 六次，結果全是 shop backend a。下列哪一種 upstream 設定會造成這個現象？",
+  "opts": [
+   "沒有額外參數，使用預設輪詢",
+   "在 upstream 內加上 ip_hash;",
+   "在 upstream 內加上 least_conn;",
+   "a 加 weight=3、b 不加參數"
+  ],
+  "a": 1,
+  "exp": "ip_hash 依用戶端位址固定分給同一台，同一個來源連六次全是 a。預設輪詢會 a、b 交替；least_conn 在連續單一請求時結果和輪詢一樣；weight=3 只是讓 a 分到比較多（實測 8 次約 6 對 2），b 仍會輪到。"
+ },
+ {
+  "id": "N-2-07",
+  "level": 2,
+  "chain": true,
+  "src": "N4#steps",
+  "q": "已把 Port 22 與 Port 2222 寫進 /etc/ssh/sshd_config.d/10-lab.conf。在 Ubuntu 24.04 上要依序：檢查語法、讓 systemd 重新產生監聽設定、重啟負責監聽的單元、確認 22 與 2222 都在聽。請組出整行指令。",
+  "steps": [
+   {
+    "opts": [
+     "ssh -V",
+     "sshd -t",
+     "ssh-keygen -lf ~/.ssh/id_ed25519.pub"
+    ],
+    "a": 1,
+    "why": "sshd -t 檢查伺服器設定語法，沒有輸出才代表正確，通過再套用。ssh -V 只印版本；ssh-keygen -lf 是看公鑰指紋，與設定檔語法無關。"
+   },
+   {
+    "opts": [
+     "systemctl reload ssh",
+     "systemctl restart ssh",
+     "systemctl daemon-reload"
+    ],
+    "a": 2,
+    "why": "24.04 的小程式在 daemon-reload 時才會讀 sshd_config 的 Port 並產生 socket 要聽的埠。reload ssh 只適用沒改埠的情況；只 restart ssh 也不會讓 socket 多開新埠。"
+   },
+   {
+    "opts": [
+     "systemctl restart ssh.socket",
+     "systemctl status ssh",
+     "systemctl restart ssh"
+    ],
+    "a": 0,
+    "why": "預設是 ssh.socket 先守住連接埠，所以要重啟 ssh.socket，新埠才會開。status 只是查看；只重啟 ssh.service 不會讓 socket 重新監聽。"
+   },
+   {
+    "opts": [
+     "ss -tn state established",
+     "ss -ltn '( sport = :22 or sport = :2222 )'",
+     "ip -br addr"
+    ],
+    "a": 1,
+    "why": "ss -ltn 加 sport 條件，只列在聽的 TCP 埠，可以同時確認 22 與 2222。state established 列的是已建立的連線，不是監聽；ip -br addr 只看網卡位址。"
+   }
+  ],
+  "exp": "改了 Port 之後要先 sshd -t 確認語法，再 daemon-reload 讓 systemd 重新讀 Port，接著重啟 ssh.socket，最後用 ss 看 22 與 2222 是否都在聽。少了 daemon-reload，新埠不會開。",
+  "fullCmd": "sshd -t && systemctl daemon-reload && systemctl restart ssh.socket && ss -ltn '( sport = :22 or sport = :2222 )'"
+ },
+ {
+  "id": "N-2-08",
+  "level": 2,
+  "chain": true,
+  "src": "N6#steps",
+  "q": "node01 的 ens4 已設好 192.168.30.11/24。先臨時試：往 172.24.0.0/24 經 192.168.30.12 走 ens4（預設路由不動），接著確認封包會怎麼走，最後用 ping 兩次驗證。請組出整行指令。",
+  "steps": [
+   {
+    "opts": [
+     "ip route add default via 192.168.30.12 dev ens4",
+     "ip addr add 172.24.0.0/24 dev ens4",
+     "ip route add 172.24.0.0/24 via 192.168.30.12 dev ens4"
+    ],
+    "a": 2,
+    "why": "靜態路由寫成 ip route add 目的網段 via 下一站 dev 網卡。加 default 會動到預設路由，違反題目；ip addr add 是替網卡加位址，不是加路由。"
+   },
+   {
+    "opts": [
+     "ip route get 172.24.0.1",
+     "ip route show default",
+     "ip -br addr"
+    ],
+    "a": 0,
+    "why": "ip route get 位址 會印出實際的下一站與網卡，應看到 via 192.168.30.12 dev ens4。ip route show default 只列預設路由；ip -br addr 只列位址。"
+   },
+   {
+    "opts": [
+     "ip route del 172.24.0.0/24",
+     "ping -c 2 -W 1 172.24.0.1",
+     "netplan generate"
+    ],
+    "a": 1,
+    "why": "最後用 ping 驗證連線。ip route del 會把剛加的路由刪掉；netplan generate 只檢查 YAML 語法，不會測試連線。"
+   }
+  ],
+  "exp": "ip route add 只改核心當下的路由表，加好後先用 ip route get 確認走對網卡，再 ping 測試。這是臨時設定，重開機就沒了，要永久有效還得寫進 netplan 的 routes:。",
+  "fullCmd": "ip route add 172.24.0.0/24 via 192.168.30.12 dev ens4 && ip route get 172.24.0.1 && ping -c 2 -W 1 172.24.0.1"
+ },
+ {
+  "id": "N-2-09",
+  "level": 2,
+  "chain": true,
+  "src": "N8#steps",
+  "q": "/etc/nginx/conf.d/shop.conf 已寫好 upstream 與 proxy_pass，並宣告了 listen 80 default_server;，但預設站台（也宣告了 default_server）還在。請依序：拿掉預設站台的連結、檢查語法、不中斷地套用、等 1 秒後連 6 次確認兩個後端都輪得到。請組出整行指令。",
+  "steps": [
+   {
+    "opts": [
+     "rm -f /etc/nginx/conf.d/shop.conf",
+     "rm -f /etc/nginx/sites-enabled/default",
+     "nginx -T"
+    ],
+    "a": 1,
+    "why": "預設站台是 sites-enabled/default 這個連結，刪掉連結就不會再宣告 default_server，原檔 sites-available/default 還在。刪 shop.conf 會把自己的反向代理設定刪掉；nginx -T 只是印出設定。"
+   },
+   {
+    "opts": [
+     "nginx -t",
+     "nginx -v",
+     "systemctl restart nginx"
+    ],
+    "a": 0,
+    "why": "nginx -t 檢查語法，通過才往下做。nginx -v 只印版本；restart 會中斷服務，而且沒有先檢查。"
+   },
+   {
+    "opts": [
+     "systemctl stop nginx",
+     "systemctl enable nginx",
+     "systemctl reload nginx"
+    ],
+    "a": 2,
+    "why": "reload 會溫和切換到新設定，服務不中斷。stop 會讓服務停掉；enable 只是設成開機自動啟動，不會讓目前的服務重讀設定。"
+   },
+   {
+    "opts": [
+     "sleep 1 && for i in 1 2 3 4 5 6; do curl -s http://127.0.0.1/; done",
+     "curl -s http://127.0.0.1:8010/",
+     "ss -ltnp | grep nginx"
+    ],
+    "a": 0,
+    "why": "reload 後要等 1 秒新設定才完全生效，再連 80 埠多次才看得出 a、b 有沒有輪流。直連 8010 只測到單一後端；ss 只看得到 nginx 在聽，看不出有沒有輪流。"
+   }
+  ],
+  "exp": "順序是拿掉預設站台、nginx -t 檢查、reload 套用，等 1 秒再連續 curl，a 與 b 應該交替出現。預設站台不拿掉，兩邊都想當 80 埠的 default_server，nginx -t 會報 duplicate default server。",
+  "fullCmd": "rm -f /etc/nginx/sites-enabled/default && nginx -t && systemctl reload nginx && sleep 1 && for i in 1 2 3 4 5 6; do curl -s http://127.0.0.1/; done"
+ }
+]

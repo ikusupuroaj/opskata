@@ -1,4 +1,4 @@
-// 模擬考頁：開考、倒數計時、題號切換、base 與各題練習機狀態（每 2 秒向後端查一次）、終端機（整場連在 base）、成績。
+// 模擬考試頁：開考、倒數計時、題號切換、base 與各題練習機狀態（每 2 秒向後端查一次）、終端機（整場連在 base）、成績。
 "use strict";
 
 const $ = (id) => document.getElementById(id);
@@ -54,7 +54,7 @@ function renderStart() {
   const box = $("kinds");
   box.replaceChildren();
   if (!data.enabled) {
-    showStartError("模擬考只在「個人模式」開放（同一個人要同時開好幾題的練習機）。請管理員執行 sudo opskata → 設定 → 安裝模式，改成個人。");
+    showStartError("模擬考試只在「個人模式」開放（同一個人要同時開好幾題的練習機）。請管理員執行 sudo opskata → 設定 → 安裝模式，改成個人。");
     return;
   }
   const desc = { full: "21 題，和實考一樣的時間；最近兩場都沒出現的題目一定出，連續三場考到每一題。成績保留最近 3 次", short: "6 題，五個領域各至少 1 題，先熟悉流程（不記成績、不影響出題）" };
@@ -223,7 +223,7 @@ function renderResult(ex, { past = false } = {}) {
   window.scrollTo(0, 0);
   $("clock").hidden = true;
   disconnectTerminal("");
-  $("result-kind").textContent = `${past ? `${when(ex.at)}｜` : ""}${ex.label}模擬考${ex.reason === "時間到" ? "（時間到自動交卷）" : ""}`;
+  $("result-kind").textContent = `${past ? `${when(ex.at)}｜` : ""}${ex.label}模擬考試${ex.reason === "時間到" ? "（時間到自動交卷）" : ""}`;
   $("result-back").hidden = !past;
   if (ex.state === "grading") {
     $("result-title").textContent = "批改中…";
@@ -251,7 +251,7 @@ function renderResult(ex, { past = false } = {}) {
   for (const q of ex.questions) list.append(resultItem(q));
   for (const id of ["result-domains-wrap", "result-list-wrap"]) $(id).hidden = false;
   $("result-again").hidden = past;
-  $("result-kept").textContent = ex.kind === "full" ? "這一場的成績已保留在「最近 3 次正式版成績」，回到模擬考首頁可以再看或刪除。" : "短版不保留成績：回到模擬考首頁後，這一場的成績就看不到了。";
+  $("result-kept").textContent = ex.kind === "full" ? "這一場的成績已保留在「最近 3 次正式版成績」，回到模擬考試首頁可以再看或刪除。" : "短版不保留成績：回到模擬考試首頁後，這一場的成績就看不到了。";
 }
 
 // 一題的成績列：標題、通過步數、領域、可展開的對答案
@@ -407,7 +407,7 @@ function init() {
     poll();
   });
   $("btn-abandon").addEventListener("click", async () => {
-    if (!confirm("放棄這場模擬考？不批改、不留成績，所有練習機都會刪除。")) return;
+    if (!confirm("放棄這場模擬考試？不批改、不留成績，所有練習機都會刪除。")) return;
     await call("", "DELETE");
   });
   $("btn-again").addEventListener("click", async () => {
@@ -420,9 +420,9 @@ function init() {
 }
 init();
 
-// 考試進行中按導覽列離開：先提醒計時不會停（考試留在後端，回到模擬考頁可以接著作答）
+// 考試進行中按導覽列離開：先提醒計時不會停（考試留在後端，回到模擬考試頁可以接著作答）
 document.addEventListener("click", (e) => {
   const a = e.target.closest(".nav a");
   if (!a || $("view-exam").hidden || a.getAttribute("aria-current") === "page") return;
-  if (!confirm("模擬考進行中。離開這一頁，計時照樣在走；回到「模擬考」可以接著作答。確定要離開？")) e.preventDefault();
+  if (!confirm("模擬考試進行中。離開這一頁，計時照樣在走；回到「模擬考試」可以接著作答。確定要離開？")) e.preventDefault();
 });

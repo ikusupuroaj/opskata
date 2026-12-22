@@ -1,0 +1,367 @@
+[
+ {
+  "id": "O-1-01",
+  "level": 1,
+  "src": "O1#commands",
+  "q": "題目要求把 vm.swappiness 暫時改成 10，重開機後要恢復原值，不能留下任何設定檔。應該用哪個指令？",
+  "opts": [
+   "sysctl --system",
+   "sysctl -n vm.swappiness",
+   "sysctl -w vm.swappiness=10",
+   "echo 'vm.swappiness = 10' > /etc/sysctl.d/99-lfcs.conf"
+  ],
+  "a": 2,
+  "exp": "sysctl -w 只改記憶體裡執行中的核心，沒有寫進任何檔案，重開機自然恢復。sysctl --system 是重讀設定檔；sysctl -n 只是印出數字；把值寫進 /etc/sysctl.d/ 會留下設定檔，開機後還會套用，違反題目。"
+ },
+ {
+  "id": "O-1-02",
+  "level": 1,
+  "src": "O1#persist",
+  "q": "要讓 net.ipv4.ip_forward = 1 在重開機後仍然有效，設定檔應該放在哪裡？",
+  "opts": [
+   "/etc/sysctl.d/99-lfcs.conf",
+   "/etc/sysctl.d/99-lfcs.txt",
+   "/proc/sys/net/ipv4/ip_forward",
+   "/etc/modules-load.d/99-lfcs.conf"
+  ],
+  "a": 0,
+  "exp": "持久設定要放在 /etc/sysctl.d/，而且檔名要以 .conf 結尾。副檔名不是 .conf 的檔案開機時會被忽略；/proc/sys 底下是核心在記憶體裡擺出來的虛擬檔案，不是設定檔，關機就消失；/etc/modules-load.d/ 放的是開機要載入的模組名稱，不是參數值。"
+ },
+ {
+  "id": "O-1-03",
+  "level": 1,
+  "src": "O2#commands",
+  "q": "維護人員想一次列出系統上所有 failed（失敗）的服務，應該用哪個指令？",
+  "opts": [
+   "systemctl is-active 名稱",
+   "systemctl reset-failed 名稱",
+   "journalctl -u 名稱 --no-pager",
+   "systemctl list-units --failed"
+  ],
+  "a": 3,
+  "exp": "systemctl list-units --failed 會列出所有失敗的單元。is-active 一次只查一個服務是否在跑；reset-failed 是清除 failed 記號，不是列出；journalctl -u 是看某一個服務的紀錄。"
+ },
+ {
+  "id": "O-1-04",
+  "level": 1,
+  "src": "O2#concept",
+  "q": "nice 值的範圍是 -20 到 19。下列哪個 nice 值代表程序最客氣，CPU 不夠時最讓別人先用？",
+  "opts": [
+   "-20",
+   "19",
+   "0",
+   "-5"
+  ],
+  "a": 1,
+  "exp": "nice 值數字越大越客氣，所以 19 最客氣。-20 是範圍裡最不客氣的一端；0 是中間值；-5 比 0 更不客氣，而且一般帳號要把值調小還需要 root。"
+ },
+ {
+  "id": "O-1-05",
+  "level": 1,
+  "src": "O3#commands",
+  "q": "要讓 crontab 排成「每天 02:30」執行備份腳本，時間欄位應該怎麼寫？",
+  "opts": [
+   "2 30 * * *",
+   "0 2 30 * *",
+   "30 2 * * *",
+   "30 2 * * 2"
+  ],
+  "a": 2,
+  "exp": "crontab 五個時間欄位的順序是分、時、日、月、星期，所以 02:30 要寫 30 2 * * *。2 30 把分和時顛倒了；0 2 30 * * 的第三欄是日，變成每月 30 日 02:00；最後一欄是星期，30 2 * * 2 只會在每週二跑。"
+ },
+ {
+  "id": "O-1-06",
+  "level": 1,
+  "src": "O4#commands",
+  "q": "題目要求 curl 這個套件的版本不能被 apt upgrade 升級，應該用哪個指令？",
+  "opts": [
+   "apt-mark hold curl",
+   "apt-mark showhold",
+   "apt-mark unhold curl",
+   "apt remove curl"
+  ],
+  "a": 0,
+  "exp": "apt-mark hold 會把套件標成不升級，之後可用 apt-mark showhold 確認。showhold 只是列出已被鎖的套件；unhold 是解除鎖定；apt remove 會把 curl 整個移除，不是鎖定版本。"
+ },
+ {
+  "id": "O-1-07",
+  "level": 1,
+  "src": "O5#commands",
+  "q": "/srv/logs 目前以唯讀（ro）方式掛載，不想卸載，要直接把它改回可讀寫，應該用哪個指令？",
+  "opts": [
+   "mount -o remount,ro /srv/logs",
+   "mount -o remount,rw /srv/logs",
+   "findmnt -no OPTIONS /srv/logs",
+   "e2fsck -fy /dev/loop11"
+  ],
+  "a": 1,
+  "exp": "mount -o remount,rw 不用卸載就能改成可寫。remount,ro 剛好相反，是改成唯讀；findmnt 只是查看掛載選項；e2fsck 一定要在沒有掛載時才能跑，對掛載中的磁碟執行可能越修越壞。"
+ },
+ {
+  "id": "O-1-08",
+  "level": 1,
+  "src": "O6#commands",
+  "q": "對執行中的虛擬機執行 virsh destroy web01，結果是什麼？",
+  "opts": [
+   "請系統正常關機，像按電源鍵，要等裡面的系統自己關掉",
+   "只移除虛擬機的定義，保留磁碟檔",
+   "移除虛擬機的定義，連磁碟檔一起刪除",
+   "強制停止，像拔掉電源，定義與磁碟檔都還在"
+  ],
+  "a": 3,
+  "exp": "virsh destroy 名字雖然叫 destroy，其實只是拔電源式的強制停止，定義和磁碟都還在。正常關機是 virsh shutdown；要移除定義用 virsh undefine，要連磁碟一起刪還要再加 --remove-all-storage。"
+ },
+ {
+  "id": "O-1-09",
+  "level": 1,
+  "src": "O7#concept",
+  "q": "主機的 9090 埠要對應到容器裡的 80 埠，docker run 的參數應該怎麼寫？",
+  "opts": [
+   "-p 9090:80",
+   "-p 80:9090",
+   "-v 9090:80",
+   "-e 9090=80"
+  ],
+  "a": 0,
+  "exp": "埠對應用 -p，順序是主機埠:容器埠，所以是 -p 9090:80。-p 80:9090 把順序寫反了；-v 是掛載目錄；-e 是傳環境變數給容器，都不是埠對應。"
+ },
+ {
+  "id": "O-1-10",
+  "level": 1,
+  "src": "O8#commands",
+  "q": "在 Fedora 上，想查看 SELinux 目前是 Enforcing、Permissive 還是 Disabled，應該用哪個指令？",
+  "opts": [
+   "setenforce 1",
+   "getenforce",
+   "restorecon -Rv /srv/web",
+   "semanage fcontext -l -C"
+  ],
+  "a": 1,
+  "exp": "getenforce 會直接印出目前的模式（sestatus 則更詳細）。setenforce 是切換模式，不是查看；restorecon 是把登記的標籤套用到檔案；semanage fcontext -l -C 列出的是管理員自己登記的標籤規則。"
+ },
+ {
+  "id": "O-2-01",
+  "level": 2,
+  "src": "O1#trouble",
+  "q": "管理員把 vm.swappiness = 10 寫進 /etc/sysctl.d/99-lfcs.conf 並套用成功，但重開機後值不是 10。他想找出是不是有別的設定檔排在後面、又把這個參數設成別的值，應該用哪個指令？",
+  "opts": [
+   "sysctl -n vm.swappiness",
+   "sysctl -w vm.swappiness=10，再用 sysctl -n vm.swappiness 確認已變成 10",
+   "grep -rn swappiness /etc/sysctl.d /etc/sysctl.conf /usr/lib/sysctl.d",
+   "cat /proc/sys/vm/swappiness，和 99-lfcs.conf 裡寫的值比對"
+  ],
+  "a": 2,
+  "exp": "同一個參數出現在多個檔案時，最後套用的贏，所以要用 grep -rn 在三個放設定的地方找出誰也設了它。sysctl -n 與 cat /proc/sys/... 只會看到目前的值，看不出是誰設的；sysctl -w 只是再改一次當下的值，沒有找出原因，重開機後問題還在。"
+ },
+ {
+  "id": "O-2-02",
+  "level": 2,
+  "src": "O2#trouble",
+  "q": "inventory.service（要監聽 8100 埠）啟動失敗，systemctl status 顯示 status=203/EXEC，ls -l /usr/local/bin/inventory 的權限欄是 -rw-r--r--。題目要求把服務修好，而且重開機後要自動啟動，該怎麼做？",
+  "opts": [
+   "用 ss -ltnp 找出占用 8100 埠的程式並結束它",
+   "systemctl reset-failed inventory 之後再 start 一次",
+   "用 kill -9 結束 inventory 的 PID 再重新啟動",
+   "chmod +x 該程式，再 systemctl enable --now inventory"
+  ],
+  "a": 3,
+  "exp": "203/EXEC 代表 systemd 執行不了 ExecStart 的檔案，權限欄沒有 x 就是原因，所以補上 chmod +x，再用 enable --now 同時設成開機啟動並立刻啟動。埠被占用是 status=1/FAILURE 的情況；reset-failed 只是清掉失敗記號，檔案還是不能執行；服務根本沒跑起來，沒有程序可以 kill。"
+ },
+ {
+  "id": "O-2-03",
+  "level": 2,
+  "src": "O4#trouble",
+  "q": "dpkg -V nano 列出 ??5?????? c /etc/nanorc（管理員在檔尾加了一行）。執行 apt-get install --reinstall nano 後，那一行還在。要把 /etc/nanorc 還原成套件原版，該怎麼做？",
+  "opts": [
+   "先 rm /etc/nanorc，再加 -o Dpkg::Options::=--force-confmiss 重裝 nano",
+   "先 apt remove nano 移除套件，再 apt install nano 裝回原版設定檔",
+   "用 dpkg -S /etc/nanorc 查出套件後，執行 apt autoremove",
+   "再執行一次 apt install --reinstall nano，多裝幾次就會還原"
+  ],
+  "a": 0,
+  "exp": "標 c 的是設定檔，重裝不會蓋掉管理員改過的版本；要先刪掉檔案，再用 --force-confmiss 讓 dpkg 把缺少的設定檔補回原版。apt remove 會保留設定檔，所以再安裝也不會還原；autoremove 只清不再需要的相依套件；重複重裝的結果和第一次一樣，設定檔不會被蓋掉。"
+ },
+ {
+  "id": "O-2-04",
+  "level": 2,
+  "src": "O6#trouble",
+  "q": "虛擬機 legacy01 正在執行。直接執行 virsh undefine legacy01 --remove-all-storage 被拒絕，訊息是 Storage volume deletion is supported only on stopped domains。要把它的定義與磁碟檔一起移除，正確的做法是哪一個？",
+  "opts": [
+   "virsh destroy legacy01，之後定義與磁碟檔都會自動消失",
+   "virsh destroy legacy01，再 virsh undefine legacy01 --remove-all-storage",
+   "virsh autostart --disable legacy01，再 virsh undefine legacy01 --remove-all-storage",
+   "virsh destroy legacy01，再 virsh undefine legacy01（不加任何旗標）"
+  ],
+  "a": 1,
+  "exp": "要連磁碟一起刪，虛擬機必須是停止狀態，所以先 destroy，再 undefine --remove-all-storage。只做 destroy 只是停止，定義與磁碟都還在；autostart --disable 只改開機自動啟動的設定，虛擬機還在跑，同樣會被拒絕；undefine 不加 --remove-all-storage 只移除定義，磁碟檔會留在原地。"
+ },
+ {
+  "id": "O-2-05",
+  "level": 2,
+  "src": "O7#steps",
+  "q": "一般帳號 alice 用 rootless Podman 跑了一個 --restart always 的容器。主機重開機後 alice 不會登入，但容器也要自己回來，以 alice 身分要做哪些設定？",
+  "opts": [
+   "sudo systemctl enable podman-restart，再 loginctl enable-linger alice",
+   "只執行 systemctl --user enable podman-restart",
+   "systemctl --user enable podman-restart，再 loginctl enable-linger alice",
+   "只執行 loginctl enable-linger alice"
+  ],
+  "a": 2,
+  "exp": "rootless 容器要用 --user 這一組：enable podman-restart 讓服務啟用，enable-linger 讓 alice 的服務在開機時就啟動、不必等她登入，兩步缺一不可。只做 enable 的要等 alice 登入才會跑；只做 enable-linger 的容器沒人叫起來；root 層級的 podman-restart.service 管的是 root 的容器，不是 alice 的。 root 的 podman-restart.service 管不到一般帳號的容器，要用 systemctl --user 那一組。"
+ },
+ {
+  "id": "O-2-06",
+  "level": 2,
+  "src": "O8#trouble",
+  "q": "網站放在 /srv/web，httpd 回 403。管理員用 chcon -R -t httpd_sys_content_t /srv/web 之後變成 200，但之後執行 restorecon -Rv /srv/web，網站又回 403。題目要求維持 Enforcing 並且永久有效，該怎麼修？",
+  "opts": [
+   "setenforce 0，再把 /etc/selinux/config 改成 SELINUX=permissive，重開機確認仍有效",
+   "setsebool -P httpd_can_network_connect on，再 restorecon -Rv /srv/web",
+   "把 /srv/web 底下的檔案都 chmod 777，讓 httpd 有讀取權限，再重新啟動 httpd",
+   "semanage fcontext -a -t httpd_sys_content_t '/srv/web(/.*)?'，再 restorecon -Rv /srv/web"
+  ],
+  "a": 3,
+  "exp": "chcon 只改檔案現在的標籤，沒有登記進系統規則，restorecon 會依規則把它改回 var_t；要先用 semanage fcontext 登記規則，再 restorecon 套用。改成 permissive 是把檢查關掉，不符合要維持 Enforcing；httpd_can_network_connect 管的是 httpd 能不能對外連線，與讀網頁目錄無關；一般權限全開也沒用，標籤不合規則照樣被擋。"
+ },
+ {
+  "id": "O-2-07",
+  "level": 2,
+  "chain": true,
+  "src": "O5#commands",
+  "q": "/dev/loop10（ext4，區塊大小 4096，平常掛在 /srv/data，現在已卸載）的主要 superblock 壞了，不能重新格式化。mke2fs -n -b 4096 /dev/loop10 已列出 Superblock backups stored on blocks: 32768, 98304。請依序組出指令：用第一個備份、強制檢查、問題一律自動回答 yes。",
+  "steps": [
+   {
+    "opts": [
+     "xfs_repair",
+     "e2fsck",
+     "mke2fs"
+    ],
+    "a": 1,
+    "why": "ext4 的檢查與修復工具是 e2fsck。xfs_repair 是修 xfs 用的；mke2fs 沒加 -n 會真的格式化，資料會全部消失。"
+   },
+   {
+    "opts": [
+     "-n",
+     "-f",
+     "-fy"
+    ],
+    "a": 2,
+    "why": "-f 強制檢查、-y 問題一律回答 yes，合起來 -fy 才能全自動修復。-n 是只檢查不修；只有 -f 的話，遇到問題還會停下來等人回答。"
+   },
+   {
+    "opts": [
+     "-b 32768 -B 4096",
+     "-b 4096 -B 32768",
+     "-n 32768 -B 4096"
+    ],
+    "a": 0,
+    "why": "-b 後面接備份 superblock 的位置，-B 接區塊大小，所以是 -b 32768 -B 4096。第二個把兩個數字對調了；-n 是只檢查不修，不是用來指定位置。"
+   },
+   {
+    "opts": [
+     "/dev/loop11",
+     "/dev/loop10",
+     "/srv/data"
+    ],
+    "a": 1,
+    "why": "壞掉的是 /dev/loop10。/dev/loop11 是另一顆磁碟；/srv/data 是掛載點目錄，檢查工具要作用在未掛載的裝置上。"
+   }
+  ],
+  "exp": "完整指令是 e2fsck -fy -b 32768 -B 4096 /dev/loop10。修完結束碼 1 代表已修正錯誤，是正常的；再掛載並用 sha256sum 之類的方式確認資料完整。",
+  "fullCmd": "e2fsck -fy -b 32768 -B 4096 /dev/loop10"
+ },
+ {
+  "id": "O-2-08",
+  "level": 2,
+  "chain": true,
+  "src": "O6#commands",
+  "q": "以 /var/lib/libvirt/images/base.img（qcow2 格式）為底層映像，建立一個虛擬大小 10G、格式 qcow2 的新磁碟 /var/lib/libvirt/images/vm1.qcow2。請依序組出完整指令。",
+  "steps": [
+   {
+    "opts": [
+     "qemu-img info",
+     "virt-install",
+     "qemu-img create"
+    ],
+    "a": 2,
+    "why": "建立磁碟檔的指令是 qemu-img create。qemu-img info 只是查看磁碟檔資訊；virt-install 是用現成磁碟建立虛擬機，不是建磁碟。"
+   },
+   {
+    "opts": [
+     "-f raw -F qcow2",
+     "-f qcow2 -F qcow2",
+     "-f qcow2 -F raw"
+    ],
+    "a": 1,
+    "why": "-f 是新檔的格式、-F 是底層映像的格式，兩個都是 qcow2。第一個把新檔格式寫成 raw；第三個把底層格式寫錯，之後虛擬機會開不起來。"
+   },
+   {
+    "opts": [
+     "-b /var/lib/libvirt/images/vm1.qcow2",
+     "-F /var/lib/libvirt/images/base.img",
+     "-b /var/lib/libvirt/images/base.img"
+    ],
+    "a": 2,
+    "why": "-b 後面接底層映像，也就是 base.img。第一個把新檔當成底層；第二個用的是 -F，而 -F 要接的是格式，不是路徑。"
+   },
+   {
+    "opts": [
+     "/var/lib/libvirt/images/vm1.qcow2 10G",
+     "10G /var/lib/libvirt/images/vm1.qcow2",
+     "/var/lib/libvirt/images/base.img 10G"
+    ],
+    "a": 0,
+    "why": "最後依序是新檔路徑，再接虛擬大小。第二個順序反了；第三個寫成底層映像加大小，沒有指定要建立的新檔。"
+   }
+  ],
+  "exp": "完整指令建出一個只記錄差異的 qcow2 磁碟，建好後用 qemu-img info 確認 backing file 與 virtual size。底層映像之後不能刪也不能動。",
+  "fullCmd": "qemu-img create -f qcow2 -F qcow2 -b /var/lib/libvirt/images/base.img /var/lib/libvirt/images/vm1.qcow2 10G"
+ },
+ {
+  "id": "O-2-09",
+  "level": 2,
+  "chain": true,
+  "src": "O7#steps",
+  "q": "以 root 用 Podman 跑 nginx 容器：名稱 webapp，主機 8081 埠對應到容器 80 埠，主機的 /srv/web 以唯讀方式掛進 /usr/share/nginx/html，重開機後要自己回來（podman-restart.service 已確認是 enabled），映像用 docker.io 的 nginx:alpine。請依序組出完整指令。",
+  "steps": [
+   {
+    "opts": [
+     "podman exec -d webapp",
+     "podman run -d --name webapp",
+     "podman rm -f webapp"
+    ],
+    "a": 1,
+    "why": "建立並在背景啟動容器用 podman run -d，--name 指定名稱。exec 是在已存在的容器裡執行指令；rm -f 是刪除容器。"
+   },
+   {
+    "opts": [
+     "--restart no -p 8081:80",
+     "--restart always -p 80:8081",
+     "--restart always -p 8081:80"
+    ],
+    "a": 2,
+    "why": "重啟政策用 always，埠對應順序是主機埠:容器埠，所以是 -p 8081:80。第一個的 no 是預設值，重開機後不會回來；第二個把埠號寫反了。"
+   },
+   {
+    "opts": [
+     "-v /usr/share/nginx/html:/srv/web:ro",
+     "-v /srv/web:/usr/share/nginx/html:ro",
+     "-e /srv/web=/usr/share/nginx/html"
+    ],
+    "a": 1,
+    "why": "掛載的格式是 -v 主機目錄:容器目錄，後面加 :ro 代表容器裡只能讀。第一個把主機與容器的順序寫反；-e 是傳環境變數，不是掛載。"
+   },
+   {
+    "opts": [
+     "nginx:alpine",
+     "docker.io/library/nginx:alpine",
+     "/srv/web"
+    ],
+    "a": 1,
+    "why": "Podman 不會替你補上倉庫名稱，映像要寫完整的 docker.io/library/nginx:alpine。只寫 nginx:alpine 會報 short-name 無法解析的錯誤；/srv/web 是主機目錄，不是映像。"
+   }
+  ],
+  "exp": "完整指令把名稱、重啟政策、埠對應、掛載與映像一次指定齊全。其中埠對應與掛載在建好容器後不能補，要改只能刪掉重建；重啟政策事後還可以用 docker update --restart 調整，但一開始就指定最省事。",
+  "fullCmd": "podman run -d --name webapp --restart always -p 8081:80 -v /srv/web:/usr/share/nginx/html:ro docker.io/library/nginx:alpine"
+ }
+]

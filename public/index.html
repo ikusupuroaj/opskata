@@ -1,5 +1,5 @@
 <!doctype html>
-<!-- opskata 首頁：網站介紹，分成基礎學習、題目練習、模擬考試三個入口。由 server/server.js 提供，需在本機後端下開啟。 -->
+<!-- opskata 首頁：網站介紹，分成基礎學習、題目練習、模擬考試、闖關挑戰四個入口。由 server/server.js 提供，需在本機後端下開啟。 -->
 <html lang="zh-Hant-TW">
 <head>
   <meta charset="utf-8">
@@ -10,6 +10,8 @@
   <script src="assets/js/theme.js"></script>
   <script src="assets/js/lfcs.js" defer></script>
   <script src="assets/js/progress.js" defer></script>
+  <script src="assets/js/game-rules.js" defer></script>
+  <script src="assets/js/game.js" defer></script>
   <script src="assets/js/home.js" defer></script>
 </head>
 <body>
@@ -20,7 +22,8 @@
       <nav class="nav__menu" aria-label="主選單">
         <a class="nav__link" href="learn/">基礎學習</a>
         <a class="nav__link" href="practice.html">題目練習</a>
-        <a class="nav__link" href="exam.html">模擬考</a>
+        <a class="nav__link" href="exam.html">模擬考試</a>
+        <a class="nav__link" href="challenge.html">闖關挑戰</a>
       </nav>
       <span class="nav__spacer"></span>
     </div>
@@ -29,11 +32,11 @@
   <main class="page">
     <section class="hero" aria-labelledby="hero-title">
       <p class="hero__eyebrow">LFCS · Linux Foundation Certified System Administrator</p>
-      <h1 class="hero__title" id="hero-title">先學會，再練熟，<br>最後考一次模擬考</h1>
-      <p class="hero__lead">LFCS 是實作型考試：在真的 Linux 終端機裡把題目要求做出來，系統只檢查結果。這裡依官方考試範圍拆成 34 項能力，每一項都有學習筆記、配一台真的練習機的實作題，以及隨機抽題的模擬考。</p>
+      <h1 class="hero__title" id="hero-title">先學會，再練熟，<br>最後考一次模擬考試</h1>
+      <p class="hero__lead">LFCS 是實作型考試：在真的 Linux 終端機裡把題目要求做出來，系統只檢查結果。這裡依官方考試範圍拆成 34 項能力，每一項都有學習筆記、配一台真的練習機的實作題，以及隨機抽題的模擬考試。</p>
     </section>
 
-    <section class="paths" aria-label="三個入口">
+    <section class="paths" aria-label="四個入口">
       <a class="path" href="learn/">
         <span class="path__step">第 1 步</span>
         <h2 class="path__title">LFCS 基礎學習</h2>
@@ -53,7 +56,14 @@
         <h2 class="path__title">LFCS 模擬考試</h2>
         <p class="path__desc">照實考規則：隨機抽題、只給英文題目、計時不暫停、每次數字不同。交卷後看總分、各領域弱點，以及每一題每一步的對錯，再回頭複習對應的筆記。</p>
         <p class="path__meta">正式版 21 題 2 小時・短版 6 題 40 分鐘</p>
-        <span class="path__go">進入模擬考<span class="icon icon--play" aria-hidden="true"></span></span>
+        <span class="path__go">進入模擬考試<span class="icon icon--play" aria-hidden="true"></span></span>
+      </a>
+      <a class="path" href="challenge.html">
+        <span class="path__step">隨時複習</span>
+        <h2 class="path__title">LFCS 闖關挑戰</h2>
+        <p class="path__desc">用選擇題打怪：5 大領域各 2 關，加上混合魔王關。每題答完都有講解與出處；愛心用完可以馬上重打。不用開練習機，手機也能玩。</p>
+        <p class="path__meta">11 關・有練習模式（不計時）</p>
+        <span class="path__go">開始闖關<span class="icon icon--play" aria-hidden="true"></span></span>
       </a>
     </section>
 
@@ -83,11 +93,11 @@
           <p class="howto__text">題目通過後按「結束練習並刪除練習機」。忘了也沒關係：離開練習頁 2 分鐘、閒置 30 分鐘或連續開機 2 小時，練習機會自動關機或刪除，不會一直佔著電腦。</p>
         </li>
         <li class="howto__item">
-          <h3 class="howto__title">模擬考檢查實力</h3>
-          <p class="howto__text">練得差不多了，進「模擬考」選正式版或短版。題目隨機抽、只有英文、時間到自動交卷；交卷後看各領域得分和每一步的對錯，弱的地方回去讀對應的筆記。</p>
+          <h3 class="howto__title">模擬考試檢查實力</h3>
+          <p class="howto__text">練得差不多了，進「模擬考試」選正式版或短版。題目隨機抽、只有英文、時間到自動交卷；交卷後看各領域得分和每一步的對錯，弱的地方回去讀對應的筆記。</p>
         </li>
       </ol>
-      <p class="howto__foot">讀完的勾選和練習進度存在這台電腦的瀏覽器裡，換電腦或清除瀏覽資料就不見了；模擬考成績存在主機上，保留最近 3 場正式版。</p>
+      <p class="howto__foot">讀完的勾選和練習進度存在這台電腦的瀏覽器裡，換電腦或清除瀏覽資料就不見了；模擬考試成績存在主機上，保留最近 3 場正式版。</p>
     </section>
 
     <section class="section" aria-label="說明">

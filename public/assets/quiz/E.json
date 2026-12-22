@@ -1,0 +1,349 @@
+[
+ {
+  "id": "E-1-01",
+  "level": 1,
+  "src": "B1#trouble",
+  "q": "在 Ubuntu 上打 man cd，畫面印出 No manual entry for cd。這是為什麼？該改用什麼指令查用法？",
+  "opts": [
+   "cd 的手冊在第 5 章，要改打 man 5 cd",
+   "手冊索引不見了，要先執行 sudo mandb 再打 man cd",
+   "cd 是 bash 內建指令，沒有自己的手冊頁，改用 help cd",
+   "cd 是外部程式，要改用 cd --help"
+  ],
+  "a": 2,
+  "exp": "cd 是 bash 內建指令，沒有獨立的手冊頁，所以 man cd 才會印 No manual entry；用 type cd 可確認它是 shell builtin，查用法要用 help cd。第 5 章是檔案格式與設定檔，不是 cd 的所在；sudo mandb 是 apropos 回 nothing appropriate 時才需要，不會讓內建指令多出手冊頁；cd 不是外部程式，所以也沒有 --help 可用。"
+ },
+ {
+  "id": "E-1-02",
+  "level": 1,
+  "src": "B2#concept",
+  "q": "在同一個資料夾執行 ln app.conf app-hard.conf 與 ln -s app.conf app-soft.conf，接著 rm app.conf。下列哪個結果正確？",
+  "opts": [
+   "app-hard.conf 仍讀得到內容；app-soft.conf 斷掉，cat 回 No such file or directory",
+   "app-soft.conf 仍讀得到內容；app-hard.conf 斷掉，cat 回 No such file or directory",
+   "兩個都仍讀得到內容，只是檔案的連結數減少",
+   "兩個都斷掉，cat 都回 No such file or directory"
+  ],
+  "a": 0,
+  "exp": "硬連結和原檔指向同一個 inode，刪掉其中一個名字，內容還在，所以 app-hard.conf 仍讀得到。符號連結只記一串路徑，原檔名消失後就變成斷掉的連結。所以『符號連結能讀、硬連結斷掉』是講反了，『兩個都能讀』與『兩個都斷』也都不對。"
+ },
+ {
+  "id": "E-1-03",
+  "level": 1,
+  "src": "B2#steps",
+  "q": "~/b2-find/logs/old.log 是 10 天前修改的。要用 find 找出像它這樣「滿 8 天以上沒修改」的一般檔案，下列哪個寫法正確？",
+  "opts": [
+   "find ~/b2-find -type f -mtime 7",
+   "find ~/b2-find -type f -mtime -7",
+   "find ~/b2-find -type f -mtime -1",
+   "find ~/b2-find -type f -mtime +7"
+  ],
+  "a": 3,
+  "exp": "-mtime +7 的意思是滿 8 天以上沒修改，10 天前改的 old.log 符合。-mtime 7 只比對 7 天到不滿 8 天之間；-mtime -7 是不到 7 天內改過的；-mtime -1 是一天內改過的，三個都不會選到 old.log。"
+ },
+ {
+  "id": "E-1-04",
+  "level": 1,
+  "src": "B3#concept",
+  "q": "/srv/project 的群組已設為 devteam，且其他人不得有任何權限。要讓成員在裡面新建的檔案，群組自動是 devteam（而不是建檔者自己的群組），目錄上該設哪一個？",
+  "opts": [
+   "chmod +t /srv/project",
+   "chmod g+s /srv/project",
+   "chmod u+s /srv/project",
+   "chmod 777 /srv/project"
+  ],
+  "a": 1,
+  "exp": "目錄的 setgid（chmod g+s，或 2770 開頭的 2）會讓新建的檔案與子目錄群組跟著目錄，也就是 devteam。chmod +t 是 sticky bit，只限制誰能刪除檔案；u+s 是 setuid，用在程式、讓它以擁有者身分執行，與目錄的群組無關；chmod 777 不會讓群組自動跟著目錄，還讓其他人也有權限，違反題意。"
+ },
+ {
+  "id": "E-1-05",
+  "level": 1,
+  "src": "B4#trouble",
+  "q": "要把 find / -name hosts 找到的路徑存進 result.txt，而且畫面上不要出現 Permission denied 的錯誤訊息（用一般帳號執行），哪一行正確？",
+  "opts": [
+   "find / -name hosts > result.txt 2>/dev/null",
+   "find / -name hosts 2> result.txt",
+   "find / -name hosts 2>&1 > result.txt",
+   "find / -name hosts 2> result.txt >/dev/null"
+  ],
+  "a": 0,
+  "exp": "> result.txt 把標準輸出（找到的路徑）存進檔案，2>/dev/null 把錯誤訊息丟進黑洞，畫面就乾淨了。2> result.txt 是把錯誤存進檔案，路徑反而留在畫面上；2>&1 > result.txt 的順序反了，2 先跟著 1 接到螢幕，才把 1 改接到檔案，錯誤訊息仍會出現在畫面；2> result.txt >/dev/null 剛好相反，錯誤存進檔案、路徑被丟掉。"
+ },
+ {
+  "id": "E-1-06",
+  "level": 1,
+  "src": "B5#steps",
+  "q": "在 vim 裡改了內容，輸入 :q 出現 E37: No write since last change (add ! to override)。你想放棄所有修改並離開 vim，該輸入哪一個？",
+  "opts": [
+   ":wq",
+   ":e!",
+   ":q!",
+   ":w"
+  ],
+  "a": 2,
+  "exp": ":q! 放棄所有修改並強制離開。:wq 會存檔，修改就留下來了；:e! 是把檔案還原成上次存檔的樣子，但仍留在 vim 裡繼續編輯，沒有離開；:w 只是存檔並繼續編輯。"
+ },
+ {
+  "id": "E-1-07",
+  "level": 1,
+  "src": "B6#steps",
+  "q": "要把 site 資料夾打包，並用 gzip 壓縮成 site.tar.gz，哪一個指令正確？",
+  "opts": [
+   "tar -xzf site.tar.gz site",
+   "tar -czf site.tar.gz site",
+   "tar -cfz site.tar.gz site",
+   "tar -tzf site.tar.gz site"
+  ],
+  "a": 1,
+  "exp": "tar -czf 的 c 是建立、z 是用 gzip、f 後面接壓縮檔名，所以是 tar -czf site.tar.gz site。-xzf 是解開、-tzf 是列出內容，兩者都不會建立檔案；-cfz 把 f 放在 z 前面，tar 會把 z 當成歸檔檔名並抱怨 Cannot stat，得不到 site.tar.gz。"
+ },
+ {
+  "id": "E-1-08",
+  "level": 1,
+  "src": "E1#steps",
+  "q": "git push origin main 被拒絕，畫面有 [rejected] main -> main (fetch first)。同事已先推了新提交，你本機也有自己的新提交（兩邊分叉）。要把同事的更新拿回來合併，下一步該執行哪一個？（Git 2.43）",
+  "opts": [
+   "git restore app.conf",
+   "git push -u origin main",
+   "git pull",
+   "git pull --no-rebase"
+  ],
+  "a": 3,
+  "exp": "兩邊分叉時要先把別人的更新拿回來合併，所以用 git pull --no-rebase。單打 git pull 在 Git 2.43 會報 fatal: Need to specify how to reconcile divergent branches；git push -u 只是設定上游分支，推送仍會被拒絕；git restore app.conf 是丟掉還沒提交的修改，取不回遠端的提交，還會弄丟自己的修改。"
+ },
+ {
+  "id": "E-1-09",
+  "level": 1,
+  "src": "E5#concept",
+  "q": "在 /mnt/inode 執行 touch /mnt/inode/x 回 No space left on device，但 df -h 顯示該檔案系統只用了 1%。最該先執行哪個指令確認原因？",
+  "opts": [
+   "du -sh /mnt/inode",
+   "df -i /mnt/inode",
+   "journalctl --disk-usage",
+   "lsof -a +L1 /mnt/inode"
+  ],
+  "a": 1,
+  "exp": "df -h 看的是空間（區塊），只有 1% 卻建不了檔案，很可能是 inode 用光，要用 df -i 看 IUse%。du -sh 只是加總檔案大小，看不出 inode；journalctl --disk-usage 是 systemd 日誌的用量；lsof -a +L1 找的是已刪除還被開著的檔案，那種情況 df -h 的已用空間會偏高，與這裡只用 1% 不符。"
+ },
+ {
+  "id": "E-1-10",
+  "level": 1,
+  "src": "E3#concept",
+  "q": "free -h 顯示 free 欄只剩 160 MiB，但 available 欄有 606 MiB。該怎麼判斷？",
+  "opts": [
+   "記憶體吃緊，應馬上用 pkill 結束佔用最多的程序",
+   "以 free 欄為準，只剩 160 MiB 就是快不夠用了",
+   "還夠用：閒置記憶體拿去當快取了，要看 available",
+   "快取佔住記憶體釋放不了，必須手動清掉才能增加可用量"
+  ],
+  "a": 2,
+  "exp": "free 欄是完全沒人用的記憶體；Linux 會把空閒記憶體拿去當檔案快取（buff/cache），需要時自動讓出，所以要看 available。因此不必急著結束程序，也不是以 free 欄為準，快取也不需要手動清掉。"
+ },
+ {
+  "id": "E-2-01",
+  "level": 2,
+  "src": "E4#commands",
+  "q": "要替 catalog-web 服務設定記憶體硬上限 128M，而且重開機後仍要有效，哪個指令正確？",
+  "opts": [
+   "systemctl set-property --runtime catalog-web MemoryMax=128M",
+   "systemctl set-property catalog-web MemoryMax=128",
+   "systemctl set-property catalog-web MemoryHigh=128M",
+   "systemctl set-property catalog-web MemoryMax=128M"
+  ],
+  "a": 3,
+  "exp": "set-property 不加 --runtime 時，設定存在 /etc/systemd/system.control/，重開機後仍在，MemoryMax=128M 是硬上限。--runtime 只存在 /run，重開機就消失；MemoryMax=128 沒寫單位是 128 位元組，服務一啟動就被 oom-kill；MemoryHigh 是軟上限，只會拖慢、不會殺掉，不是硬上限。"
+ },
+ {
+  "id": "E-2-02",
+  "level": 2,
+  "src": "E5#steps",
+  "q": "/srv/shop 的 df 顯示用了 431M，du -sh 只有 281M。你剛 rm 掉 150M 的 worker.log，而 lsof -a +L1 /srv/shop 顯示 shop-worker 還開著它（NAME 結尾有 (deleted)）。要收回這 150M，而且 shop-worker 仍要繼續執行，最乾淨的做法是哪個？",
+  "opts": [
+   "systemctl restart shop-worker",
+   "journalctl --vacuum-size=100M",
+   "logrotate -d /etc/logrotate.d/shop",
+   "df -i /srv/shop"
+  ],
+  "a": 0,
+  "exp": "程式還開著已被 rm 的檔案，空間要等程式放手才會回來；systemctl restart shop-worker 最乾淨，重啟後它仍是 active。journalctl --vacuum-size 清的是 systemd 日誌，不是這個檔案；logrotate -d 只是模擬、不動任何檔案；df -i 看的是 inode 用量，三者都收不回這 150M。"
+ },
+ {
+  "id": "E-2-03",
+  "level": 2,
+  "src": "E6#steps",
+  "q": "nginx -t 回 key values mismatch。要確認 /etc/ssl/certs/shop.crt 與 /etc/ssl/private/shop.key 是不是成對，哪個做法正確？",
+  "opts": [
+   "對憑證執行 openssl x509 -in shop.crt -noout -checkend 86400，結束碼是 0 就成對",
+   "對憑證執行 openssl x509 -in shop.crt -noout -subject -issuer，兩者一樣就成對",
+   "分別取出憑證與私鑰的公鑰，各算 sha256sum，兩行一樣就成對",
+   "對 CSR 執行 openssl req -in shop.csr -noout -verify，印出 verify OK 就成對"
+  ],
+  "a": 2,
+  "exp": "憑證裡的公鑰要和私鑰算出的公鑰一樣才算成對，所以兩邊各取公鑰算 sha256sum 來比對。-checkend 只檢查會不會在指定秒數內到期；自簽憑證的 subject 與 issuer 本來就相同，與私鑰無關；req -verify 驗的是 CSR 本身的簽名，不是憑證與私鑰是否成對。"
+ },
+ {
+  "id": "E-2-04",
+  "level": 2,
+  "src": "B4#steps",
+  "q": "access.log 每行的第 1 欄是來源位址。要統計每個位址各出現幾次，並由多到少排列（第一行就是請求最多的位址），哪一串管線正確？",
+  "opts": [
+   "cut -d' ' -f1 access.log | uniq -c | sort -rn",
+   "cut -d' ' -f1 access.log | sort | uniq -c | sort -rn",
+   "cut -d' ' -f1 access.log | sort | uniq -c | sort -n",
+   "cut -d' ' -f1 access.log | sort | uniq | wc -l"
+  ],
+  "a": 1,
+  "exp": "先 cut 取第 1 欄，再 sort 讓相同位址相鄰，uniq -c 才能合併計數，最後 sort -rn 依數字由大到小。少了第一個 sort，uniq 只合併相鄰的重複行，同一位址會出現好幾次；最後只用 sort -n 是由小到大，最多的反而在最後一行；uniq | wc -l 只得到有幾個不同的位址，沒有各自的次數。"
+ },
+ {
+  "id": "E-2-05",
+  "level": 2,
+  "src": "E3#steps",
+  "q": "要找出佔用實體記憶體（RSS）最多的程序，並只取出它的名稱（單獨一行）。ps 輸出的第 1 行是欄位標題，哪個指令組合正確？",
+  "opts": [
+   "ps -eo comm --sort=-rss | sed -n 2p",
+   "ps -eo comm --sort=rss | sed -n 2p",
+   "ps -eo comm --sort=-%cpu | sed -n 2p",
+   "top -b -n 1 | sed -n 8p"
+  ],
+  "a": 0,
+  "exp": "--sort=-rss 的減號代表由大到小，第 1 行是欄位標題，所以 sed -n 2p 取到的是實體記憶體最多的程序名稱。去掉減號會由小到大，取到的是最小的；--sort=-%cpu 找出的是最吃 CPU 的；top 預設依 CPU 排序，COMMAND 欄還會把長名稱截短（例如 reportg+），不適合拿來寫進答案。"
+ },
+ {
+  "id": "E-2-06",
+  "level": 2,
+  "src": "E2#trouble",
+  "q": "heartbeat.service 的 [Service] 寫著 Restart=on-failure。用普通的 kill PID（SIGTERM）結束它的主程序後，服務沒有自動回來。要讓主程序不管怎麼結束（手動 systemctl stop 除外）都被拉起來，應該怎麼做？",
+  "opts": [
+   "把 [Service] 的 Restart=on-failure 改成 Restart=no",
+   "加上 RestartSec=2 縮短等待時間，其他設定不變",
+   "把 Restart=on-failure 移到 [Install] 段落再 enable",
+   "用 systemctl edit 改成 Restart=always，再 restart 服務"
+  ],
+  "a": 3,
+  "exp": "Restart=on-failure 不把普通的 kill（SIGTERM）當失敗，要不管怎麼結束都拉起來，要用 Restart=always；systemctl edit 做出 drop-in 後不會替你重啟，所以還要 restart 才用上。Restart=no 是不重啟；RestartSec 只決定重啟前等多久，不改變什麼情況會重啟；[Install] 只在 enable 時才用到，Restart= 放在那裡不會管服務怎麼跑。"
+ },
+ {
+  "id": "E-2-07",
+  "level": 2,
+  "chain": true,
+  "src": "E6#commands",
+  "q": "請組出一行指令：一步做出新的 2048 位元 RSA 私鑰與自簽憑證。私鑰放 /etc/ssl/private/shop.key、憑證放 /etc/ssl/certs/shop.crt，效期 365 天，名稱（CN）是 shop.example.com，不要跳出互動式提問，也不要替私鑰加密碼。",
+  "steps": [
+   {
+    "opts": [
+     "openssl req -new",
+     "openssl req -x509",
+     "openssl genrsa"
+    ],
+    "a": 1,
+    "why": "req -x509 才會一步直接做出自簽憑證。req -new 只做 CSR（簽署請求），不是憑證；genrsa 只產生私鑰。"
+   },
+   {
+    "opts": [
+     "-newkey rsa:2048 -nodes",
+     "-newkey rsa:2048",
+     "-newkey rsa:1024 -nodes"
+    ],
+    "a": 0,
+    "why": "-newkey rsa:2048 -nodes 同時做出 2048 位元金鑰且不加密碼。少了 -nodes，私鑰會被密碼保護；rsa:1024 低於題目常要求的 2048 位元。"
+   },
+   {
+    "opts": [
+     "-keyout /etc/ssl/certs/shop.crt -out /etc/ssl/private/shop.key",
+     "-keyout /etc/ssl/private/shop.crt -out /etc/ssl/certs/shop.key",
+     "-keyout /etc/ssl/private/shop.key -out /etc/ssl/certs/shop.crt"
+    ],
+    "a": 2,
+    "why": "私鑰用 -keyout、憑證用 -out，路徑要對上題目指定的位置。前兩個把金鑰與憑證的路徑或檔名對調，檔案會放錯地方。"
+   },
+   {
+    "opts": [
+     "-days 365 -subj '/CN=shop.example.com'",
+     "-days 365",
+     "-days 365 -subj '/CN=shop.example.net'"
+    ],
+    "a": 0,
+    "why": "-days 365 加上 -subj 直接給名稱，才不會互動提問。沒給 -subj 會一直問 Country Name 等問題；CN 寫成 shop.example.net 與題目指定的名稱不符。"
+   }
+  ],
+  "exp": "組合起來是 openssl req -x509 -newkey rsa:2048 -nodes -keyout 金鑰 -out 憑證 -days 365 -subj 名稱。做完建議再 chmod 600 私鑰，讓只有 root 讀得到。",
+  "fullCmd": "openssl req -x509 -newkey rsa:2048 -nodes -keyout /etc/ssl/private/shop.key -out /etc/ssl/certs/shop.crt -days 365 -subj '/CN=shop.example.com'"
+ },
+ {
+  "id": "E-2-08",
+  "level": 2,
+  "chain": true,
+  "src": "E5#commands",
+  "q": "請組出一行指令：在 /srv/shop 底下，找出大於 50 MB 的一般檔案，並用 ls -lh 一次列出它們的詳細資訊（只列出，不要刪除）。",
+  "steps": [
+   {
+    "opts": [
+     "find /srv/shop -type d",
+     "find -type f /srv/shop",
+     "find /srv/shop -type f"
+    ],
+    "a": 2,
+    "why": "find 的格式是 find 起點 條件，起點要放在條件前面，而且題目要找的是檔案，所以是 -type f。-type d 找的是資料夾；把 /srv/shop 放在 -type f 後面，起點位置就錯了。"
+   },
+   {
+    "opts": [
+     "-size -50M",
+     "-size +50M",
+     "-mtime +50"
+    ],
+    "a": 1,
+    "why": "-size +50M 是大於 50 MB；-size -50M 是小於 50 MB；-mtime +50 是依修改時間（超過 50 天沒改），不是依大小。"
+   },
+   {
+    "opts": [
+     "-exec ls -lh {} +",
+     "-exec ls -lh {}",
+     "-delete"
+    ],
+    "a": 0,
+    "why": "-exec ls -lh {} + 把找到的檔案一次交給 ls -lh，只列出不刪除。少了結尾的 + 或 \\; 指令就不完整；-delete 會直接刪掉檔案，沒有確認也沒有資源回收筒，不符合只列出的要求。"
+   }
+  ],
+  "exp": "組合起來是 find /srv/shop -type f -size +50M -exec ls -lh {} +。刪檔之前一定先像這樣只列出來確認範圍。",
+  "fullCmd": "find /srv/shop -type f -size +50M -exec ls -lh {} +"
+ },
+ {
+  "id": "E-2-09",
+  "level": 2,
+  "chain": true,
+  "src": "B6#commands",
+  "q": "請組出一行指令：把 site.tar.gz 解開到事先建好的 restore 資料夾，而且解開時拿掉壓縮檔最外層的 site/ 資料夾（檔案直接放在 restore/ 底下）。",
+  "steps": [
+   {
+    "opts": [
+     "tar -czf site.tar.gz",
+     "tar -tzf site.tar.gz",
+     "tar -xzf site.tar.gz"
+    ],
+    "a": 2,
+    "why": "x 是解開，所以是 -xzf。-czf 是建立壓縮檔，-tzf 只列出內容、不解開。"
+   },
+   {
+    "opts": [
+     "-d restore",
+     "-C restore",
+     "restore"
+    ],
+    "a": 1,
+    "why": "tar 用 -C 指定解開到哪個資料夾（要先存在）。-d restore 是 unzip 指定目的地的寫法；單寫 restore 會被當成要解開的檔案路徑，而不是目的地。"
+   },
+   {
+    "opts": [
+     "-v",
+     "--strip-components=1",
+     "--exclude='*.css'"
+    ],
+    "a": 1,
+    "why": "--strip-components=1 在解開時拿掉最外面一層資料夾。-v 只是顯示處理過程；--exclude 是排除符合的項目，與去掉外層資料夾無關。"
+   }
+  ],
+  "exp": "組合起來是 tar -xzf site.tar.gz -C restore --strip-components=1。解開會直接蓋掉同名檔案，所以目的地用空資料夾最安全，解開前也可先用 tar -tf 看內容。",
+  "fullCmd": "tar -xzf site.tar.gz -C restore --strip-components=1"
+ }
+]

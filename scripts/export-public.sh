@@ -5,7 +5,8 @@
 # 上傳由人決定：cd <輸出資料夾> && git remote add origin … && git push -u origin main
 set -euo pipefail
 
-EXCLUDE=(lessons.md DESIGN.md)   # 內部教訓、參考別家網站的設計分析：不公開
+EXCLUDE=(lessons.md DESIGN.md public/assets/game)   # 內部教訓、參考別家網站的設計分析：不公開；
+                                                   # 角色與道場素材是 Gemini 產的、授權未確認（2026-12-12 使用者選「先不公開」），沒有它網站照常運作、角色不出現（道場頁只剩每日任務、週連續、備份進度）
 NAME=ikusupuroaj
 EMAIL=359494742+ikusupuroaj@users.noreply.github.com
 

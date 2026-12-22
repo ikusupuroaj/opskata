@@ -1,5 +1,5 @@
 // 穩定性（段 7c）：Multipass 中斷時建立自動重來、記憶體以「已分配量」記帳、壓力大時關閒置練習機；
-// 模擬考：服務中斷暫停計時、批改進不去先待批改（不判 0 分）、記憶體不夠不開考、練習機消失自動補回。
+// 模擬考試：服務中斷暫停計時、批改進不去先待批改（不判 0 分）、記憶體不夠不開考、練習機消失自動補回。
 // 驅動本身：cloud-init 加金鑰、從 /proc 讀練習機記憶體與主機記憶體壓力。
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -176,12 +176,12 @@ test("記憶體記帳：開著的練習機還會再長的量要先扣掉", async
   mgr.stop();
 });
 
-test("記憶體壓力：吃緊時標記（模擬考停止預建）；嚴重時關掉閒置最久的一般練習，模擬考的不動", async () => {
+test("記憶體壓力：吃緊時標記（模擬考試停止預建）；嚴重時關掉閒置最久的一般練習，模擬考試的不動", async () => {
   const d = withService(makeFakeDriver([{ name: "lpvm-a-n" }, { name: "lpvm-b-n" }, { name: "lpvm-c-n" }]));
   const { mgr } = await makeMgr(d);
   const t = Date.now();
   mgr.sessions = { a: session(["lpvm-a-n"], { lastActivity: t - 5000 }), b: session(["lpvm-b-n"], { lastActivity: t - 9000 }), c: session(["lpvm-c-n"], { lastActivity: t - 20000 }) };
-  mgr.keep = (id) => id === "c"; // c 是模擬考的
+  mgr.keep = (id) => id === "c"; // c 是模擬考試的
   d.hostMem = async () => ({ availMb: 5000, committedMb: 4500, psiSome: 0, psiFull: 0 });
   await mgr.watchResources();
   assert.equal(mgr.pressure, "tight");
@@ -189,7 +189,7 @@ test("記憶體壓力：吃緊時標記（模擬考停止預建）；嚴重時�
   d.hostMem = async () => ({ availMb: 200, committedMb: 0, psiSome: 40, psiFull: 20 });
   await mgr.watchResources();
   assert.equal(mgr.pressure, "critical");
-  assert.deepEqual(d.calls.filter((c) => c.startsWith("stop")), ["stop lpvm-b-n"], "關閒置最久的一般練習 b，不關模擬考的 c");
+  assert.deepEqual(d.calls.filter((c) => c.startsWith("stop")), ["stop lpvm-b-n"], "關閒置最久的一般練習 b，不關模擬考試的 c");
   assert.match(mgr.sessions.b.note, /記憶體嚴重不足/);
   mgr.stop();
 });
@@ -205,8 +205,8 @@ test("盤點：驅動給的是記住的狀態（開機中）時，不刪孤兒�
   mgr.stop();
 });
 
-// ---------- 模擬考 ----------
-test("模擬考：Multipass 中斷期間暫停計時，恢復後接著算，截止時間往後延", async () => {
+// ---------- 模擬考試 ----------
+test("模擬考試：Multipass 中斷期間暫停計時，恢復後接著算，截止時間往後延", async () => {
   const env = await bootExam(examDriver());
   try {
     assert.equal((await env.call("/api/exam?kind=short", "POST")).status, 200);
@@ -226,7 +226,7 @@ test("模擬考：Multipass 中斷期間暫停計時，恢復後接著算，截�
   }
 });
 
-test("模擬考：服務中斷時不能開考", async () => {
+test("模擬考試：服務中斷時不能開考", async () => {
   const d = examDriver();
   const env = await bootExam(d);
   try {
@@ -239,7 +239,7 @@ test("模擬考：服務中斷時不能開考", async () => {
   }
 });
 
-test("模擬考：主機記憶體連 base＋最小一題都放不下就不開考，並說明差多少", async () => {
+test("模擬考試：主機記憶體連 base＋最小一題都放不下就不開考，並說明差多少", async () => {
   const d = examDriver();
   d.hostMem = async () => ({ availMb: 2000, committedMb: 0, psiSome: 0, psiFull: 0 });
   const env = await bootExam(d);
@@ -252,7 +252,7 @@ test("模擬考：主機記憶體連 base＋最小一題都放不下就不開考
   }
 });
 
-test("模擬考：交卷時進不去練習機先標待批改，恢復後重批拿到分數（不判 0 分）", async () => {
+test("模擬考試：交卷時進不去練習機先標待批改，恢復後重批拿到分數（不判 0 分）", async () => {
   const d = examDriver();
   const env = await bootExam(d);
   try {
@@ -273,7 +273,7 @@ test("模擬考：交卷時進不去練習機先標待批改，恢復後重批�
   }
 });
 
-test("模擬考：一直進不去才以 0 分計並註明", async () => {
+test("模擬考試：一直進不去才以 0 分計並註明", async () => {
   const d = examDriver();
   const env = await bootExam(d);
   try {
@@ -288,7 +288,7 @@ test("模擬考：一直進不去才以 0 分計並註明", async () => {
   }
 });
 
-test("模擬考：作答中的練習機意外消失，自動補回並提醒重做，補回期間暫停計時", async () => {
+test("模擬考試：作答中的練習機意外消失，自動補回並提醒重做，補回期間暫停計時", async () => {
   const d = examDriver();
   const env = await bootExam(d);
   try {
@@ -340,7 +340,7 @@ test("建立失敗：解除驅動的「開機中」標記，盤點不會停擺",
   mgr.stop();
 });
 
-test("模擬考：後端停擺重啟，停擺那段補回考試時間", async () => {
+test("模擬考試：後端停擺重啟，停擺那段補回考試時間", async () => {
   _timing({ HEARTBEAT_MS: 100 });
   const d = examDriver();
   let env = await bootExam(d);
@@ -367,7 +367,7 @@ test("模擬考：後端停擺重啟，停擺那段補回考試時間", async ()
   }
 });
 
-test("模擬考：批改期間服務一直中斷，等待上限不算中斷時間，恢復後照常批改（不判 0 分）", async () => {
+test("模擬考試：批改期間服務一直中斷，等待上限不算中斷時間，恢復後照常批改（不判 0 分）", async () => {
   const d = examDriver();
   d.waitService = async () => !d.svc.down; // 不等：讓批改回合一直空轉
   const env = await bootExam(d);
@@ -404,7 +404,7 @@ test("建立中途失敗：機器開著也標成不完整，不當成可用", as
   mgr.stop();
 });
 
-test("模擬考：題目建立中途失敗，自動重建一次就好，不用考生按", async () => {
+test("模擬考試：題目建立中途失敗，自動重建一次就好，不用考生按", async () => {
   const d = examDriver();
   let fails = 0;
   const wci = d.waitCloudInit;
@@ -420,7 +420,7 @@ test("模擬考：題目建立中途失敗，自動重建一次就好，不用�
   }
 });
 
-test("模擬考：目前這題沒接上 base（恢復時那次同步沒接成），不用等考生切題就自己再接", async () => {
+test("模擬考試：目前這題沒接上 base（恢復時那次同步沒接成），不用等考生切題就自己再接", async () => {
   const d = examDriver();
   const env = await bootExam(d);
   try {

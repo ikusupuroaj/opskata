@@ -1,4 +1,4 @@
-// 模擬考：依 LFCS 領域權重抽題、嚴格計時（不暫停）、邊考邊開練習機、交卷或時間到統一批改。
+// 模擬考試：依 LFCS 領域權重抽題、嚴格計時（不暫停）、邊考邊開練習機、交卷或時間到統一批改。
 // 規則：
 //   1. 只在個人模式（OPSKATA_MODE 不是 shared）開放：同一個人要同時開好幾台練習機。
 //   2. 正式版固定 21 題 120 分鐘，各領域固定題數（FULL_QUOTA），出題（2026-12-08 使用者定）：
@@ -192,7 +192,7 @@ export class ExamManager {
     if (reason && !ex.pausedSince) {
       ex.pausedSince = now;
       ex.pauseReason = reason;
-      console.log(`[${stamp()}] ${ex.owner}: 模擬考計時暫停（${reason}）`);
+      console.log(`[${stamp()}] ${ex.owner}: 模擬考試計時暫停（${reason}）`);
       clearTimeout(this.timers.get(ex.owner));
       this.timers.delete(ex.owner);
       this.save().catch(() => {});
@@ -200,7 +200,7 @@ export class ExamManager {
       ex.pauseReason = reason;
     } else if (!reason && ex.pausedSince) {
       ex.pausedMs = (ex.pausedMs || 0) + (now - ex.pausedSince);
-      console.log(`[${stamp()}] ${ex.owner}: 模擬考計時繼續（暫停 ${Math.round((now - ex.pausedSince) / 1000)} 秒）`);
+      console.log(`[${stamp()}] ${ex.owner}: 模擬考試計時繼續（暫停 ${Math.round((now - ex.pausedSince) / 1000)} 秒）`);
       ex.pausedSince = null;
       ex.pauseReason = null;
       this.save().catch(() => {});
@@ -229,13 +229,13 @@ export class ExamManager {
     try {
       this.history = JSON.parse(await fs.readFile(this.historyFile, "utf8")) || {};
     } catch (err) {
-      if (err.code !== "ENOENT") console.error(`[${stamp()}] 讀不懂模擬考出題紀錄（${err.message}），輪流抽題從頭開始`);
+      if (err.code !== "ENOENT") console.error(`[${stamp()}] 讀不懂模擬考試出題紀錄（${err.message}），輪流抽題從頭開始`);
     }
     let data = {};
     try {
       data = JSON.parse(await fs.readFile(this.file, "utf8"));
     } catch (err) {
-      if (err.code !== "ENOENT") console.error(`[${stamp()}] 讀不懂模擬考紀錄（${err.message}），當作沒有進行中的考試`);
+      if (err.code !== "ENOENT") console.error(`[${stamp()}] 讀不懂模擬考試紀錄（${err.message}），當作沒有進行中的考試`);
     }
     for (const [owner, ex] of Object.entries(data || {})) {
       if (owner === "__savedAt") continue;
@@ -248,7 +248,7 @@ export class ExamManager {
         ex.pausedMs = (ex.pausedMs || 0) + gap;
         ex.pausedSince = null;
         ex.pauseReason = null;
-        console.log(`[${stamp()}] ${owner}: 後端停擺 ${Math.round(gap / 1000)} 秒，補回模擬考時間`);
+        console.log(`[${stamp()}] ${owner}: 後端停擺 ${Math.round(gap / 1000)} 秒，補回模擬考試時間`);
       }
       if (ex.state === "active") this.#arm(ex);
       else if (ex.state === "grading") this.#job(ex, () => this.#finish(ex, ex.reason || "交卷")); // 批改到一半後端重啟：接著改
@@ -262,7 +262,7 @@ export class ExamManager {
       await fs.rename(tmp, this.file);
     };
     const p = this._saveChain.then(run, run);
-    this._saveChain = p.catch((err) => console.error(`[${stamp()}] 模擬考存檔失敗：${err.message}`));
+    this._saveChain = p.catch((err) => console.error(`[${stamp()}] 模擬考試存檔失敗：${err.message}`));
     return p;
   }
   // 一個接一個存（兩場同時考完不會寫到同一個暫存檔）
@@ -310,7 +310,7 @@ export class ExamManager {
       key: ex.baseKey,
       owner: ex.owner,
       ip: ex.ip,
-      title: "模擬考 base",
+      title: "模擬考試 base",
       dir: HERE,
       params: {},
       steps: [],
@@ -347,7 +347,7 @@ export class ExamManager {
   /** 刪掉一筆歷史成績（用開考時間認是哪一場）。考試中不能刪：出題已經參考過這些紀錄 */
   async deleteHistory(owner, startedAt) {
     const st = this.exams.get(owner)?.state;
-    if (st === "active" || st === "grading") return { code: 409, error: "模擬考進行中，交卷或放棄之後才能刪除成績。" };
+    if (st === "active" || st === "grading") return { code: 409, error: "模擬考試進行中，交卷或放棄之後才能刪除成績。" };
     const list = this.historyOf(owner);
     const rest = list.filter((h) => h.startedAt !== startedAt);
     if (rest.length === list.length) return { code: 404, error: "找不到這筆成績（可能已經刪除），請重新整理頁面。" };
@@ -427,10 +427,10 @@ export class ExamManager {
   // ---------- 動作 ----------
   /** 開始新的一場。回傳 { ok } 或 { code, error }。 */
   async start(who, kind) {
-    if (!this.enabled) return { code: 403, error: "模擬考只在「個人模式」開放（同一個人要同時開好幾台練習機）。請管理員在 sudo opskata → 設定 → 安裝模式改成個人。" };
+    if (!this.enabled) return { code: 403, error: "模擬考試只在「個人模式」開放（同一個人要同時開好幾台練習機）。請管理員在 sudo opskata → 設定 → 安裝模式改成個人。" };
     if (!KINDS[kind]) return { code: 400, error: "不認得的考試版本" };
-    if (this.running(who.owner)) return { code: 409, error: "已經有一場模擬考在進行中" };
-    if (this.cleaning.has(who.owner)) return { code: 409, error: "上一場模擬考的練習機還在刪除中，請等一兩分鐘再開始。" };
+    if (this.running(who.owner)) return { code: 409, error: "已經有一場模擬考試在進行中" };
+    if (this.cleaning.has(who.owner)) return { code: 409, error: "上一場模擬考試的練習機還在刪除中，請等一兩分鐘再開始。" };
     if (this.mgr.service?.().down) return { code: 503, error: "練習機服務（Multipass）暫時中斷，系統正在自動恢復，請等一兩分鐘再開始。" };
     // 開考前檢查：base＋一題要放得下；只抽這台主機開得起來的題目
     const all = await this.listLabs();
@@ -486,7 +486,7 @@ export class ExamManager {
     const ex = { owner: who.owner, ip: who.ip, kind, state: "active", startedAt: now, endsAt: now + minutes * 60000, pausedMs: 0, pausedSince: null, pauseReason: null, current: 0, baseKey: `${who.owner}-exam-base`, basePub: null, baseProblem: null, hosts: {}, questions };
     ex.questions[0].visitedAt = now;
     this.exams.set(who.owner, ex);
-    console.log(`[${stamp()}] ${who.owner}: 開始模擬考（${KINDS[kind].label}，${questions.length} 題，${minutes} 分鐘）`);
+    console.log(`[${stamp()}] ${who.owner}: 開始模擬考試（${KINDS[kind].label}，${questions.length} 題，${minutes} 分鐘）`);
     await this.save();
     this.#arm(ex);
     return { ok: true };
@@ -494,7 +494,7 @@ export class ExamManager {
 
   goto(owner, index) {
     const ex = this.exams.get(owner);
-    if (!ex || ex.state !== "active") return { code: 409, error: "沒有進行中的模擬考" };
+    if (!ex || ex.state !== "active") return { code: 409, error: "沒有進行中的模擬考試" };
     if (!Number.isInteger(index) || index < 0 || index >= ex.questions.length) return { code: 400, error: "沒有這一題" };
     const prev = ex.questions[ex.current];
     if (ex.current !== index && prev && !prev.lost) prev.notice = null; // 看過了、換題就收起「已補回」提示
@@ -525,7 +525,7 @@ export class ExamManager {
   // 重建目前這一題（建立失敗或練習機壞掉時）：換一組新的隨機數字，從頭做。index 為 "base" 時重建共用 base
   rebuild(owner, index) {
     const ex = this.exams.get(owner);
-    if (!ex || ex.state !== "active") return { code: 409, error: "沒有進行中的模擬考" };
+    if (!ex || ex.state !== "active") return { code: 409, error: "沒有進行中的模擬考試" };
     if (index === "base") {
       ex.rebuildBase = true;
       ex.basePub = null; // 頁面看到 base 不是「可以用」就先不連終端機（舊的 base 馬上會被刪）
@@ -542,7 +542,7 @@ export class ExamManager {
 
   submit(owner, reason = "交卷") {
     const ex = this.exams.get(owner);
-    if (!ex || ex.state !== "active") return { code: 409, error: "沒有進行中的模擬考" };
+    if (!ex || ex.state !== "active") return { code: 409, error: "沒有進行中的模擬考試" };
     if (ex.pausedSince) {
       ex.pausedMs = (ex.pausedMs || 0) + (Date.now() - ex.pausedSince);
       ex.pausedSince = null;
@@ -555,7 +555,7 @@ export class ExamManager {
     // 還在建立的（考生還沒辦法作答）：取消，不等它建完；base 也用不到了
     for (const q of ex.questions) if (!q.final && !q.readyOnce) this.mgr.cancelBuild?.(q.key);
     this.mgr.cancelBuild?.(ex.baseKey);
-    console.log(`[${stamp()}] ${owner}: 模擬考${reason}，開始批改`);
+    console.log(`[${stamp()}] ${owner}: 模擬考試${reason}，開始批改`);
     this.save().catch(() => {});
     this.#job(ex, () => this.#finish(ex, reason));
     return { ok: true };
@@ -564,7 +564,7 @@ export class ExamManager {
   // 放棄：不批改，直接刪掉所有練習機（含 base），也不留成績
   abandon(owner) {
     const ex = this.exams.get(owner);
-    if (!ex) return { code: 409, error: "沒有模擬考" };
+    if (!ex) return { code: 409, error: "沒有模擬考試" };
     const wasRunning = ex.state === "active" || ex.state === "grading";
     this.exams.delete(owner);
     clearTimeout(this.timers.get(owner));
@@ -575,12 +575,12 @@ export class ExamManager {
       this.cleaning.add(owner);
       // 還在建立的直接取消，不等它建完再刪（2026-12-08 實考：等建立中的下一題卡了 2 分多鐘）
       for (const key of [...ex.questions.map((q) => q.key), ex.baseKey]) this.mgr.cancelBuild?.(key);
-      console.log(`[${stamp()}] ${owner}: 放棄模擬考，刪除練習機`);
+      console.log(`[${stamp()}] ${owner}: 放棄模擬考試，刪除練習機`);
       // 進行中的批改看到考試已移除會停下來；建立中的練習機等它建好再刪
       this.#job(ex, async () => {
         for (const key of [...ex.questions.map((q) => q.key), ex.baseKey]) {
           await this.#waitIdle(key);
-          await this.mgr.destroy(key, "放棄模擬考，刪除練習機").catch(() => {});
+          await this.mgr.destroy(key, "放棄模擬考試，刪除練習機").catch(() => {});
         }
       }).finally(() => this.cleaning.delete(owner));
     }
@@ -608,7 +608,7 @@ export class ExamManager {
   #job(ex, fn) {
     const j = this.jobs.get(ex.owner) || { chain: Promise.resolve(), pending: false };
     this.jobs.set(ex.owner, j);
-    j.chain = j.chain.then(fn).catch((err) => console.error(`[${stamp()}] ${ex.owner}: 模擬考處理失敗：${err.stack || err.message}`));
+    j.chain = j.chain.then(fn).catch((err) => console.error(`[${stamp()}] ${ex.owner}: 模擬考試處理失敗：${err.stack || err.message}`));
     return j.chain;
   }
   #sync(ex) {
@@ -675,7 +675,7 @@ export class ExamManager {
       ex.rebuildBase = false;
       if (this.#held(key)) {
         await this.#waitIdle(key);
-        await this.mgr.destroy(key, "模擬考：重建 base");
+        await this.mgr.destroy(key, "模擬考試：重建 base");
       }
       ex.basePub = null;
       for (const q of ex.questions) q.attached = false; // 新的 base 金鑰要重新放到每一題
@@ -684,7 +684,7 @@ export class ExamManager {
     // 建立途中失敗（例如 Multipass 中斷太久）：自動重建，最多 2 次，之後請考生按「重建 base」
     if (this.mgr.sessions[key]?.incomplete && (ex.baseAutoRebuilds || 0) < 2) {
       ex.baseAutoRebuilds = (ex.baseAutoRebuilds || 0) + 1;
-      console.error(`[${stamp()}] ${ex.owner}: 模擬考 base 建立沒有完成，自動重建（第 ${ex.baseAutoRebuilds} 次）`);
+      console.error(`[${stamp()}] ${ex.owner}: 模擬考試 base 建立沒有完成，自動重建（第 ${ex.baseAutoRebuilds} 次）`);
       ex.rebuildBase = true;
       return this.#ensureBase(ex);
     }
@@ -700,7 +700,7 @@ export class ExamManager {
     }
     if (ex.basePub && !ex.baseLost) {
       ex.baseLost = true; // 原本好好的 base 不見了（不是剛開考）：補回期間暫停計時
-      console.error(`[${stamp()}] ${ex.owner}: 模擬考 base 意外消失，自動補回`);
+      console.error(`[${stamp()}] ${ex.owner}: 模擬考試 base 意外消失，自動補回`);
     }
     ex.basePub = null;
     for (const q of ex.questions) q.attached = false;
@@ -764,7 +764,7 @@ export class ExamManager {
     for (const h of hosts) {
       const r = await this.driver.execScript(h.vmName, examRenameScript(h.alias, hosts, ex.basePub));
       if (r.code !== 0) {
-        console.error(`[${stamp()}] ${q.key}: 模擬考設定主機名稱失敗：${(r.stderr || "").slice(-300)}`);
+        console.error(`[${stamp()}] ${q.key}: 模擬考試設定主機名稱失敗：${(r.stderr || "").slice(-300)}`);
         q.problem = "設定這一題的主機失敗，請按「重建這一題」";
         return;
       }
@@ -792,7 +792,7 @@ export class ExamManager {
       q.rebuild = false;
       if (this.#held(q.key)) {
         await this.#waitIdle(q.key);
-        await this.mgr.destroy(q.key, "模擬考：重建這一題");
+        await this.mgr.destroy(q.key, "模擬考試：重建這一題");
       }
       q.built = false;
       await this.#forget(ex, q);
@@ -801,9 +801,9 @@ export class ExamManager {
     // 建立途中失敗：自動重建（數字不變，考生還沒開始做），最多 2 次，之後請考生按「重建這一題」
     if (this.mgr.sessions[q.key]?.incomplete && (q.autoRebuilds || 0) < 2) {
       q.autoRebuilds = (q.autoRebuilds || 0) + 1;
-      console.error(`[${stamp()}] ${q.key}: 模擬考練習機建立沒有完成，自動重建（第 ${q.autoRebuilds} 次）`);
+      console.error(`[${stamp()}] ${q.key}: 模擬考試練習機建立沒有完成，自動重建（第 ${q.autoRebuilds} 次）`);
       await this.#waitIdle(q.key);
-      await this.mgr.destroy(q.key, "模擬考：建立沒有完成，自動重建");
+      await this.mgr.destroy(q.key, "模擬考試：建立沒有完成，自動重建");
       q.built = false;
       q.readyOnce = false;
       await this.#forget(ex, q);
@@ -830,7 +830,7 @@ export class ExamManager {
       // 建過、看過，練習機卻不見了（不是考生按重建）：補一套新的，請考生重做，補回期間暫停計時
       q.lost = true;
       q.notice = "這一題的練習機意外消失，已自動重建（數字可能不同），請重做這一題；補回期間計時已暫停。";
-      console.error(`[${stamp()}] ${q.key}: 模擬考練習機意外消失，自動補回`);
+      console.error(`[${stamp()}] ${q.key}: 模擬考試練習機意外消失，自動補回`);
     }
     if (await this.#createWithRoom(ex, lab, i, evict)) {
       q.built = true;
@@ -850,7 +850,7 @@ export class ExamManager {
       try {
         r = await this.mgr.create(lab, { random: true });
       } catch (err) {
-        console.error(`[${stamp()}] ${lab.key}: 模擬考建立練習機失敗：${err.message}`);
+        console.error(`[${stamp()}] ${lab.key}: 模擬考試建立練習機失敗：${err.message}`);
         setProblem("建立練習機失敗（讀不到主機狀態），請稍後按「重建」再試");
         return false;
       }
@@ -859,7 +859,7 @@ export class ExamManager {
         return true;
       }
       if (r.queued) {
-        // 模擬考不排隊：自己決定先騰出哪一題
+        // 模擬考試不排隊：自己決定先騰出哪一題
         this.mgr.dequeue(lab.key, { pump: false });
         this.mgr.publish(lab.key, { state: "none", error: null });
       }
@@ -924,15 +924,15 @@ export class ExamManager {
     const q = ex.questions[j];
     await this.#forget(ex, q);
     if (!q.visitedAt) {
-      console.log(`[${stamp()}] ${ex.owner}: 模擬考記憶體不夠，先刪掉預先建好的第 ${j + 1} 題`);
-      await this.mgr.destroy(q.key, "模擬考：記憶體不夠，先刪掉預先建好的題目（之後再建）");
+      console.log(`[${stamp()}] ${ex.owner}: 模擬考試記憶體不夠，先刪掉預先建好的第 ${j + 1} 題`);
+      await this.mgr.destroy(q.key, "模擬考試：記憶體不夠，先刪掉預先建好的題目（之後再建）");
       q.built = false;
       return;
     }
     if (!(await this.#diskTight())) {
-      console.log(`[${stamp()}] ${ex.owner}: 模擬考記憶體不夠，第 ${j + 1} 題先批改（暫定）再關機保留`);
+      console.log(`[${stamp()}] ${ex.owner}: 模擬考試記憶體不夠，第 ${j + 1} 題先批改（暫定）再關機保留`);
       await this.#grade(ex, j, { provisional: true });
-      await this.mgr.halt(q.key, "模擬考：主機記憶體不夠，這一題先關機保留（作答內容都在，回到這一題時自動開機）").catch((err) => console.error(`[${stamp()}] ${q.key}: 關機保留失敗：${err.message}`));
+      await this.mgr.halt(q.key, "模擬考試：主機記憶體不夠，這一題先關機保留（作答內容都在，回到這一題時自動開機）").catch((err) => console.error(`[${stamp()}] ${q.key}: 關機保留失敗：${err.message}`));
       if (this.mgr.sessions[q.key]?.stoppedAt === null) {
         q.prov = null; // 沒關成、機器還開著：考生之後還會改，暫定分數不能用
         q.gradeHold = Date.now() + 2 * 60000; // 關不掉（正在處理別的動作）：兩分鐘內不再選它
@@ -943,14 +943,14 @@ export class ExamManager {
       await this.save();
       return;
     }
-    console.log(`[${stamp()}] ${ex.owner}: 模擬考記憶體不夠、主機硬碟也快不夠，第 ${j + 1} 題先批改定案再刪除`);
+    console.log(`[${stamp()}] ${ex.owner}: 模擬考試記憶體不夠、主機硬碟也快不夠，第 ${j + 1} 題先批改定案再刪除`);
     await this.#grade(ex, j);
     if (!q.final) {
       q.gradeHold = Date.now() + 2 * 60000; // 批改進不去：先不刪、兩分鐘內不再選它
       console.error(`[${stamp()}] ${ex.owner}: 第 ${j + 1} 題批改時進不去練習機，先保留不刪`);
       return;
     }
-    await this.mgr.destroy(q.key, "模擬考：記憶體不夠，這一題已批改定案，刪除練習機");
+    await this.mgr.destroy(q.key, "模擬考試：記憶體不夠，這一題已批改定案，刪除練習機");
     await this.save();
   }
 
@@ -1034,7 +1034,7 @@ export class ExamManager {
       if (this.mgr.busy.has(key) || this.mgr.reserved.has(key)) return later.push([key, note]);
       await this.mgr.destroy(key, note).catch(() => {});
     };
-    await drop(ex.baseKey, `模擬考${reason}，刪除 base`); // 批改不需要 base
+    await drop(ex.baseKey, `模擬考試${reason}，刪除 base`); // 批改不需要 base
     // 開著的先改（改完就刪、放出記憶體），關機的放最後：沒有暫定分數的要開機批改，需要記憶體
     const parkedLast = (j) => (this.mgr.sessions[ex.questions[j].key]?.stoppedAt ? 1 : 0);
     const order = ex.questions.map((_, j) => j).sort((a, b) => parkedLast(a) - parkedLast(b) || a - b);
@@ -1046,7 +1046,7 @@ export class ExamManager {
         if (this.exams.get(ex.owner) !== ex) return; // 批改途中按了放棄：交給放棄流程刪機
         if (ex.questions[j].final) continue;
         await this.#grade(ex, j, { last });
-        if (ex.questions[j].final) await drop(ex.questions[j].key, `模擬考${reason}，這一題批改完成，刪除練習機`);
+        if (ex.questions[j].final) await drop(ex.questions[j].key, `模擬考試${reason}，這一題批改完成，刪除練習機`);
         await this.save();
       }
       if (ex.questions.every((q) => q.final)) break;
@@ -1078,7 +1078,7 @@ export class ExamManager {
     }
     ex.state = "finished";
     ex.finishedAt = Date.now();
-    console.log(`[${stamp()}] ${ex.owner}: 模擬考批改完成，${ex.summary.percent}%（${ex.summary.pass ? "及格" : "未及格"}）`);
+    console.log(`[${stamp()}] ${ex.owner}: 模擬考試批改完成，${ex.summary.percent}%（${ex.summary.pass ? "及格" : "未及格"}）`);
     await this.save();
     if (later.length) {
       try {

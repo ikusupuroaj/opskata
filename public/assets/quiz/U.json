@@ -1,0 +1,349 @@
+[
+ {
+  "id": "U-1-01",
+  "level": 1,
+  "src": "U1#commands",
+  "q": "要建立一個名為 devteam 的群組，應該用哪個指令？",
+  "opts": [
+   "useradd devteam",
+   "groupadd devteam",
+   "groupmod devteam",
+   "groupdel devteam"
+  ],
+  "a": 1,
+  "exp": "groupadd 是建立群組的指令。useradd 建的是使用者帳號；groupmod 是修改既有群組（例如 -n 改名、-g 改編號）；groupdel 是刪除群組。"
+ },
+ {
+  "id": "U-1-02",
+  "level": 1,
+  "src": "U1#concept",
+  "q": "Linux 把每個帳號加密後的密碼（雜湊值）存放在哪個檔案？",
+  "opts": [
+   "/etc/passwd",
+   "/etc/group",
+   "/etc/gshadow",
+   "/etc/shadow"
+  ],
+  "a": 3,
+  "exp": "密碼雜湊放在 /etc/shadow，只有 root 與 shadow 群組讀得到。/etc/passwd 所有人都讀得到，所以第二欄只放 x 當記號；/etc/group 是群組名冊；/etc/gshadow 放的是群組的密碼與管理員，不是使用者密碼。"
+ },
+ {
+  "id": "U-1-03",
+  "level": 1,
+  "src": "U1#commands",
+  "q": "在 Ubuntu 24.04 執行 useradd nohome1 後，/home/nohome1 並不存在。要讓 useradd 同時建立家目錄，應加上哪個旗標？",
+  "opts": [
+   "-m",
+   "-s /bin/bash",
+   "-G devteam",
+   "-r"
+  ],
+  "a": 0,
+  "exp": "-m 才會建立家目錄，沒加就不會建，這是最常漏掉的項目。-s 只決定登入 shell；-G 只指定附加群組；-r 是建立系統帳號。"
+ },
+ {
+  "id": "U-1-04",
+  "level": 1,
+  "src": "U1#concept",
+  "q": "在 Ubuntu 上執行 useradd -m -G devteam dave（沒有指定 -g），dave 的主要群組是什麼？",
+  "opts": [
+   "devteam",
+   "sudo",
+   "dave（自動建立的同名群組）",
+   "沒有主要群組，要事後用 usermod -g 指定"
+  ],
+  "a": 2,
+  "exp": "Ubuntu 預設建帳號時會同時建立同名群組當主要群組，所以是 dave。devteam 是用 -G 指定的附加群組；sudo 群組與這個指令無關，要用 usermod -aG sudo 才會加入；主要群組每個帳號都有一個，不需要事後補。"
+ },
+ {
+  "id": "U-1-05",
+  "level": 1,
+  "src": "U1#commands",
+  "q": "約聘人員 bob 的帳號已經建好，現在要設定在 2027-12-31 到期，應該用哪個指令？",
+  "opts": [
+   "chage -E 2027-12-31 bob",
+   "chage -M 2027-12-31 bob",
+   "chage -d 2027-12-31 bob",
+   "useradd -e 2027-12-31 bob"
+  ],
+  "a": 0,
+  "exp": "chage -E 日期 設定的是帳號到期日，可用 chage -l bob 檢查 Account expires 那一行。-M 後面要接天數，管的是密碼最多用幾天，不是帳號到期；-d 設的是上次改密碼的日期（-d 0 是下次登入強迫改密碼）；useradd -e 是建立新帳號時順便設到期日，bob 已存在會回 already exists。"
+ },
+ {
+  "id": "U-1-06",
+  "level": 1,
+  "src": "U2#concept",
+  "q": "下列哪一種方式開出來的是「登入式」shell，因此會讀 /etc/profile.d/*.sh？",
+  "opts": [
+   "su alice",
+   "sudo -u alice bash",
+   "su - alice",
+   "在已登入的畫面裡直接打 bash"
+  ],
+  "a": 2,
+  "exp": "su - 帳號 的減號代表登入式，會依序讀 /etc/profile、/etc/profile.d/*.sh 與 ~/.profile。su 帳號（沒有減號）、sudo -u 帳號、在畫面裡直接打 bash，都是非登入式，不會重讀這些登入設定檔。"
+ },
+ {
+  "id": "U-1-07",
+  "level": 1,
+  "src": "U2#commands",
+  "q": "公司要求之後新建的每個帳號，家目錄裡都要自動出現一份 POLICY.txt。這份檔案應該放在哪裡？",
+  "opts": [
+   "/etc/profile.d/",
+   "/etc/environment",
+   "自己的 ~/.bashrc",
+   "/etc/skel/"
+  ],
+  "a": 3,
+  "exp": "useradd -m 建家目錄時會把 /etc/skel/ 整份複製過去，所以要先放進去再建帳號，已存在的帳號不會補發。/etc/profile.d/ 放的是登入時執行的 .sh 腳本；/etc/environment 只能寫「名稱=值」；~/.bashrc 只影響單一帳號，不會發檔案給新帳號。"
+ },
+ {
+  "id": "U-1-08",
+  "level": 1,
+  "src": "U3#concept",
+  "q": "alice 是一般使用者，她的 shell 目前開檔數軟上限是 1024、硬上限是 2048。下列哪一個動作會成功？",
+  "opts": [
+   "ulimit -Hn 4096（把硬上限調高）",
+   "ulimit -Sn 512（把軟上限調低）",
+   "ulimit -Sn 4096（把軟上限調到比硬上限大）",
+   "在自己的 ~/.bashrc 寫 ulimit -Hn 4096，期待下次登入就生效"
+  ],
+  "a": 1,
+  "exp": "軟上限可以自己調，最多到硬上限為止，往下調沒問題。一般使用者不能把硬上限調高，只有 root 能；軟上限調超過硬上限會出現 Invalid argument；.bashrc 裡的 ulimit 一樣只能往下調，要永久改上限得寫進 limits.d。"
+ },
+ {
+  "id": "U-1-09",
+  "level": 1,
+  "src": "U4#commands",
+  "q": "/srv/reports 是 root 的資料夾，題目規定不能改它的擁有者、群組與基本權限，但要讓使用者 jack 對它有 rwx。應該用哪個指令？",
+  "opts": [
+   "chown jack /srv/reports",
+   "setfacl -m g:auditors:rwx /srv/reports",
+   "setfacl -m u:jack:rwx /srv/reports",
+   "setfacl -x u:jack /srv/reports"
+  ],
+  "a": 2,
+  "exp": "setfacl -m u:jack:rwx 用 ACL 替單一使用者加一項權限，不動基本權限，可用 getfacl 確認。chown 會改掉擁有者，違反題目；g:auditors 是把權限給 auditors 群組，不是給使用者 jack；-x 是拿掉項目，方向相反。"
+ },
+ {
+  "id": "U-1-10",
+  "level": 1,
+  "src": "U5#trouble",
+  "q": "systemctl restart sssd 失敗，journalctl -u sssd 出現 File ownership and permissions check failed。第一步該怎麼處理？",
+  "opts": [
+   "執行 chmod 600 /etc/sssd/sssd.conf",
+   "執行 sss_cache -E，清掉快取",
+   "執行 pam-auth-update --enable mkhomedir",
+   "執行 systemctl enable sssd"
+  ],
+  "a": 0,
+  "exp": "sssd.conf 的擁有者必須是 root、權限必須是 600，否則 sssd 拒絕啟動（實測 644 就會失敗）。sss_cache -E 是清快取；pam-auth-update --enable mkhomedir 是設定第一次登入自動建家目錄；systemctl enable 只是設開機自動啟動，修不好權限。"
+ },
+ {
+  "id": "U-2-01",
+  "level": 2,
+  "src": "U1#steps",
+  "q": "alice 原本屬於 devteam 與 ops。有人執行 usermod -G sudo alice 後，id alice 顯示附加群組只剩 sudo。想把 devteam、ops 補回來，而且保留 sudo，應該執行哪個指令？",
+  "opts": [
+   "usermod -G devteam,ops alice",
+   "usermod -g devteam,ops alice",
+   "usermod -aG devteam, ops alice",
+   "usermod -aG devteam,ops alice"
+  ],
+  "a": 3,
+  "exp": "-aG 的 -a 代表附加，原有的群組不會被洗掉，多個群組用逗號隔開。少了 -a 的 -G 會再把整份名單換掉（這次 sudo 會不見）；-g 是改主要群組，不是附加群組；逗號後面不能有空格，這樣寫格式不對。"
+ },
+ {
+  "id": "U-2-02",
+  "level": 2,
+  "src": "U1#steps",
+  "q": "bob 離職，主管要求他「無論用密碼或 ssh 金鑰都不能再登入」。下列哪個做法才擋得住？",
+  "opts": [
+   "usermod -L bob",
+   "chage -E 0 bob",
+   "passwd -l bob",
+   "usermod -U bob"
+  ],
+  "a": 1,
+  "exp": "chage -E 0 讓帳號到期，連 ssh 金鑰登入都進不去（改成 nologin shell 也行）。usermod -L 與 passwd -l 都只是鎖密碼，只擋用密碼登入，擋不住金鑰；usermod -U 是解鎖，方向完全相反。"
+ },
+ {
+  "id": "U-2-03",
+  "level": 2,
+  "src": "U1#trouble",
+  "q": "/srv/projects 的群組是 devteam，權限是 770。alice 在裡面建的檔案，群組變成 alice，bob 因此改不了。最可能缺了什麼？",
+  "opts": [
+   "目錄缺 setgid，應補 chmod g+s",
+   "目錄的擁有者應該改成 alice",
+   "建檔者的 umask 應該改成 022",
+   "bob 沒有家目錄，要用 useradd -m 補建"
+  ],
+  "a": 0,
+  "exp": "沒有 setgid 時，新檔案的群組是建檔者自己的主要群組（alice）；加上 setgid（開頭的 2）後，新檔案會繼承目錄的群組 devteam。改擁有者不會讓新檔案繼承群組；umask 022 會讓檔案的群組沒有 w，反而更糟（Ubuntu 一般帳號預設是 002）；bob 的家目錄與共用資料夾無關。"
+ },
+ {
+  "id": "U-2-04",
+  "level": 2,
+  "src": "U2#trouble",
+  "q": "要讓所有人登入後的 PATH 都多一個 /opt/x，下列哪個做法正確？",
+  "opts": [
+   "在 /etc/environment 加一行 PATH=$PATH:/opt/x",
+   "在 /etc/environment 加一行 export PATH=$PATH:/opt/x",
+   "在 /etc/profile.d/mypath.sh 寫 export PATH=\"$PATH:/opt/x\"",
+   "在自己的 ~/.bashrc 加 export PATH=\"$PATH:/opt/x\""
+  ],
+  "a": 2,
+  "exp": "/etc/profile.d 的 .sh 是 shell 腳本，會展開 $PATH，所有人以登入式登入時都讀得到。/etc/environment 不是 shell 腳本，不展開變數（PATH 裡會出現字面的 $PATH），格式也不寫 export；~/.bashrc 只影響單一帳號。"
+ },
+ {
+  "id": "U-2-05",
+  "level": 2,
+  "src": "U3#trouble",
+  "q": "某個由 systemd 啟動的背景服務一直出現 Too many open files。管理員在 /etc/security/limits.d/ 加了 nofile 設定，重啟服務後還是一樣。該怎麼辦？",
+  "opts": [
+   "把 ulimit -n 100000 寫進服務帳號的 ~/.bashrc",
+   "在服務的 unit 設定裡加 LimitNOFILE=",
+   "把 limits.d 的檔名改成 99-x.conf，讓它最後才被讀取",
+   "把設定改成 * - nofile 100000，讓所有人都適用"
+  ],
+  "a": 1,
+  "exp": "limits.d 是登入時由 PAM 的 pam_limits 套用，systemd 服務不經過 PAM 登入，所以要在 unit 設定裡寫 LimitNOFILE=（細節在 E4）。.bashrc 只有互動式 shell 才會讀；檔名排序只影響 limits.d 檔案之間誰蓋過誰，不會讓服務套用；改成 * 只是擴大適用的人，服務仍然不經過 PAM。"
+ },
+ {
+  "id": "U-2-06",
+  "level": 2,
+  "src": "U5#steps",
+  "q": "題目規定 node01 不可以建立同名本機帳號。要證明 getent passwd jdoe 看到的是從 LDAP 來的帳號，哪個檢查最恰當？",
+  "opts": [
+   "getent -s files passwd jdoe 查得到",
+   "不指定名字執行 getent passwd，看清單裡有沒有 jdoe",
+   "執行 sss_cache -E 後，getent passwd jdoe 有輸出",
+   "getent -s sss 查得到，-s files 查不到"
+  ],
+  "a": 3,
+  "exp": "-s sss 只問 sssd、-s files 只看本機檔案，前者有、後者沒有，才證明來源是 LDAP。files 查得到反而代表本機有同名帳號；sssd 預設不列舉全部帳號，所以不指名的 getent passwd 看不到 LDAP 帳號；sss_cache -E 只是清快取，有輸出也分不出來源。"
+ },
+ {
+  "id": "U-2-07",
+  "level": 2,
+  "chain": true,
+  "src": "U1#commands",
+  "q": "devteam 群組已經存在。請組出一行指令：建立使用者 alice，要有家目錄、登入 shell 是 /bin/bash，並把 devteam 設為附加群組。",
+  "steps": [
+   {
+    "opts": [
+     "groupadd",
+     "useradd",
+     "usermod"
+    ],
+    "a": 1,
+    "why": "建立新帳號用 useradd；groupadd 是建群組；usermod 是修改已存在的帳號。"
+   },
+   {
+    "opts": [
+     "-s /bin/bash",
+     "-r -s /bin/bash",
+     "-m -s /bin/bash"
+    ],
+    "a": 2,
+    "why": "要家目錄必須加 -m，沒加就不會建；-r 會建成系統帳號，不符合題意。"
+   },
+   {
+    "opts": [
+     "-G devteam alice",
+     "-g devteam alice",
+     "-c devteam alice"
+    ],
+    "a": 0,
+    "why": "-G 指定附加群組；-g 是主要群組；-c 是說明文字，不是群組。"
+   }
+  ],
+  "exp": "組合起來是 useradd -m -s /bin/bash -G devteam alice。-m、-s、-G 是最常漏的三個旗標，群組要先存在，否則會出現 group 'devteam' does not exist。",
+  "fullCmd": "useradd -m -s /bin/bash -G devteam alice"
+ },
+ {
+  "id": "U-2-08",
+  "level": 2,
+  "chain": true,
+  "src": "U4#commands",
+  "q": "/srv/reports 要設定成：之後在裡面新建的檔案與子目錄，jack 自動有 rwx（預設 ACL），而且不能動基本權限。請組出指令。",
+  "steps": [
+   {
+    "opts": [
+     "getfacl",
+     "chmod",
+     "setfacl"
+    ],
+    "a": 2,
+    "why": "設定 ACL 用 setfacl；getfacl 只能查看；chmod 改的是基本權限（也會動到遮罩）。"
+   },
+   {
+    "opts": [
+     "-m",
+     "-d -m",
+     "-x"
+    ],
+    "a": 1,
+    "why": "-d 代表預設 ACL，新檔案才會自動套用；單用 -m 只改目錄本身的存取 ACL；-x 是拿掉項目。"
+   },
+   {
+    "opts": [
+     "u:jack:rwx /srv/reports",
+     "g:auditors:rwx /srv/reports",
+     "m::rwx /srv/reports"
+    ],
+    "a": 0,
+    "why": "u: 指名使用者 jack；g:auditors 是給群組，不是給 jack；m:: 是遮罩，不是給 jack 的項目。"
+   }
+  ],
+  "exp": "組合起來是 setfacl -d -m u:jack:rwx /srv/reports，之後用 getfacl 會看到 default:user:jack:rwx。預設 ACL 只對之後新建的內容有效，舊檔案要另外用 setfacl -R -m u:jack:rwX 補。",
+  "fullCmd": "setfacl -d -m u:jack:rwx /srv/reports"
+ },
+ {
+  "id": "U-2-09",
+  "level": 2,
+  "chain": true,
+  "src": "U1#commands",
+  "q": "devteam 群組已經存在。請用一行 useradd 完成：建立約聘使用者 bob，要有家目錄、加入 devteam 當附加群組，帳號在 2027-12-31 到期。",
+  "steps": [
+   {
+    "opts": [
+     "usermod",
+     "chage",
+     "useradd"
+    ],
+    "a": 2,
+    "why": "建立新帳號用 useradd；usermod 與 chage 都是處理已存在的帳號。"
+   },
+   {
+    "opts": [
+     "-m",
+     "-r",
+     "-D"
+    ],
+    "a": 0,
+    "why": "-m 建立家目錄；-r 是系統帳號；-D 只是顯示預設值，不會建帳號。"
+   },
+   {
+    "opts": [
+     "-g devteam",
+     "-G devteam",
+     "-c devteam"
+    ],
+    "a": 1,
+    "why": "題目要的是附加群組，用 -G；-g 是主要群組；-c 是說明文字。"
+   },
+   {
+    "opts": [
+     "-E 2027-12-31 bob",
+     "-e 2027-12-31 bob",
+     "-d 2027-12-31 bob"
+    ],
+    "a": 1,
+    "why": "useradd 的帳號到期日是小寫 -e；-E 是 chage 的旗標；-d 是指定家目錄，不是日期。"
+   }
+  ],
+  "exp": "組合起來是 useradd -m -G devteam -e 2027-12-31 bob，建好後可用 chage -l bob 檢查 Account expires。也可以拆成 useradd 加 chage -E 兩步，效果相同。",
+  "fullCmd": "useradd -m -G devteam -e 2027-12-31 bob"
+ }
+]

@@ -1,4 +1,4 @@
-// 模擬考：抽題比例、邊考邊開（記憶體不夠時先騰出沒看過的、再批改定案最久沒回去的）、
+// 模擬考試：抽題比例、邊考邊開（記憶體不夠時先騰出沒看過的、再批改定案最久沒回去的）、
 // 考試中不能開練習、離開頁面不刪考題、交卷與時間到自動批改、個人模式才開放、後端重啟接著考。
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
@@ -122,7 +122,7 @@ test("正式版：固定 21 題、各領域固定題數；前兩場都沒出的�
 test("考題主機的登入訊息換成考試版：不留練習模式的說明，告知回來要等開機", () => {
   const sc = examRenameScript("q05-node01", [{ ip: "10.0.0.5", alias: "q05-node01" }], "ssh-ed25519 AAAA test");
   assert.match(sc, /cat > \/etc\/motd/);
-  assert.match(sc, /模擬考：q05-node01/);
+  assert.match(sc, /模擬考試：q05-node01/);
   assert.match(sc, /約 30 秒開機/);
   assert.doesNotMatch(sc, /按「驗證」|步驟與提示/);
 });
@@ -140,7 +140,7 @@ test("總分：各題平均，沒作答 0 分，67% 及格", () => {
   assert.deepEqual(s.domains.map((d) => [d.domain, d.percent]), [["網路", 75], ["儲存", 0]]);
 });
 
-test("共用模式不開放模擬考", async () => {
+test("共用模式不開放模擬考試", async () => {
   const env = await boot({ enabled: false });
   try {
     const r = await env.call("/api/exam?kind=short", "POST");

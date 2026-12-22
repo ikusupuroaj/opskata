@@ -5,7 +5,7 @@ set -u
 pass() { echo "PASS $1 $2"; }
 fail() { echo "FAIL $1 $2"; }
 U=$P_user; A=$P_alias; PORT=$P_port
-# 兩個名稱（或位址）是不是同一台：模擬考會把主機改名（例如 q05-node02），學員寫新名稱、原名或位址都算對
+# 兩個名稱（或位址）是不是同一台：模擬考試會把主機改名（例如 q05-node02），學員寫新名稱、原名或位址都算對
 ip4() { getent ahostsv4 "$1" 2>/dev/null | awk 'NR==1 {print $1}'; }
 same_host() { [[ "$1" == "$2" ]] || { local a b; a=$(ip4 "$1"); b=$(ip4 "$2"); [[ -n "$a" && "$a" == "$b" ]]; }; }
 # 以 ubuntu 身分連線；驗收不寫入 known_hosts、不詢問主機金鑰，也不用密碼

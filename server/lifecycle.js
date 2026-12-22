@@ -87,11 +87,11 @@ export class LabManager {
     this.startedAt = Date.now(); // 後端啟動時間：重啟寬限從這裡算
     this.reserved = new Map(); // key -> { memMb, diskMb, owner, ip, labId, bridge }：建立中、還沒真的佔用的資源
     this._list = null; // { at, promise }：Multipass 清單快取
-    this.cancels = new Set(); // 要中途取消的建立（模擬考換題、交卷）：建立流程在下一個段落檢查到就停、刪掉已建的機器
+    this.cancels = new Set(); // 要中途取消的建立（模擬考試換題、交卷）：建立流程在下一個段落檢查到就停、刪掉已建的機器
     this.queue = []; // 排隊的練習：[{ id, lab, random, since, reason }]，先到先建；只存在記憶體，後端重啟就清空
     // reason："memory"＝等記憶體（排頭等不到，後面的人也一起等）；"bridge"＝等練習網段（見 bridgeHeld）
     this._pumping = false;
-    this.keep = () => false; // 回傳 true 的練習不套用「離開頁面自動刪除」（模擬考的練習機，見 exam.js）
+    this.keep = () => false; // 回傳 true 的練習不套用「離開頁面自動刪除」（模擬考試的練習機，見 exam.js）
     this.pressure = "ok"; // 主機記憶體：ok｜tight（停止預建）｜critical（關閒置練習機）
     this.memInfo = null; // 最近一次看到的主機記憶體概況
     this.recoverHooks = new Set(); // Multipass 從中斷恢復後要做的事（exam.js 也會掛）
@@ -169,7 +169,7 @@ export class LabManager {
       this.pressure = level;
     }
     if (level !== "critical") return;
-    // 一次關一個：閒置最久、不是模擬考、沒在處理中的練習機
+    // 一次關一個：閒置最久、不是模擬考試、沒在處理中的練習機
     const victim = Object.entries(this.sessions)
       .filter(([id, s]) => s.stoppedAt === null && !this.busy.has(id) && !this.keep(id))
       .sort(([, a], [, b]) => a.lastActivity - b.lastActivity)[0];

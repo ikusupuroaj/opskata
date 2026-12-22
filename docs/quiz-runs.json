@@ -1,0 +1,71 @@
+{
+ "date": "2026-12-17",
+ "image": "Ubuntu 24.04（Multipass 全新測試機，2 CPU／2G／10G，跑完已刪除）",
+ "note": "每題：準備→執行 fullCmd→驗證；S-2-07 另外重開機後確認 tmpfs 仍在。pass* 的說明見 notes。",
+ "notes": {
+  "O-2-07": "第一次用 64 MB 映像沒有備份 superblock（假失敗）；改 512 MB 後 e2fsck 結束碼 1（已修正）、驗證乾淨。判通過。",
+  "S-2-09": "第一次在同一台機器 nbd-client 回 Failed to setup device，沒重現；重測原指令與加 udevadm settle 版本都通過。筆記 S4 4-4 的流程在 modprobe 後有 udevadm settle，題目沒有，講解可補一句。"
+ },
+ "items": {
+  "U-2-07": {
+   "result": "pass",
+   "cmdSha256": "a1ef4c4a644f5cad45b328f1890d8ab00affbca61cd7f9c5bd13e317762e0706"
+  },
+  "U-2-08": {
+   "result": "pass",
+   "cmdSha256": "d5eca1099ecfb79deae2c814a5a5ec2205ff77ea3aa819b25b5549353e4ae903"
+  },
+  "U-2-09": {
+   "result": "pass",
+   "cmdSha256": "966365b7e774fd5a36e904740ee50be5eb12b6a17dea754e7b2139b78e78757c"
+  },
+  "O-2-07": {
+   "result": "pass*",
+   "cmdSha256": "a633332b27d27ca9171aa03f598d4ab13f4c9b4d0d7c1b8dbef01455a7d0eed3"
+  },
+  "O-2-08": {
+   "result": "pass",
+   "cmdSha256": "7769a1567509cb709a33d1e27589dbf5525b26553f9e943bcd2cc9912608a14d"
+  },
+  "O-2-09": {
+   "result": "pass",
+   "cmdSha256": "ba602a0d1e74a2f03c429a3cb1caeedeb7c9fc8dee3a603b0ef697403b966eec"
+  },
+  "N-2-07": {
+   "result": "pass",
+   "cmdSha256": "c2b07d624a2f493173591af6af44f168ec446468da957cbb71503bcddfd6ad36"
+  },
+  "N-2-08": {
+   "result": "pass",
+   "cmdSha256": "1d0064b71815ddc6204f8a516d8962e117b3494436d5f1e1ae729a239998644e"
+  },
+  "N-2-09": {
+   "result": "pass",
+   "cmdSha256": "fbc315f0f30072b5dd3b65eec1caac9a3f4ea3fc7123743617fcc3876c255bf6"
+  },
+  "S-2-07": {
+   "result": "pass",
+   "cmdSha256": "495d041b291f15218ec2f30dbfc70cb57329a13fde615a9d72ac6f2f16045994"
+  },
+  "S-2-08": {
+   "result": "pass",
+   "cmdSha256": "e8fc7fb54f3b8522b68e840543c30241d1a6ee76fadda5ce63c7f68c25c76d7d"
+  },
+  "S-2-09": {
+   "result": "pass*",
+   "cmdSha256": "c73e2fa3a5ff32a02ca88dfe5f813b035370e2834d8b0ffdf1f317005781c479"
+  },
+  "E-2-07": {
+   "result": "pass",
+   "cmdSha256": "78ece93d4da80fffc9516d212f69e777a27cb8167c4802255c5e4baedd84add6"
+  },
+  "E-2-08": {
+   "result": "pass",
+   "cmdSha256": "d9ae417a5d4b019b5466650ad9ec45fa53ca3a1d8c8b842bded9e650f1c27dea"
+  },
+  "E-2-09": {
+   "result": "pass",
+   "cmdSha256": "1eab5aa080e28519ab91320ca5033ec9ec9177b71a1030eb0ddbba439de41cbb"
+  }
+ }
+}

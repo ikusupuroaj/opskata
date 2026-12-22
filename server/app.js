@@ -17,6 +17,8 @@ const MIME = {
   ".js": "text/javascript; charset=utf-8",
   ".json": "application/json; charset=utf-8",
   ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
   ".woff2": "font/woff2",
 };
 // style-src 需要 'unsafe-inline'：xterm.js 執行時會動態插入 <style> 設定終端機配色與字距。
@@ -82,7 +84,7 @@ export const ownerOfToken = (t) => crypto.createHash("sha256").update(t).digest(
  * @param {string} [opts.stateFile]
  * @param {object} [opts.policy]
  */
-// exam：模擬考設定。enabled 預設＝不是共用模式（OPSKATA_MODE=shared 時關閉）；minutes 給測試縮短時間用
+// exam：模擬考試設定。enabled 預設＝不是共用模式（OPSKATA_MODE=shared 時關閉）；minutes 給測試縮短時間用
 export function createApp({ root, driver, stateFile = path.join(root, "state", "sessions.json"), policy = POLICY, security = SECURITY, exam = {} }) {
   const PUBLIC = path.join(root, "public");
   const LABS = path.join(root, "labs");
@@ -304,7 +306,7 @@ export function createApp({ root, driver, stateFile = path.join(root, "state", "
 
     if (p === "/api/labs" && req.method === "GET") return json(res, 200, await listLabs());
 
-    // ---------- 模擬考 ----------
+    // ---------- 模擬考試 ----------
     const em = p.match(/^\/api\/exam(\/[a-z]+)?$/);
     if (em) {
       const act = em[1] || "";
@@ -314,14 +316,14 @@ export function createApp({ root, driver, stateFile = path.join(root, "state", "
       if (act === "" && req.method === "GET") return json(res, 200, exams.view(who.owner));
       if (act === "" && req.method === "POST") {
         // 開考前不能有自己開著的練習（記憶體要留給考題）。replace=1：使用者確認先結束那些練習
-        if (exams.cleaning.has(who.owner)) return json(res, 409, { error: "上一場模擬考的練習機還在刪除中，請等一兩分鐘再開始。" });
+        if (exams.cleaning.has(who.owner)) return json(res, 409, { error: "上一場模擬考試的練習機還在刪除中，請等一兩分鐘再開始。" });
         const mine = mgr.holdings().filter((h) => h.owner === who.owner);
         if (mine.length && !exams.running(who.owner)) {
           if (url.searchParams.get("replace") !== "1") {
             const titles = await Promise.all(mine.map(async (h) => (await loadLab(h.labId))?.title || h.labId));
-            return json(res, 409, { error: `你還開著練習「${titles.join("」「")}」。開始模擬考前要先結束它，要結束並開始嗎？`, conflict: { mine: true } });
+            return json(res, 409, { error: `你還開著練習「${titles.join("」「")}」。開始模擬考試前要先結束它，要結束並開始嗎？`, conflict: { mine: true } });
           }
-          for (const h of mine) await mgr.destroy(h.key, "使用者開始模擬考，刪除練習機");
+          for (const h of mine) await mgr.destroy(h.key, "使用者開始模擬考試，刪除練習機");
           if (mgr.holdings().some((h) => h.owner === who.owner)) return json(res, 409, { error: "那一題的練習機正在處理中（建立或刪除），請等一下再按一次。" });
         }
         return reply(await exams.start(who, url.searchParams.get("kind")));
@@ -344,11 +346,11 @@ export function createApp({ root, driver, stateFile = path.join(root, "state", "
     // 建出來的機器自己也刪不掉，還能繞過「每人幾題」。題目內容（action 為空）不需要
     if (action !== "" && who.fresh) return json(res, 403, { error: "找不到你的練習紀錄（瀏覽器的 cookie 可能被清掉了），請重新整理頁面。" });
 
-    // 模擬考進行中：練習頁不能開新練習、也不能動考題的練習機（舊的練習分頁關掉時送的「離開」不能把考題刪掉）
+    // 模擬考試進行中：練習頁不能開新練習、也不能動考題的練習機（舊的練習分頁關掉時送的「離開」不能把考題刪掉）
     if (action !== "" && exams.running(who.owner) && (exams.pinned(key) || !(action === "/events" || (action === "/env" && req.method === "GET")))) {
       // 考題：舊練習分頁的離開、刪除當作沒發生；狀態與即時更新也不給（不透露正在考哪幾題、抽到的數字）
       if (exams.pinned(key) && (action === "/leave" || req.method === "DELETE")) return json(res, 202, { state: "exam" });
-      return json(res, 409, { error: "模擬考進行中：交卷或放棄模擬考之後才能開練習。" });
+      return json(res, 409, { error: "模擬考試進行中：交卷或放棄模擬考試之後才能開練習。" });
     }
     if (action === "" && req.method === "GET") {
       const { dir, checks, solutions, key: _k, owner: _o, ip: _i, ...pub } = lab; // 驗收與解答腳本的檔名、使用者資訊不給頁面
@@ -442,7 +444,7 @@ export function createApp({ root, driver, stateFile = path.join(root, "state", "
     // 終端機只給開這一題的本人：沒有憑證（頁面一定先拿到）就拒絕，不發新的
     const who = identify(req);
     if (who.fresh) return socket.end("HTTP/1.1 403 Forbidden\r\n\r\n");
-    // 模擬考：終端機一律連到共用的 base（考生從 base ssh 到各題主機）；考試中不能從練習頁的網址連考題的終端機
+    // 模擬考試：終端機一律連到共用的 base（考生從 base ssh 到各題主機）；考試中不能從練習頁的網址連考題的終端機
     const lab = m[1] === "exam" ? exams.terminalLab(who.owner) : await loadLab(m[1], who);
     if (lab && m[1] !== "exam" && exams.pinned(lab.key)) return socket.end("HTTP/1.1 409 Conflict\r\n\r\n");
     if (!lab || (await mgr.refresh(lab.key)) !== "ready") return socket.end("HTTP/1.1 409 Conflict\r\n\r\n");
@@ -495,7 +497,7 @@ export function createApp({ root, driver, stateFile = path.join(root, "state", "
       const now = Date.now();
       if (now - lastTouch > 10000) {
         lastTouch = now;
-        if (m[1] === "exam") exams.touch(who.owner); // 模擬考：看不出在哪一題作答，base 和各題都算有在用
+        if (m[1] === "exam") exams.touch(who.owner); // 模擬考試：看不出在哪一題作答，base 和各題都算有在用
         else mgr.touch(lab.key); // 終端機有打字才算「有在使用」
       }
     });

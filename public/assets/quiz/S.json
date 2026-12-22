@@ -1,0 +1,367 @@
+[
+ {
+  "id": "S-1-01",
+  "level": 1,
+  "src": "S1#concept",
+  "q": "LVM 由下往上分成 PV、VG、LV 三層。要「從 VG 切出一塊可以格式化、掛載的空間」，應該用哪個指令？",
+  "opts": [
+   "pvcreate",
+   "vgcreate",
+   "lvcreate",
+   "vgextend"
+  ],
+  "a": 2,
+  "exp": "lvcreate 負責從 VG 切出 LV，LV 才是可以格式化與掛載的空間。pvcreate 是把磁碟初始化成 PV；vgcreate 是把 PV 合成 VG 儲存池；vgextend 是把新磁碟加進既有的 VG。"
+ },
+ {
+  "id": "S-1-02",
+  "level": 1,
+  "src": "S2#concept",
+  "q": "關於 Linux 的 tmpfs，下列哪一項敘述正確？",
+  "opts": [
+   "掛載時沒寫 size=，上限預設是實體記憶體的一半",
+   "重開機後，裡面的檔案仍會保留",
+   "掛載 size=256M 的 tmpfs，一掛上就立刻吃掉 256 MiB 記憶體",
+   "寫滿上限時，會出現 Read-only file system 的錯誤"
+  ],
+  "a": 0,
+  "exp": "沒指定 size= 時，tmpfs 上限預設是實體記憶體的一半。它放在記憶體裡，重開機內容就消失；size= 只是上限，存多少檔才佔多少記憶體；寫滿時的錯誤是 No space left on device，不是唯讀錯誤。"
+ },
+ {
+  "id": "S-1-03",
+  "level": 1,
+  "src": "S3#commands",
+  "q": "新磁碟 /dev/sdb 還沒有任何檔案系統，要把它格式化成 ext4，並同時貼上標籤 WEBDATA，應該執行哪個指令？",
+  "opts": [
+   "mkfs.xfs -L WEBDATA /dev/sdb",
+   "e2label /dev/sdb WEBDATA",
+   "tune2fs -L WEBDATA /dev/sdb",
+   "mkfs.ext4 -L WEBDATA /dev/sdb"
+  ],
+  "a": 3,
+  "exp": "mkfs.ext4 -L 標籤 裝置 會建立 ext4 並同時設好標籤。mkfs.xfs 建出來的是 xfs，類型不符；e2label 與 tune2fs -L 是用來改既有 ext4 的標籤，不會建立檔案系統。"
+ },
+ {
+  "id": "S-1-04",
+  "level": 1,
+  "src": "S4#concept",
+  "q": "在 Ubuntu 用戶端要用 mount -t nfs 掛載伺服器分享的資料夾，必須先安裝哪個套件？",
+  "opts": [
+   "nbd-client",
+   "nfs-common",
+   "autofs",
+   "sysstat"
+  ],
+  "a": 1,
+  "exp": "nfs-common 提供 NFS 用戶端的輔助程式，沒裝時 mount 會出現 bad option … helper program 的錯誤。nbd-client 是 NBD 的用戶端；autofs 是自動掛載服務，也仍然需要 nfs-common 才掛得上；sysstat 是磁碟效能量測工具。"
+ },
+ {
+  "id": "S-1-05",
+  "level": 1,
+  "src": "S5#concept",
+  "q": "系統有兩個 swap，優先順序（priority）分別是 20 與 5，系統會怎麼使用？",
+  "opts": [
+   "優先順序 5 的先用，數字越小越優先",
+   "只用 20 的那個，5 的永遠不會用到",
+   "兩個同時使用，各佔一半",
+   "優先順序 20 的先用，用滿了才換 5 的"
+  ],
+  "a": 3,
+  "exp": "優先順序數字越大越先用，所以 20 先用，用滿才換 5。只有優先順序相同的 swap 才會輪流使用；所以「數字越小越優先」「輪流」「各佔一半」都不對。"
+ },
+ {
+  "id": "S-1-06",
+  "level": 1,
+  "src": "S6#concept",
+  "q": "autofs 已經設定好由 /remote 接管，對應檔裡有名稱 alpha。還沒有人存取過任何名稱時，執行 ls /remote 會看到什麼？",
+  "opts": [
+   "什麼都沒有，存取具體名稱（如 ls /remote/alpha）才會掛上",
+   "列出對應檔裡的所有名稱，包含 alpha",
+   "出現 No such file or directory，因為 /remote 還沒掛上",
+   "列出伺服器上 NFS 分享的所有資料夾"
+  ],
+  "a": 0,
+  "exp": "autofs 只在有人存取具體名稱時才掛載，所以 ls /remote 看起來是空的，這是正常現象，不是設定失敗。autofs 不會預先列出對應檔裡的名稱，也不會列出伺服器上的分享；/remote 已由 autofs 接管、資料夾存在，所以也不會出現 No such file or directory。"
+ },
+ {
+  "id": "S-1-07",
+  "level": 1,
+  "src": "S7#commands",
+  "q": "伺服器磁碟一直很忙，想找出「是哪一個程序」寫入最多，應該用哪個指令？",
+  "opts": [
+   "top",
+   "vmstat 1 3",
+   "pidstat -d 1 3",
+   "iostat -x 1 3"
+  ],
+  "a": 2,
+  "exp": "pidstat -d 會列出每個程序的磁碟讀寫量，看 kB_wr/s 欄最大的就是主角。top 預設看 CPU，看不出磁碟讀寫；vmstat 看的是整體系統的 bo、wa；iostat -x 看的是整顆磁碟的 %util、wkB/s，三者都不分程序。"
+ },
+ {
+  "id": "S-1-08",
+  "level": 1,
+  "src": "S1#commands",
+  "q": "ext4 的 /dev/vgdata/lvweb 掛在 /srv/web，要再加大 200 MiB，並且檔案系統也要一起變大，應該執行哪個指令？",
+  "opts": [
+   "lvextend -L +200M /dev/vgdata/lvweb",
+   "lvextend -r -L +200M /dev/vgdata/lvweb",
+   "lvextend -L 200M /dev/vgdata/lvweb",
+   "lvextend -r -l 100%FREE /dev/vgdata/lvweb"
+  ],
+  "a": 1,
+  "exp": "-L +200M 是「再加 200 MiB」，-r 會順便把檔案系統撐大。沒有 -r 時 lvs 看到變大了，df 卻不變；-L 200M 是把大小設成 200 MiB，不是再加；-l 100%FREE 是把 VG 剩下的空間全部給它，不一定是 200 MiB。"
+ },
+ {
+  "id": "S-1-09",
+  "level": 1,
+  "src": "S3#concept",
+  "q": "掛載選項 noexec 的效果是什麼？",
+  "opts": [
+   "這個檔案系統裡的程式不能被執行",
+   "整個檔案系統變成唯讀",
+   "不記錄每個檔案最後被讀取的時間",
+   "開機時找不到這顆磁碟也不會卡住開機"
+  ],
+  "a": 0,
+  "exp": "noexec 讓檔案系統裡的程式無法執行，嘗試執行會出現 Permission denied。唯讀是 ro；不記錄讀取時間是 noatime；找不到磁碟也不卡開機是 nofail。"
+ },
+ {
+  "id": "S-1-10",
+  "level": 1,
+  "src": "S2#persist",
+  "q": "要讓核心參數 vm.swappiness = 10 在重開機後仍然有效，應該怎麼做？",
+  "opts": [
+   "執行 sysctl -w vm.swappiness=10，再用 sysctl vm.swappiness 確認值已改",
+   "執行 echo 10 > /proc/sys/vm/swappiness，再用 sysctl vm.swappiness 確認",
+   "執行 sysctl vm.swappiness，確認目前的值是 10",
+   "把 vm.swappiness = 10 寫進 /etc/sysctl.d/99-lab.conf，再執行 sysctl --system"
+  ],
+  "a": 3,
+  "exp": "要永久生效，得把設定寫進 /etc/sysctl.d/ 底下的 .conf 檔，開機時系統會自動讀。sysctl -w 與 echo 到 /proc/sys 都只改目前狀態，重開機就變回去；不加 -w 的 sysctl vm.swappiness 只是讀取目前的值。"
+ },
+ {
+  "id": "S-2-01",
+  "level": 2,
+  "src": "S1#trouble",
+  "q": "ext4 的 /dev/vgdata/lvweb 掛在 /srv/web。用 lvextend -L +200M（沒有 -r）加大後，lvs 看到 LV 變大了，df -h 卻還是舊的大小。該執行哪個指令補救？",
+  "opts": [
+   "xfs_growfs /srv/web",
+   "resize2fs /dev/vgdata/lvweb",
+   "e2fsck -f -y /dev/vgdata/lvweb",
+   "vgextend vgdata /dev/vgdata/lvweb"
+  ],
+  "a": 1,
+  "exp": "LV 變大但檔案系統還沒撐大，ext4 要用 resize2fs 裝置 補做。xfs_growfs 是 xfs 專用，而且參數給的是掛載點；e2fsck 是檢查修復，不會撐大檔案系統；vgextend 是把磁碟（PV）加進 VG，不是撐大檔案系統。"
+ },
+ {
+  "id": "S-2-02",
+  "level": 2,
+  "src": "S1#concept",
+  "q": "某個 VG 的 PE（physical extent）大小是 16 MiB。執行 lvcreate -n lvlog -L 100M vgdata 後，得到的 LV 實際有多大？",
+  "opts": [
+   "96 MiB",
+   "100 MiB",
+   "112 MiB",
+   "128 MiB"
+  ],
+  "a": 2,
+  "exp": "LV 的大小一定是 PE 的整數倍，100 不是 16 的倍數，會進位成 7 個 PE，也就是 112 MiB。96 是往下取，不符合進位的規則；100 沒有進位；128 是 8 個 PE，多進了一格。"
+ },
+ {
+  "id": "S-2-03",
+  "level": 2,
+  "src": "S3#trouble",
+  "q": "對 /dev/sdb 執行 mount 時出現 wrong fs type, bad option, bad superblock。依筆記的排錯順序，第一步最該做什麼？",
+  "opts": [
+   "fuser -vm /dev/sdb，找出誰在占用",
+   "blkid /dev/sdb，確認真正的檔案系統類型",
+   "xfs_repair -L /dev/sdb，清掉日誌",
+   "df -i /dev/sdb，檢查 inode 是否用完"
+  ],
+  "a": 1,
+  "exp": "這句訊息最常見的原因是類型寫錯或還沒格式化，所以先用 blkid 看真正的 TYPE（沒有輸出就是還沒格式化）。fuser 是 target is busy 時用的；xfs_repair -L 是日誌損壞時的最後手段；df -i 是寫入失敗但空間還有時才看。"
+ },
+ {
+  "id": "S-2-04",
+  "level": 2,
+  "src": "S4#trouble",
+  "q": "在用戶端掛載 NFS 時出現 mount.nfs: access denied by server while mounting …。最該先做哪一件事？",
+  "opts": [
+   "apt install nfs-common，補裝用戶端套件",
+   "systemctl enable --now nfs-server，啟動服務",
+   "showmount -e 伺服器，確認真正分享的路徑",
+   "檢查防火牆有沒有放行 TCP 2049"
+  ],
+  "a": 2,
+  "exp": "access denied by server 代表伺服器不讓你掛：路徑沒被分享（路徑打錯也是這個訊息）或 /etc/exports 沒包含你的主機，所以用 showmount -e 看真正的分享路徑。沒裝 nfs-common 會是 bad option 錯誤；NFS 服務沒開是 Connection refused；防火牆擋住則是 Connection timed out。"
+ },
+ {
+  "id": "S-2-05",
+  "level": 2,
+  "src": "S5#trouble",
+  "q": "用 truncate -s 256M /swapfile 建檔，chmod 600、mkswap 之後，swapon 回報 skipping - it appears to have holes。應該怎麼處理？",
+  "opts": [
+   "刪掉重建，改用 fallocate -l 256M /swapfile",
+   "改用 swapon -p 20 /swapfile 指定優先順序",
+   "把 /swapfile 的權限從 600 改成 644",
+   "先 swapoff -a，再重新執行 swapon /swapfile"
+  ],
+  "a": 0,
+  "exp": "truncate 建出來的是有「洞」的稀疏檔，swap 檔必須真的配置空間，所以要刪掉重建，改用 fallocate（或 dd）。優先順序與權限都和「洞」無關（權限不對只會出現 insecure permissions 警告）；重新 swapon 時檔案仍是稀疏檔，還是會被拒絕。"
+ },
+ {
+  "id": "S-2-06",
+  "level": 2,
+  "src": "S6#concept",
+  "q": "題目要求：autofs 存取 /remote/名稱 時掛上 localhost:/srv/nfs/名稱，而且以後伺服器新增專案不必再改設定。對應檔該怎麼寫？",
+  "opts": [
+   "alpha -rw localhost:/srv/nfs/alpha",
+   "* -rw localhost:/srv/nfs/*",
+   "-rw * localhost:/srv/nfs/&",
+   "* -rw localhost:/srv/nfs/&"
+  ],
+  "a": 3,
+  "exp": "對應檔每行是「名稱 -選項 來源」，名稱欄用 * 代表任何名稱，來源裡的 & 會換成同一個名稱，新專案就不必改設定。只寫 alpha 的話每個專案都要加一行；來源寫 * 不會被換成名稱；把 * 放在選項後面則欄位順序錯了。"
+ },
+ {
+  "id": "S-2-07",
+  "level": 2,
+  "chain": true,
+  "src": "S2#steps",
+  "q": "把 256 MiB 的 tmpfs 掛到 /mnt/cache，重開機後也要自動掛上。請依序選出每一段指令。",
+  "steps": [
+   {
+    "opts": [
+     "mkdir -p /mnt/cache",
+     "mkdir -p /mnt/tmpfs",
+     "touch /mnt/cache"
+    ],
+    "a": 0,
+    "why": "掛載點要是名為 /mnt/cache 的資料夾，所以用 mkdir -p 建立。路徑寫成 /mnt/tmpfs 不是題目指定的位置；touch 建出來的是檔案，不是資料夾。"
+   },
+   {
+    "opts": [
+     "echo 'tmpfs /mnt/cache tmpfs defaults 0 0' >> /etc/fstab",
+     "echo 'tmpfs /mnt/cache tmpfs size=256M 0 0' >> /etc/fstab",
+     "echo 'tmpfs /mnt/cache tmpfs size=256M 0 0' >> /etc/exports"
+    ],
+    "a": 1,
+    "why": "要寫進 /etc/fstab，並用 size=256M 指定上限。沒寫 size= 的上限會是實體記憶體的一半，不是 256 MiB；/etc/exports 是 NFS 的分享清單，開機不會依它掛載。"
+   },
+   {
+    "opts": [
+     "sysctl --system",
+     "systemctl restart autofs",
+     "systemctl daemon-reload"
+    ],
+    "a": 2,
+    "why": "改完 fstab 要用 systemctl daemon-reload 通知 systemd 重讀。sysctl --system 是重讀核心參數；autofs 與 fstab 的 tmpfs 掛載無關。"
+   },
+   {
+    "opts": [
+     "mount -a",
+     "swapon -a",
+     "exportfs -ra"
+    ],
+    "a": 0,
+    "why": "mount -a 會照 fstab 把所有該掛的都掛上，沒有錯誤訊息才算沒寫錯。swapon -a 是啟用 fstab 裡的 swap；exportfs -ra 是重讀 NFS 的分享清單。"
+   }
+  ],
+  "exp": "tmpfs 要撐過重開機，要先有掛載點、把帶 size= 的一行寫進 /etc/fstab，再 daemon-reload，最後用 mount -a 驗證。重開機後掛載與大小都還在，但裡面的檔案會消失。",
+  "fullCmd": "mkdir -p /mnt/cache && echo 'tmpfs /mnt/cache tmpfs size=256M 0 0' >> /etc/fstab && systemctl daemon-reload && mount -a"
+ },
+ {
+  "id": "S-2-08",
+  "level": 2,
+  "chain": true,
+  "src": "S5#commands",
+  "q": "建立一個 256 MB 的 swap 檔 /swapfile，權限只有 root 能讀寫，並以優先順序 5 啟用。請依序選出每一段指令。",
+  "steps": [
+   {
+    "opts": [
+     "truncate -s 256M /swapfile",
+     "fallocate -l 256M /swapfile",
+     "touch /swapfile"
+    ],
+    "a": 1,
+    "why": "swap 檔的空間要真的配置，fallocate -l 256M 可以做到。truncate 建出稀疏檔，swapon 會因為有洞而拒絕；touch 只建出空檔案，沒有 256 MB。"
+   },
+   {
+    "opts": [
+     "chmod 644 /swapfile",
+     "chmod 777 /swapfile",
+     "chmod 600 /swapfile"
+    ],
+    "a": 2,
+    "why": "題目要求只有 root 能讀寫，就是權限 600。644 讓其他帳號可以讀，777 讓所有人讀寫，都會出現 insecure permissions 警告，也不符合題目。"
+   },
+   {
+    "opts": [
+     "mkswap /swapfile",
+     "swapon /swapfile",
+     "swapoff /swapfile"
+    ],
+    "a": 0,
+    "why": "要先 mkswap 寫入 swap 標記。直接 swapon 會因為沒有標記出現 read swap header failed；swapoff 是停用，這時還沒啟用過。"
+   },
+   {
+    "opts": [
+     "swapon /swapfile",
+     "swapon -p 50 /swapfile",
+     "swapon -p 5 /swapfile"
+    ],
+    "a": 2,
+    "why": "swapon -p 5 啟用並指定優先順序 5。沒加 -p 時系統自動給負數（例如 -2），-p 50 的優先順序是 50，兩者都不是題目要的 5。"
+   }
+  ],
+  "exp": "swap 檔的順序是：建出真的佔滿空間的檔案、收緊權限、mkswap 寫入標記、swapon 啟用。要撐過重開機，還要在 /etc/fstab 加一行 /swapfile none swap sw,pri=5 0 0。",
+  "fullCmd": "fallocate -l 256M /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon -p 5 /swapfile"
+ },
+ {
+  "id": "S-2-09",
+  "level": 2,
+  "chain": true,
+  "src": "S4#commands",
+  "q": "node02 提供一個名為 backup 的 NBD 磁碟映像（備份用，不能改動）。要在用戶端接成 /dev/nbd0，並以唯讀方式掛到 /mnt/nbd。請依序選出每一段指令。",
+  "steps": [
+   {
+    "opts": [
+     "nbd-client -d /dev/nbd0",
+     "apt install nfs-common",
+     "modprobe nbd"
+    ],
+    "a": 2,
+    "why": "先 modprobe nbd 載入核心的 NBD 模組，/dev/nbd0 才會出現。nbd-client -d 是斷開連線；nfs-common 是 NFS 用戶端套件，和 NBD 無關。"
+   },
+   {
+    "opts": [
+     "nbd-client -N backup node02 /dev/nbd0",
+     "nbd-client -l node02",
+     "showmount -e node02"
+    ],
+    "a": 0,
+    "why": "nbd-client -N 分享名稱 伺服器 裝置 才會把 backup 接成 /dev/nbd0。nbd-client -l 只是列出伺服器的 NBD 分享，沒有連線；showmount -e 列的是 NFS 分享。"
+   },
+   {
+    "opts": [
+     "rmdir /mnt/nbd",
+     "mkdir -p /mnt/nbd",
+     "touch /mnt/nbd"
+    ],
+    "a": 1,
+    "why": "掛載點要先建立成資料夾，用 mkdir -p。rmdir 是刪除資料夾，這時只會讓掛載點更不存在；touch 建出來的是檔案。"
+   },
+   {
+    "opts": [
+     "mount -t nfs /dev/nbd0 /mnt/nbd",
+     "mount -o ro /dev/nbd0 /mnt/nbd",
+     "mount -o rw /dev/nbd0 /mnt/nbd"
+    ],
+    "a": 1,
+    "why": "接上後 /dev/nbd0 像一顆本機磁碟，用 mount -o ro 以唯讀掛載。NBD 裡不是 NFS，-t nfs 的類型不對；-o rw 是讀寫掛載，違反「不能改動」的要求。"
+   }
+  ],
+  "exp": "NBD 的流程是載入模組、用 nbd-client -N 接成 /dev/nbd0、建立掛載點，再用 mount -o ro 掛載。用完要先 umount，再用 nbd-client -d 斷開，順序不能反過來。modprobe 之後裝置可能還沒準備好，可以先執行 udevadm settle 再接。",
+  "fullCmd": "modprobe nbd && nbd-client -N backup node02 /dev/nbd0 && mkdir -p /mnt/nbd && mount -o ro /dev/nbd0 /mnt/nbd"
+ }
+]

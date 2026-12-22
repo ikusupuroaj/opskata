@@ -120,7 +120,7 @@ cat "$h/.ssh/known_hosts.lab" >> "$h/.ssh/known_hosts"; rm -f "$h/.ssh/known_hos
 chown $u:$u "$h/.ssh/known_hosts"; chmod 644 "$h/.ssh/known_hosts"
 `;
 
-// ---------- 模擬考：共用 base 與題目機器改名 ----------
+// ---------- 模擬考試：共用 base 與題目機器改名 ----------
 // 題目機器在考試裡的名稱：q<題號兩位>-<原本的主機名稱>，例如第 5 題的 node01 → q05-node01（不會和題目內原本的名稱撞名）
 export const examAlias = (index, host) => `q${String(index + 1).padStart(2, "0")}-${host}`;
 // 題目的 cloud-init 設定的主機名稱（沒寫時用機器名稱）
@@ -141,8 +141,8 @@ export function renameHosts(text, map) {
   return String(text).replace(re, (m) => map[m]);
 }
 // Multipass 讓 cloud-init 每次開機都用範本重寫 /etc/hosts（manage_etc_hosts: true），加的行重開機就不見。
-// Multipass 的 DNS 不一定查得到主機名稱（要等那台重開、重新要位址之後），模擬考改了名稱更是只剩 /etc/hosts 這幾行，
-// 所以一般練習（hostsScript）與模擬考都同時寫進範本（Ubuntu 用 hosts.debian.tmpl、Fedora 用 hosts.redhat.tmpl），重開機後才會保留。
+// Multipass 的 DNS 不一定查得到主機名稱（要等那台重開、重新要位址之後），模擬考試改了名稱更是只剩 /etc/hosts 這幾行，
+// 所以一般練習（hostsScript）與模擬考試都同時寫進範本（Ubuntu 用 hosts.debian.tmpl、Fedora 用 hosts.redhat.tmpl），重開機後才會保留。
 const PERSIST_HOSTS = `for t in /etc/cloud/templates/hosts.debian.tmpl /etc/cloud/templates/hosts.redhat.tmpl; do
   [ -f "$t" ] || continue
   sed -i '/# lab-hosts$/d; /# exam-hosts$/d' "$t"
@@ -170,11 +170,11 @@ ${lines}
 EOF
 ${PERSIST_HOSTS}${examMotd(alias)}${pub ? authorizeScript(pub) : ""}`;
 }
-// 考題主機的登入訊息：換掉題目 cloud-init 寫的練習模式說明（「看提示」「按驗證」在模擬考不適用，標題也會透露題目類別）
+// 考題主機的登入訊息：換掉題目 cloud-init 寫的練習模式說明（「看提示」「按驗證」在模擬考試不適用，標題也會透露題目類別）
 function examMotd(alias) {
   return `cat > /etc/motd <<'EOF'
 
-== opskata 模擬考：${alias} ==
+== opskata 模擬考試：${alias} ==
 做完用 exit 回到 base。需要管理員權限時用 sudo（或 sudo -i）。
 離開這一題後，主機記憶體不夠時這台會先關機保留（作答內容都在）；回到這一題要等約 30 秒開機。
 
@@ -192,7 +192,7 @@ EOF
 ${PERSIST_HOSTS}# 寫在系統層的設定檔，不動考生自己的 ~/.ssh/config
 mkdir -p /etc/ssh/ssh_config.d
 cat > /etc/ssh/ssh_config.d/99-opskata-exam.conf <<'EOF'
-# opskata 模擬考：考題機器重建後指紋會變，不記錄也不詢問
+# opskata 模擬考試：考題機器重建後指紋會變，不記錄也不詢問
 Host q*-*
   StrictHostKeyChecking no
   UserKnownHostsFile /dev/null
