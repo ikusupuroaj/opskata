@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 440" font-family="-apple-system,BlinkMacSystemFont,'PingFang TC','Noto Sans TC','Microsoft JhengHei',sans-serif" role="img" aria-labelledby="t d">
+<title id="t">opskata 架構圖</title><desc id="d">瀏覽器連到 Ubuntu 主機上的 opskata 後端；後端透過 Multipass 建立練習機，用 ssh 連線與批改；練習機經過防火牆規則：放行外網，擋下私有網段；對主機只放行 DHCP、DNS 與 ping。</desc>
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#5b6660"/></marker><marker id="g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#1f9d61"/></marker><marker id="r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#c8453b"/></marker></defs>
+<rect width="960" height="440" rx="12" fill="#f6f4ee"/>
+<rect x="196" y="24" width="580" height="392" rx="12" fill="#fff" stroke="#c9c5b8"/><text x="214" y="50" font-size="14" font-weight="600" fill="#5b6660">Ubuntu 主機</text>
+<rect x="20" y="120" width="130" height="76" rx="8" fill="#f0eee6" stroke="#b9b4a5" stroke-width="1.5"/>
+<text x="85.0" y="153.5" font-size="15" font-weight="600" text-anchor="middle" fill="#1c211e">學員的瀏覽器</text>
+<text x="85.0" y="172.5" font-size="12.5" text-anchor="middle" fill="#5b6660">題目、終端機</text>
+<rect x="222" y="112" width="176" height="92" rx="8" fill="#eef6f1" stroke="#3ecf8e" stroke-width="1.5"/>
+<text x="310.0" y="144.0" font-size="15" font-weight="600" text-anchor="middle" fill="#1c211e">opskata 後端</text>
+<text x="310.0" y="163.0" font-size="12.5" text-anchor="middle" fill="#5b6660">Node.js</text>
+<text x="310.0" y="182.0" font-size="12.5" text-anchor="middle" fill="#5b6660">零 npm 相依</text>
+<rect x="222" y="310" width="176" height="76" rx="8" fill="#f0eee6" stroke="#b9b4a5" stroke-width="1.5"/>
+<text x="310.0" y="343.5" font-size="15" font-weight="600" text-anchor="middle" fill="#1c211e">題庫與紀錄</text>
+<text x="310.0" y="362.5" font-size="12.5" text-anchor="middle" fill="#5b6660">labs/、JSON 檔</text>
+<rect x="540" y="74" width="210" height="56" rx="8" fill="#f0eee6" stroke="#b9b4a5" stroke-width="1.5"/>
+<text x="645.0" y="97.5" font-size="15" font-weight="600" text-anchor="middle" fill="#1c211e">Multipass</text>
+<text x="645.0" y="116.5" font-size="12.5" text-anchor="middle" fill="#5b6660">開關虛擬機</text>
+<rect x="540" y="182" width="210" height="140" rx="8" fill="#eef6f1" stroke="#3ecf8e" stroke-width="1.5"/><text x="645" y="205" font-size="15" font-weight="600" text-anchor="middle" fill="#1c211e">練習機（真的虛擬機）</text>
+<rect x="554" y="216" width="182" height="42" rx="8" fill="#fff" stroke="#9fdcbd" stroke-width="1.5"/>
+<text x="645.0" y="242.0" font-size="15" font-weight="600" text-anchor="middle" fill="#1c211e">每人每題 1～3 台</text>
+<rect x="554" y="268" width="182" height="42" rx="8" fill="#fff" stroke="#9fdcbd" stroke-width="1.5"/>
+<text x="645.0" y="294.0" font-size="15" font-weight="600" text-anchor="middle" fill="#1c211e">模擬考試的起點主機</text>
+<rect x="540" y="356" width="210" height="44" rx="8" fill="#fdf3e4" stroke="#d9a441" stroke-width="1.5"/>
+<text x="645.0" y="383.0" font-size="15" font-weight="600" text-anchor="middle" fill="#1c211e">nftables 防火牆規則</text>
+<rect x="820" y="290" width="120" height="48" rx="8" fill="#f0eee6" stroke="#b9b4a5" stroke-width="1.5"/>
+<text x="880.0" y="319.0" font-size="15" font-weight="600" text-anchor="middle" fill="#1c211e">外網</text>
+<rect x="820" y="360" width="120" height="60" rx="8" fill="#fbeceb" stroke="#d98a83" stroke-width="1.5"/>
+<text x="880.0" y="385.5" font-size="15" font-weight="600" text-anchor="middle" fill="#1c211e">主機、區域網路</text>
+<text x="880.0" y="404.5" font-size="10.5" text-anchor="middle" fill="#5b6660">DNS、ping 等除外</text>
+<path d="M150 158H220" fill="none" stroke="#5b6660" stroke-width="1.7" marker-end="url(#a)" marker-start="url(#a)"/>
+<text x="85" y="222" font-size="12.5" text-anchor="middle" fill="#5b6660">HTTP、SSE、</text><text x="85" y="240" font-size="12.5" text-anchor="middle" fill="#5b6660">WebSocket</text>
+<path d="M310 206V308" fill="none" stroke="#5b6660" stroke-width="1.7" marker-end="url(#a)" marker-start="url(#a)"/>
+<text x="320" y="262" font-size="12.5" text-anchor="start" fill="#5b6660">讀題、存狀態</text>
+<path d="M400 136H470V102H538" fill="none" stroke="#5b6660" stroke-width="1.7" marker-end="url(#a)"/>
+<text x="464" y="92" font-size="12.5" text-anchor="middle" fill="#5b6660">建立、開關機、刪除</text>
+<path d="M645 132V180" fill="none" stroke="#5b6660" stroke-width="1.7" marker-end="url(#a)"/>
+<path d="M400 180H470V252H538" fill="none" stroke="#5b6660" stroke-width="1.7" marker-end="url(#a)"/>
+<text x="464" y="272" font-size="12.5" text-anchor="middle" fill="#5b6660">ssh：終端機、批改</text>
+<path d="M645 324V354" fill="none" stroke="#5b6660" stroke-width="1.7" marker-end="url(#a)"/>
+<path d="M752 370H785V314H818" fill="none" stroke="#1f9d61" stroke-width="1.7" marker-end="url(#g)"/>
+<text x="801" y="304" font-size="12.5" text-anchor="middle" fill="#1f9d61">放行</text>
+<path d="M752 388H818" fill="none" stroke="#c8453b" stroke-width="1.7" marker-end="url(#r)" stroke-dasharray="5 4"/>
+<text x="798" y="408" font-size="12.5" text-anchor="middle" fill="#c8453b">擋下</text>
+</svg>
