@@ -210,6 +210,8 @@
   /* ---- 練習頁 ---- */
   .lab { display: grid; grid-template-columns: minmax(360px, 440px) minmax(0, 1fr); height: calc(100dvh - 61px); }
   .lab__side { border-right: 1px solid var(--c-hair-cool); overflow-y: auto; padding: var(--s-xl); display: flex; flex-direction: column; gap: var(--s-xl); }
+  /* 路徑、服務名稱這類長字串沒有可斷的地方，放不下就從中間換行；要用 anywhere，欄位才縮得到比整串字窄（break-word 不行） */
+  .lab__side { overflow-wrap: anywhere; }
   .lab__title { font-size: 22px; font-weight: 500; line-height: 1.25; }
   .lab__meta { display: flex; gap: var(--s-sm); flex-wrap: wrap; margin-bottom: var(--s-md); }
   .lab__scenario { margin-top: var(--s-md); font-size: 14px; color: var(--c-mute); line-height: 1.65; }
@@ -528,6 +530,7 @@
   .gm-streak { margin-top: var(--s-sm); }
   .gm-acts { display: flex; flex-wrap: wrap; gap: var(--s-sm); margin-top: var(--s-md); }
   .gm-toast { position: fixed; right: var(--s-lg); bottom: var(--s-lg); z-index: 50; max-width: min(360px, 90vw); padding: var(--s-md) var(--s-lg); border-radius: var(--r-md); background: var(--c-ink); color: var(--c-canvas); font-size: 14px; box-shadow: var(--shadow-2); }
+  .chal-page .gm-toast { top: var(--s-lg); bottom: auto; pointer-events: none; } /* 闖關頁的按鈕在最下面：通知改放上方，也不擋點擊 */
   .gm-dialog { max-width: min(440px, 92vw); border: 1px solid var(--c-hair); border-radius: var(--r-lg); background: var(--c-surface); color: var(--c-ink); padding: var(--s-xl); }
   .gm-dialog::backdrop { background: var(--c-scrim); }
   .gm-dialog h2 { font-size: 18px; margin-bottom: var(--s-md); }

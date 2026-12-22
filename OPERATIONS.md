@@ -100,7 +100,7 @@
 
 | 指令 | 在哪裡跑 | 做什麼 |
 |---|---|---|
-| `npm test` | 開發機 | 自動測試（含故障演練中可以自動化的部分、題目格式檢查），全部要通過才能發布 |
+| `npm test` | 開發機 | 自動測試（含故障演練中可以自動化的部分、題目格式檢查、闖關頁操作與練習頁破版），全部要通過才能發布。畫面測試需要 Chrome 或 Chromium（路徑特殊時用 `CHROME_PATH` 指定），沒有時會顯示跳過（skipped）：發布前 skipped 要是 0 |
 | `node scripts/check-labs.js` | 任何地方 | 題目格式檢查 |
 | `node scripts/selftest-lab.js <題目 id> --rounds 3` | 練習主機（安裝版在 `/opt/opskata` 執行） | 開測試機（`lptest-` 開頭）→ 作答前應全錯 → 跑標準解答 → 應全對，結束自動刪除 |
 | `sudo opskata score` | 任何 Ubuntu 主機 | 安裝前環境評分（只讀） |

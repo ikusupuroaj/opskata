@@ -972,7 +972,7 @@ export class ExamManager {
     while (Date.now() < end) {
       if (!this.mgr.busy.has(key) && !this.mgr.reserved.has(key)) return true;
       if (stop?.()) return false;
-      await new Promise((r) => setTimeout(r, 300));
+      await new Promise((r) => setTimeout(r, 300).unref()); // 後端關掉後，不要為了等這個讓程序結束不了
     }
     return false;
   }

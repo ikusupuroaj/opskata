@@ -205,7 +205,7 @@ test("後端剛重啟：離開頁面的倒數至少等到重啟寬限結束", as
   const file = path.join(dir, "sessions.json");
   await fs.writeFile(file, JSON.stringify({ a: session(["lpvm-a-n1"]) }));
   const d = makeFakeDriver([{ name: "lpvm-a-n1" }]);
-  const m = new LabManager(file, async () => null, d, { ...policy, leaveGraceSec: 0.05, restartGraceSec: 0.4 });
+  const m = new LabManager(file, async () => null, d, { ...policy, leaveGraceSec: 0.05, restartGraceSec: 1.5 });
   await m.load();
   await m.sweep(); // 沒有頁面連著 → 進入離開倒數
   await sleep(200);

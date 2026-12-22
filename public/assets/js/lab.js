@@ -199,14 +199,19 @@ function renderPolicy() {
 }
 setInterval(() => env.policy && renderPolicy(), 30000);
 
+let es = null;
 function watchEvents() {
-  const es = new EventSource(api("/events"));
+  es?.close();
+  es = new EventSource(api("/events"));
   es.onmessage = (ev) => {
     const data = JSON.parse(ev.data);
     if (data.state === "unknown") return;
     setEnv(data);
   };
 }
+// 瀏覽器會暫留剛離開的頁面（方便按「上一頁」），連線不關就一直佔著：連開 7 題會卡住，後端也以為人還在、不會倒數刪除練習機
+window.addEventListener("pagehide", () => es?.close());
+window.addEventListener("pageshow", (e) => { if (e.persisted && es) watchEvents(); }); // 從暫留回來：接回去，後端會先送一次最新狀態
 
 async function call(path, method = "POST") {
   const r = await fetch(api(path), { method });

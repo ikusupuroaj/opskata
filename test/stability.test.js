@@ -295,13 +295,14 @@ test("模擬考試：作答中的練習機意外消失，自動補回並提醒�
     await env.call("/api/exam?kind=short", "POST");
     await env.settle();
     const q0 = env.ex().questions[0];
-    const vm = env.app.mgr.sessions[q0.key].vms[0];
-    d.vms.delete(vm); // 練習機不見了（例如被系統強制結束後清掉）
+    const old = env.app.mgr.sessions[q0.key];
+    d.vms.delete(old.vms[0]); // 練習機不見了（例如被系統強制結束後清掉）
     d.launchDelayMs = 200;
     const launch = d.launch;
     d.launch = async (...a) => (await sleep(d.launchDelayMs), launch(...a));
     await env.app.mgr.sweep(); // 盤點發現機器全不見 → 紀錄刪掉
-    assert.ok(!env.app.mgr.sessions[q0.key]);
+    // 只看「舊紀錄不在了」：刪掉後要存檔，存檔慢時考試的背景排程可能已經補上一筆新的
+    assert.notEqual(env.app.mgr.sessions[q0.key], old, "盤點後，不見的練習機紀錄還在");
     await env.call("/api/exam"); // 頁面輪詢 → 同步 → 補回
     await waitFor(() => env.ex().questions[0].lost || env.ex().questions[0].notice);
     await waitFor(() => env.ex().pausedSince || env.ex().pausedMs > 0, { timeoutMs: 2000 });

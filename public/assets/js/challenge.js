@@ -111,12 +111,15 @@
     box.scrollTop = 0;
     setFoot("開始挑戰", start, false);
   }
+  // 滑鼠與觸控：雙擊的第二下、畫面剛出現時的點擊不算（避免連點打到下一個畫面）；鍵盤的 e.detail 是 0，不受影響
+  const stray = (e, shown) => !!e.detail && (e.detail > 1 || Date.now() - shown < 350);
   function options(redo) {
-    const wrap = el("div", "chal__opts-row");
+    const wrap = el("div", "chal__opts-row"), shown = Date.now();
     for (const [key, label, on, set] of [["p", "練習模式（不計時、沒有金邊）", practice, (v) => { practice = v; if (v && run) run.practiced = true; }], ["r", "放寬時間（1.5 倍）", relax, (v) => { relax = v; }]]) {
       const l = el("label"), c = el("input");
       c.type = "checkbox"; c.checked = on; c.id = `chal-opt-${key}`;
       c.addEventListener("change", () => { set(c.checked); redo(); $(`chal-opt-${key}`)?.focus({ preventScroll: true }); });
+      l.addEventListener("click", (e) => { if (stray(e, shown)) e.preventDefault(); });
       l.append(c, ` ${label}`);
       wrap.append(l);
     }
@@ -155,7 +158,7 @@
   }
   function ask() {
     const q = qs[run.i];
-    turn = { q, t0: Date.now(), step: 0, parts: [], miss: false, why: null };
+    turn = { q, t0: Date.now(), step: 0, parts: [], miss: false, why: null, spent: 0, last: 0 };
     setFoot(null);
     q.chain ? showStep(true) : showQuestion(true);
   }
@@ -180,8 +183,7 @@
       const key = el("kbd", "", String(k + 1));
       key.setAttribute("aria-hidden", "true");
       b.append(key, el("span", "", o));
-      // 滑鼠與觸控：雙擊的第二下、選項剛出現時的點擊不算（避免連點替玩家作答下一題）
-      b.addEventListener("click", (e) => { if (e.detail && (e.detail > 1 || Date.now() - shown < 350)) return; onPick(k); });
+      b.addEventListener("click", (e) => { if (!stray(e, shown)) onPick(k); });
       list.append(b);
     });
     return list;
@@ -190,7 +192,7 @@
   function showQuestion(fresh) {
     const q = turn.q;
     box.textContent = "";
-    box.append(...head(q), choices(q.opts, answer), keyhint(), options(() => { turn.t0 = Date.now(); showQuestion(false); }));
+    box.append(...head(q), choices(q.opts, answer), keyhint(), options(() => showQuestion(false)));
     box.scrollTop = 0;
     if (fresh) focusQuestion();
     timer(() => answer(-1), Q.limit(q, relax));
@@ -217,23 +219,27 @@
     else box.querySelector(".chal__opt")?.focus({ preventScroll: true });
     timer(() => pickPart(-1), Q.limit(q, relax));
   }
+  // 用掉的時間記在 turn.spent（毫秒）：切換放寬時間會重畫題目，但倒數接著算，不會重來
   function timer(onOut, secs) {
     clearInterval(tick);
-    if (practice) return;
-    let end = Date.now() + secs * 1000, last = Date.now(), warned = false;
-    tick = setInterval(() => {
+    if (practice) { turn.last = 0; return; }
+    turn.last ||= Date.now();
+    let warned = false;
+    const step = () => {
       const now = Date.now();
-      if (root.inert) end += now - last; // 打開角色狀態面板時暫停計時
-      last = now;
+      if (!root.inert) turn.spent += now - turn.last; // 打開角色狀態面板時暫停計時
+      turn.last = now;
       const bar = $("chal-tbar");
       if (!bar) return clearInterval(tick);
-      const left = (end - now) / 1000;
+      const left = secs - turn.spent / 1000;
       bar.firstChild.style.width = `${Math.max(0, (left / secs) * 100)}%`;
       const low = left < secs * 0.3;
       bar.classList.toggle("is-low", low);
       if (low && !warned) { warned = true; live.textContent = "時間快到了"; }
       if (left <= 0) { clearInterval(tick); onOut(); }
-    }, 100);
+    };
+    tick = setInterval(step, 100);
+    step(); // 重畫當下就先算一次：連續快速切換時，等不到下一個 0.1 秒也照樣會到期
   }
 
   // ---------- 作答 ----------
@@ -251,6 +257,7 @@
       live.textContent = turn.why.textContent;
     }
     turn.step++;
+    turn.spent = turn.last = 0; // 下一段重新計時
     const mine = () => { const gaps = Q.joiners(q); return turn.parts.map((p, i) => (gaps[i] || "") + (p.bad ?? p.text)).join(""); };
     if (run.hearts <= 0) return feedback(false, `${mine()} …（愛心用完）`, q.fullCmd, true);
     if (turn.step < q.steps.length) return showStep(false);

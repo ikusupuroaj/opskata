@@ -135,7 +135,7 @@ sudo ./opskata install --port 8080 --expose 192.168.1.0/24 --yes
 零 npm 相依，Node.js 22 以上即可（從原始碼打包安裝檔也需要 Node.js，用來檢查題目格式）：
 
 ```bash
-npm test                          # 單元測試＋題目格式檢查
+npm test                          # 單元測試＋題目格式檢查＋畫面測試（用電腦裡的 Chrome，沒有就跳過）
 node server/server.js             # 本機啟動（需要 Multipass；資料寫在 state/）
 scripts/build-installer.sh        # 產生單一檔案安裝程式 dist/opskata
 node scripts/selftest-lab.js <題目 id> --rounds 3   # 在主機上用標準解答自動測試一題
@@ -145,7 +145,7 @@ node scripts/selftest-lab.js <題目 id> --rounds 3   # 在主機上用標準解
 
 [MIT](LICENSE) © 2026 ikusupuroaj。可以自由使用、修改、散布（包含商業用途），但要保留原作者與授權聲明。
 
-LFCS 是 The Linux Foundation 的商標；本專案與 The Linux Foundation 無關，題目為依公開的能力清單自行設計的練習。
+Linux Foundation Certified System Administrator®（LFCS）是 The Linux Foundation 的商標；本專案與 The Linux Foundation 無關，題目為依公開的能力清單自行設計的練習。
 
 ### 第三方元件
 

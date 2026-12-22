@@ -269,13 +269,17 @@ test("開考前有練習開著：先問，確認後結束練習再開考", async
 
 test("時間到自動交卷；後端重啟後接著計時", async () => {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "lp-exam-"));
-  let env = await boot({ fit: 3, tmp, minutes: { short: 0.02 } }); // 1.2 秒
-  await env.call("/api/exam?kind=short", "POST");
-  await settle(env);
-  const endsAt = env.ex().endsAt;
-  await env.app.close(); // 時間到之前關掉後端
-  env = await boot({ fit: 3, tmp, minutes: { short: 0.02 } });
+  let env = await boot({ fit: 3, tmp });
   try {
+    await env.call("/api/exam?kind=short", "POST");
+    await settle(env);
+    assert.equal(env.ex().endsAt - env.ex().startedAt, 40 * 60000, "短版 40 分鐘");
+    // 題目都建好了才把截止時間改到 1 秒後（一開始就只給 1 秒，電腦忙時會還沒重啟就先考完）
+    const endsAt = (env.ex().endsAt = Date.now() + 1000);
+    assert.equal(env.ex().state, "active");
+    await env.app.exams.save();
+    await env.app.close(); // 時間到之前關掉後端
+    env = await boot({ fit: 3, tmp });
     env.driver.vms.clear(); // 新的假驅動：重啟前的練習機不在了 → 那些題目以 0 分計
     assert.equal(env.ex().endsAt, endsAt, "重啟後時間照原本的算，不重新計時");
     await waitFor(() => env.ex()?.state === "finished", { timeoutMs: 5000 });
@@ -635,9 +639,11 @@ test("取消建立：沒生效前回到那一題會撤回；留下的取消登�
     await settle(env);
     let release;
     const gate = new Promise((r) => (release = r));
-    env.driver.waitCloudInit = async () => (await gate, { code: 0, stdout: "status: done", stderr: "" });
+    let held = false; // 建立流程真的停在「等初始設定」了：太早取消，會在前面的步驟就生效
+    env.driver.waitCloudInit = async () => ((held = true), await gate, { code: 0, stdout: "status: done", stderr: "" });
     await env.call("/api/exam/goto?i=3", "POST");
-    await waitFor(() => env.app.mgr.reserved.has(qs(env)[3].key));
+    await waitFor(() => held);
+    assert.ok(env.app.mgr.reserved.has(qs(env)[3].key));
     await env.call("/api/exam/goto?i=1", "POST");
     assert.ok(env.app.mgr.cancels.has(qs(env)[3].key));
     await env.call("/api/exam/goto?i=3", "POST"); // 馬上回來：撤回
@@ -645,12 +651,18 @@ test("取消建立：沒生效前回到那一題會撤回；留下的取消登�
     release();
     await settle(env);
     assert.ok(running(env, 3), "第 4 題照常建好");
-    // 殘留的取消登記（例如建立剛好照一般錯誤失敗）：下一次建立不受影響
-    const key = qs(env)[4].key;
-    env.app.mgr.cancels.add(key);
-    await env.call("/api/exam/goto?i=4", "POST");
-    await settle(env);
-    assert.ok(running(env, 4), "新的一次建立不會一開始就被取消");
+    // 殘留的取消登記（例如建立剛好照一般錯誤失敗）：下一次建立不受影響。直接呼叫建立：從考試頁換題會先撤回登記，測不到
+    const { mgr, exams } = env.app;
+    const { key, labId } = qs(env)[3];
+    exams.stop(); // 停掉背景排程，不然它會搶先補建這一題
+    await mgr.destroy(key);
+    assert.ok(!running(env, 3), "先刪掉，下面才是新的一次建立");
+    mgr.cancels.add(key);
+    const lab = await exams.loadLab(labId, { owner: ownerOfToken(A), ip: "127.0.0.1" });
+    assert.equal(lab.key, key);
+    assert.equal((await mgr.create(lab, { random: true })).ok, true);
+    await idle(env.app);
+    assert.ok(running(env, 3), "新的一次建立不會一開始就被取消");
   } finally {
     await env.app.close();
   }
