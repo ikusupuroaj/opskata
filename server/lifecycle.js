@@ -283,6 +283,7 @@ export class LabManager {
         /* 連線已斷，detach 會清掉 */
       }
     }
+    if (patch.state && patch.state !== "ready") this.onUnready?.(id); // 重開機、關機、刪除：原本的終端機都失效
   }
   log(id, line) {
     const l = this.liveOf(id);

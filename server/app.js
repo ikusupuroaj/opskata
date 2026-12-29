@@ -6,6 +6,7 @@ import { createReadStream } from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { acceptUpgrade } from "./ws.js";
+import { Shells } from "./terminal.js";
 import { LabManager, POLICY, HELP } from "./lifecycle.js";
 import { drawParams } from "./params.js";
 import { verifyLab } from "./labenv.js";
@@ -119,7 +120,14 @@ export function createApp({ root, driver, stateFile = path.join(root, "state", "
   const mgr = new LabManager(stateFile, loadLab, driver, policy);
   const verifying = new Set(); // 正在批改的練習（key）
   let createLock = Promise.resolve(); // 建立請求一個一個處理（見 POST /env）
-  const terminals = new Set(); // 開著的終端機連線（socket），關閉服務時要自己切斷
+  const shells = new Shells({
+    driver,
+    keepMs: Math.min(mgr.policy.leaveGraceSec, 120) * 1000, // 斷線後保留多久：和離開頁面刪練習機的時間一致，最多 2 分鐘
+    max: security.maxTerminals,
+    onError: (s, err) => console.error(`[${stamp()}] ${s.labKey}: 終端機程序錯誤：${err.message}`),
+  });
+  const sockets = new Set(); // 終端機的連線：對方不回應時 ws.close() 關不掉它，要記到真的斷為止，關閉服務時自己切斷
+  mgr.onUnready = (key) => shells.expire(key);
   const exams = new ExamManager({
     file: path.join(path.dirname(stateFile), "exams.json"),
     mgr,
@@ -438,6 +446,8 @@ export function createApp({ root, driver, stateFile = path.join(root, "state", "
   // ---------- 終端機（WebSocket） ----------
   async function upgrade(req, socket) {
     socket.on("error", () => {});
+    sockets.add(socket); // 一進來就記：還在查狀態時關閉服務，也切得到
+    socket.on("close", () => sockets.delete(socket));
     const url = new URL(req.url, "http://x");
     const m = url.pathname.match(/^\/api\/labs\/([a-z0-9-]+)\/terminal$/) || url.pathname.match(/^\/api\/(exam)\/terminal$/);
     if (!m || !sourceAllowed(req.socket.remoteAddress || "", security.allowSources) || !hostAllowed(req) || !sameOrigin(req)) return socket.end("HTTP/1.1 403 Forbidden\r\n\r\n");
@@ -451,49 +461,43 @@ export function createApp({ root, driver, stateFile = path.join(root, "state", "
     const vm = vmOf(lab, url.searchParams.get("vm") || lab.terminal);
     if (!vm) return socket.end("HTTP/1.1 404 Not Found\r\n\r\n");
     if (socket.destroyed) return; // 前面等待時對方已斷線：不要開出沒人收的終端機程序
+    // 查狀態的時候剛好交卷：不能再開
+    if (m[1] === "exam" && !exams.terminalLab(who.owner)) return socket.end("HTTP/1.1 409 Conflict\r\n\r\n");
     const ws = acceptUpgrade(req, socket);
     if (!ws) return;
-    if (terminals.size >= security.maxTerminals) {
+    const sid = url.searchParams.get("sid");
+    const size = [Number(url.searchParams.get("cols")) || 100, Number(url.searchParams.get("rows")) || 30];
+    let shell = shells.find(lab.key, vm.vmName, sid);
+    if (shell) shells.attach(shell, ws, size);
+    else if (shells.room()) {
+      shell = shells.open(lab.key, vm.vmName, sid, ws, size);
+      if (m[1] === "exam") shell.onDrop = exams.trackTerminal(who.owner, { destroy: () => shells.drop(shell) }); // 交卷、放棄時切斷
+    } else {
       // 用文字說明後結束；帶「終端機連線已結束」讓頁面不要自動重連，改顯示「重新連線」按鈕
       console.error(`[${stamp()}] ${lab.key}: 終端機連線數已達上限 ${security.maxTerminals}，拒絕新的連線`);
       ws.send(`\r\n[同時開著的終端機太多（上限 ${security.maxTerminals} 個）。請關掉其他opskata 分頁後再按「重新連線」]\r\n[終端機連線已結束]\r\n`);
       ws.close();
       return;
     }
-    terminals.add(socket);
-    socket.on("close", () => terminals.delete(socket));
-    if (m[1] === "exam") exams.trackTerminal(who.owner, socket); // 交卷、放棄時切斷
-    const proc = await driver.shell(vm.vmName, Number(url.searchParams.get("cols")) || 100, Number(url.searchParams.get("rows")) || 30);
-    if (socket.destroyed) return proc.kill(); // 準備連線時對方已離開
-    const end = (msg) => {
-      ws.send(msg);
-      ws.close();
-    };
-    proc.on("error", (err) => {
-      console.error(`[${stamp()}] ${lab.key}: 終端機程序錯誤：${err.message}`);
-      end("\r\n[終端機無法啟動，請重新整理頁面]\r\n");
-    });
-    proc.stdin.on("error", () => {}); // 程序已結束時寫入會出錯，忽略即可
-    proc.stdout.on("data", (d) => ws.send(d));
-    proc.stderr.on("data", (d) => ws.send(d));
-    proc.on("close", () => end("\r\n[終端機連線已結束]\r\n"));
     let lastTouch = 0;
     let resizeTimer = null;
+    ws.on("close", () => clearTimeout(resizeTimer));
     ws.on("message", (msg) => {
+      if (shell.ws !== ws) return; // 已被新的連線接手：晚到的按鍵不算
       // 文字訊框＝鍵盤輸入；二進位訊框＝控制訊息（目前只有改大小：{"resize":[cols,rows]}）
       if (Buffer.isBuffer(msg)) {
-        let size;
+        let to;
         try {
-          size = JSON.parse(msg.toString("utf8")).resize;
+          to = JSON.parse(msg.toString("utf8")).resize;
         } catch {
           return;
         }
-        if (!Array.isArray(size) || !driver.resizeShell) return;
+        if (!Array.isArray(to)) return;
         clearTimeout(resizeTimer); // 拖拉視窗時會連發，只處理最後一次
-        resizeTimer = setTimeout(() => driver.resizeShell(proc, Number(size[0]), Number(size[1])).catch(() => {}), 150);
+        resizeTimer = setTimeout(() => shell.ws === ws && shells.resize(shell, Number(to[0]), Number(to[1])), 150);
         return;
       }
-      if (!proc.stdin.destroyed) proc.stdin.write(msg);
+      shells.write(shell, msg);
       const now = Date.now();
       if (now - lastTouch > 10000) {
         lastTouch = now;
@@ -501,11 +505,6 @@ export function createApp({ root, driver, stateFile = path.join(root, "state", "
         else mgr.touch(lab.key); // 終端機有打字才算「有在使用」
       }
     });
-    ws.on("close", () => {
-      clearTimeout(resizeTimer);
-      proc.kill("SIGHUP");
-    });
-    if (ws.closed) proc.kill("SIGHUP");
   }
   server.on("upgrade", (req, socket) => {
     upgrade(req, socket).catch((err) => {
@@ -536,7 +535,8 @@ export function createApp({ root, driver, stateFile = path.join(root, "state", "
       exams.stop();
       server.closeAllConnections?.();
       // 升級成 WebSocket 的終端機連線不歸 http 伺服器管，要自己切斷，否則 server.close 會一直等（ctl.sh restart 會卡住）
-      for (const s of terminals) s.destroy();
+      shells.closeAll();
+      for (const s of sockets) s.destroy();
       await new Promise((r) => server.close(() => r()));
       await mgr.save().catch(() => {});
     },

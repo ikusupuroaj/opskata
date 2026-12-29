@@ -13,7 +13,8 @@ import { drawQuestions, summarize, DOMAIN_WEIGHTS, FULL_QUOTA, KINDS, _timing } 
 import { examRenameScript } from "../server/labenv.js";
 _timing({ TICK_MS: 50, RETRY_MS: 50, GRADE_WAIT_MS: 20, GRADE_RETRY_MS: 200 }); // 待批改、暫停的重試縮短
 import { makeFakeDriver } from "./fake-driver.js";
-import { waitFor } from "./helpers.js";
+import { waitFor, sleep } from "./helpers.js";
+import { launchChrome, NO_CHROME } from "./chrome.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const A = "a".repeat(32);
@@ -687,6 +688,68 @@ test("取消建立：還沒建到的機器回「不存在」算刪除成功，�
     assert.ok(!mgr.sessions[lab.key], "沒有留下建一半的紀錄");
     assert.equal(env.driver.vms.size, 0);
   } finally {
+    await env.app.close();
+  }
+});
+
+test("連終端機的途中剛好交卷：不能再開出終端機", async () => {
+  const env = await boot({ fit: 2 });
+  try {
+    await env.call("/api/exam?kind=short", "POST");
+    await settle(env);
+    const { port } = env.app.server.address(), real = env.app.mgr.refresh.bind(env.app.mgr);
+    let go;
+    env.app.mgr.refresh = async (k) => { const st = await real(k); await new Promise((r) => (go = r)); return st; }; // 停在查狀態那一步
+    const s = net.connect(port, "127.0.0.1");
+    s.on("error", () => {});
+    let got = "";
+    s.on("data", (d) => (got += d));
+    s.write(`GET /api/exam/terminal HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nOrigin: http://127.0.0.1:${port}\r\nCookie: lp_uid=${A}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n`);
+    await waitFor(() => go);
+    const cont = go;
+    env.app.mgr.refresh = real;
+    env.ex().state = "grading"; // 這一瞬間交卷了
+    cont();
+    await waitFor(() => got);
+    assert.match(got, / 409 /);
+    assert.equal(env.driver.shells, 0);
+    s.destroy();
+    env.ex().state = "active";
+  } finally {
+    await env.app.close();
+  }
+});
+
+test("真的瀏覽器：考試終端機重新整理會接回；被另一個分頁接手後不會每 2 秒搶回來", { skip: NO_CHROME, timeout: 60000 }, async () => {
+  const env = await boot({ fit: 2 });
+  const port = env.app.server.address().port, url = `http://127.0.0.1:${port}/exam.html`;
+  const chrome = await launchChrome();
+  try {
+    await chrome.withPage({}, async (p) => {
+      const up = () => typeof socket !== "undefined" && socket?.readyState === 1;
+      await p.goto(url);
+      await p.run(() => fetch("/api/exam?kind=short", { method: "POST" }).then((r) => r.status));
+      await p.goto(url);
+      await p.wait(up, "考試終端機沒連上");
+      await waitFor(() => env.driver.shells >= 1);
+      const n = env.driver.shells;
+      await p.goto(url);
+      await p.wait(up, "重新整理後沒連上");
+      assert.equal(env.driver.shells, n, "重新整理開出了新的終端機");
+      assert.equal(await p.run(() => { replaying = true; connectTerminal(); return replaying; }), false, "上一條連線補送到一半斷線，新連線會打不了字");
+      await p.wait(up, "重連後沒連上");
+      await sleep(300);
+      const typed = env.driver.typed;
+      await p.run(() => term.input("k"));
+      await waitFor(() => env.driver.typed === `${typed}k`, { msg: "接回後打字沒反應" });
+      // 另一個分頁用同一個代號連進來（複製分頁會複製代號）
+      await p.run(() => { window.lost = false; window.other = new WebSocket(socket.url); other.onclose = () => (window.lost = true); });
+      await p.wait(() => !document.getElementById("btn-reconnect").hidden, "被接手的分頁沒有顯示重新連線");
+      await sleep(4500); // 頁面每 2 秒查一次狀態
+      assert.equal(await p.run(() => window.lost), false, "舊分頁又把終端機搶回去");
+    });
+  } finally {
+    await chrome.close();
     await env.app.close();
   }
 });

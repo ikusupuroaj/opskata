@@ -286,7 +286,7 @@ export class ExamManager {
     if (!this.sockets.has(owner)) this.sockets.set(owner, new Set());
     const set = this.sockets.get(owner);
     set.add(socket);
-    socket.on("close", () => set.delete(socket));
+    return () => set.delete(socket);
   }
   #cut(owner) {
     for (const s of this.sockets.get(owner) || []) s.destroy();

@@ -321,12 +321,18 @@ function ensureTerm() {
   fit = new window.FitAddon.FitAddon();
   term.loadAddon(fit);
   term.open($("term-screen"));
-  term.onData((d) => socket && socket.readyState === 1 && socket.send(d));
+  term.onData((d) => !replaying && socket && socket.readyState === 1 && socket.send(d));
   term.onResize(() => socket && socket.readyState === 1 && socket.send(new TextEncoder().encode(JSON.stringify({ resize: [term.cols, term.rows] }))));
   const refit = () => !$("term-screen").hidden && fit.fit();
   if (window.ResizeObserver) new ResizeObserver(refit).observe($("term-screen"));
   else window.addEventListener("resize", refit);
 }
+
+// 分頁代號：斷線後回來接回原本的終端機（同練習頁）
+const termSid = sessionStorage.getItem("lp.term") || Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, "0")).join("");
+sessionStorage.setItem("lp.term", termSid);
+const REPLAY_MARK = "\x1b]7777;replay\x07"; // 後端說「下一段是補送的舊內容」（server/terminal.js）
+let replaying = false; // 正在畫補送的舊內容：終端機的自動回話不能送出去
 
 function connectTerminal() {
   disconnectTerminal("");
@@ -339,10 +345,18 @@ function connectTerminal() {
   term.reset();
   term.write("連線到 base…\r\n");
   const proto = location.protocol === "https:" ? "wss" : "ws";
-  const ws = new WebSocket(`${proto}://${location.host}/api/exam/terminal?cols=${term.cols}&rows=${term.rows}`);
+  const ws = new WebSocket(`${proto}://${location.host}/api/exam/terminal?cols=${term.cols}&rows=${term.rows}&sid=${termSid}`);
   socket = ws;
+  replaying = false; // 上一條連線可能在補送到一半時斷掉
   ws.binaryType = "arraybuffer";
-  ws.onmessage = (ev) => term.write(typeof ev.data === "string" ? ev.data : new Uint8Array(ev.data));
+  let taken = false; // 同一個終端機改在另一個分頁使用（例如複製分頁）：不自動搶回來，等使用者按「重新連線」
+  ws.onmessage = (ev) => {
+    if (ev.data === REPLAY_MARK) return void (replaying = true);
+    if (typeof ev.data === "string" && ev.data.includes("改在另一個分頁使用")) taken = true;
+    const data = typeof ev.data === "string" ? ev.data : new Uint8Array(ev.data);
+    if (replaying) term.write(data, () => (replaying = false));
+    else term.write(data);
+  };
   ws.onopen = () => {
     $("term-title").textContent = "ubuntu@base";
     fit.fit();
@@ -351,8 +365,8 @@ function connectTerminal() {
   ws.onclose = () => {
     if (socket !== ws) return;
     socket = null;
-    wanted = false; // base 還好好的話，下一次查詢（2 秒內）會自動重連
-    term.write("\r\n[終端機連線中斷，自動重新連線中…]\r\n");
+    wanted = taken; // base 還好好的話，下一次查詢（2 秒內）會自動重連
+    if (!taken) term.write("\r\n[終端機連線中斷，自動重新連線中…]\r\n");
     $("btn-reconnect").hidden = false;
   };
 }

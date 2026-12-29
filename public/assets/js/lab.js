@@ -227,6 +227,12 @@ async function call(path, method = "POST") {
 const RETRY_DELAYS = [1000, 2000, 4000, 8000, 15000, 15000, 15000, 15000, 15000, 15000];
 let retryCount = 0;
 let retryTimer = null;
+let replaying = false; // 正在畫後端補送的舊內容：終端機對舊內容的自動回話不能送出去
+
+// 分頁代號：斷線後約 2 分鐘內，同一個分頁（按「上一頁」、重新整理、網路閃斷）回來會接回原本的終端機
+const termSid = sessionStorage.getItem("lp.term") || Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, "0")).join("");
+sessionStorage.setItem("lp.term", termSid);
+const REPLAY_MARK = "\x1b]7777;replay\x07"; // 後端說「下一段是補送的舊內容」（server/terminal.js）
 
 function sendSize() {
   // 二進位訊框＝控制訊息（後端用它改練習機裡的行列數）；鍵盤輸入走文字訊框
@@ -244,7 +250,7 @@ function ensureTerm() {
   fit = new window.FitAddon.FitAddon();
   term.loadAddon(fit);
   term.open($("term-screen"));
-  term.onData((d) => socket && socket.readyState === 1 && socket.send(d));
+  term.onData((d) => !replaying && socket && socket.readyState === 1 && socket.send(d));
   term.onResize(sendSize);
   // 視窗縮放、版面改變（例如手機轉向）都會改到終端機區塊的大小
   const refit = () => !$("term-screen").hidden && fit.fit();
@@ -271,20 +277,24 @@ function connectTerminal({ manual = false } = {}) {
     term.write("連線到練習機中…\r\n");
   }
   const proto = location.protocol === "https:" ? "wss" : "ws";
-  const ws = new WebSocket(`${proto}://${location.host}/${api("/terminal")}?cols=${term.cols}&rows=${term.rows}`);
+  const ws = new WebSocket(`${proto}://${location.host}/${api("/terminal")}?cols=${term.cols}&rows=${term.rows}&sid=${termSid}`);
   socket = ws;
+  replaying = false; // 上一條連線可能在補送到一半時斷掉
   ws.binaryType = "arraybuffer";
   let openedAt = 0;
   let endedByServer = false; // 後端送了「終端機連線已結束」：shell 自己結束（例如打了 exit），不是斷線
   const dec = new TextDecoder();
   ws.onmessage = (ev) => {
+    if (ev.data === REPLAY_MARK) return void (replaying = true);
     const data = typeof ev.data === "string" ? ev.data : new Uint8Array(ev.data);
     if ((typeof data === "string" ? data : dec.decode(data)).includes("[終端機連線已結束]")) endedByServer = true;
-    term.write(data);
+    if (replaying) term.write(data, () => (replaying = false));
+    else term.write(data);
   };
   ws.onopen = () => {
     openedAt = Date.now();
-    if (retryCount > 0) term.write("\r\n\x1b[32m[已重新連上練習機]\x1b[0m\r\n");
+    // 接回原本終端機時，後端會先清畫面再補送內容，這行就不會留著
+    if (retryCount > 0) term.write("\r\n\x1b[32m[已重新連上練習機，這是新開的終端機]\x1b[0m\r\n");
     // 多台主機的題目終端機連 base；單台時顯示題目主機名（cloud-init 設的 hostname）
     $("term-title").textContent = `ubuntu@${lab.vms?.length > 1 ? lab.terminal : lab.task?.host || lab.terminal}`;
     fit.fit();
